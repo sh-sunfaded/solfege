@@ -1,6 +1,6 @@
 # Solfege 仕様書 v0.1 (SPEC)
 
-- 版: v0.2 (2026-12-13。§17詳細設計・§18依存ピン留め追加)
+- 版: v0.3 (2026-12-13。§17詳細設計・§18依存ピン留め・§19実装構造を追加)
 - 位置づけ: Solfege の仕様の正本。論証・競合比較・精査の経緯はプロジェクト正本キャンバス側に記録する
 - プロジェクト: Solfege — Scala 3単一言語で書くネイティブ描画ゲームUIフレームワーク
 
@@ -127,7 +127,7 @@ sealed trait Patch derives Codec  // wasm→host のフレーム差分 (Add/Remo
 - 起動コスト対策: リリース時に wasmtime の事前コンパイル済みモジュール (.cwasm) を生成・同梱し、起動時は deserialize で読む。wasmtimeのバージョン/アーキテクチャに紐づくためCIで6ターゲット分を作り直す。キャッシュが無い環境ではJITにフォールバック。開発時は常にJIT
 - wasmサイズ: linkerのDCE+minifyと後処理(-Oz相当)で削減し、UI層wasm単体で1MB以下 (gzip前) を目標。I0でHelloWorld級、I5でAirstream同梱後を計測
 - プラットフォーム (v1): Linux / Windows / macOS × x86_64 / aarch64 の6ターゲット。CIで6ターゲットをビルド
-- 依存のピン留め: §18 の正本に従う (Scala Native 0.5.13、Scala.js 1.23.x、wasmtime v51、sokolコミット固定 など)
+- 依存のピン留め: §18 の正本に従う
 - GC: ゲームループでは GC.none または Boehm 固定 (マルチスレッドImmix/Commixのヒープ破損問題が未解決のため不採用。継続ウォッチ)
 - 公開API表面: Solfege.init(config), Solfege.beginFrame(), Solfege.endFrame(), Solfege.injectEvent(ev), Solfege.pushState(topic, payload)。sbtプラグイン sbt-solfege が wasmビルド/事前コンパイルキャッシュ生成/ゴールデン画像更新タスクを提供
 
@@ -324,3 +324,89 @@ Solfege.endFrame()        // 差分パッチがリングバッファへ
 - Airstreamは _sjs1 成果物で配布されており、Scala.js 1.16以降の Wasmバックエンドからも消費できる仕様。ただし bare WasmModule との組み合わせは I0 で実際にwasmビルドして確認する (P13に含める)
 - フォントはビルド時に OFL.txt の同梱を静的チェックし、OFL以外 (IPA等) の同梱をCIで拒否する
 - 依存追加の規約: permissiveのみ、SPEC §18 に版を追記してから入れる。GPL/AGPL/商用はコードレベルの参考も不可
+
+## 19. 実装構造の具体化 (第四回深掘り, 2026-12-13)
+
+AIエージェントが迷わず I0 から書き始められる粒度まで、repo構造・ビルド・FFI・初期化・差分アルゴリズムを固定する。
+
+### 19.1 repoツリー (正本)
+
+```
+solfege/
+  README.md  SPEC.md  NOTICE  LICENSE  AGENTS.md  SECURITY.md  CONTRIBUTING.md
+  build.sbt  project/plugins.sbt  project/build.properties
+  solfege-ir/       (crossProject JS/Native/JVM)
+  solfege-ui/       (Scala.js → wasm)
+  solfege-host/     (Scala Native)
+  solfege-layout/   solfege-text/   solfege-gfx/
+  examples/  bench/  docs/ (progress/, review/)  deps/ (vendor/, lock)
+  prompts/build-solfege.md
+  .github/workflows/ci.yml
+```
+
+### 19.2 build.sbt 骨格 (sbt 2.1.x / Scala 3.9.x LTS)
+
+- ir は crossProject(JSPlatform, NativePlatform, JVMPlatform) で3プラットフォーム共通コード
+- solfege-ui: scalaJSLinkerConfig で moduleKind := ModuleKind.WasmModule、Wasmバックエンド有効化 (1.22で安定化、1.23でbare対応)
+- Nativeモジュール: nativeConfig で withGC := "boehm" (または "none")、withEmbedResources で wasmバイナリとフォントを埋め込み
+- 依存は §18 のピン留めのみ。plugins.sbt は sbt-scala-native 0.5.13 + sbt-scalajs 1.23.x
+
+### 19.3 パッケージ構成
+
+- solfege.ir: Node/Style/Patch/Event/SolfegeError/Codec契約。solfege.ir.wire: §17.1のワイヤエンコーダ/デコーダ
+- solfege.ui: Airstream統合層と最小View API。solfege.ui.exports: §17.2のwasm ABI実装 (export群)
+- solfege.host: Solfege公開API、WasmtimeBridge、Frame調停、Input、StateSync。solfege.host.ffi: wasmtime C APIの@extern集約
+- solfege.layout.ffi: Yoga C APIの@extern集約 + 薄いラッパ。solfege.text: HarfBuzz/FreeType FFI + SDFアトラス管理。solfege.gfx: sokol FFI + Scene→sokol変換
+
+### 19.4 FFIバインディング規約
+
+- 各CライブラリのC関数は、対応モジュール内の単一 @extern object に集約する (例: solfege.host.ffi.wasmtime)。1ライブラリ=1ファイルが目安
+- Cの戻り値 (ポインタ/構造体/エラーコード) は薄いScalaラッパで Result[SolfegeError, A] に変換する。@extern側では生ポインタのまま
+- サンプル (wasmtime Engine生成のイメージ):
+
+```scala
+@extern object wasmtime:
+  def wasmtime_engine_new(): CVoidPtr = extern
+  def wasmtime_engine_delete(engine: CVoidPtr): Unit = extern
+  // ...
+
+object WasmtimeBridge:
+  def createEngine(): Result[SolfegeError, CVoidPtr] =
+    val p = wasmtime.wasmtime_engine_new()
+    if p == null then Left(SolfegeError.WasmInit(-1)) else Right(p)
+```
+
+### 19.5 host初期化シーケンス (擬似コード、I0で実装)
+
+1. wasmtime Config: epoch interruption有効 + fuel有効化 → Engine::new
+2. Store::new(engine) + StoreLimiterでメモリ上限 (§17.10)
+3. Module: リリース時は .cwasm を deserialize、開発時は埋め込みwasmバイト列を compile
+4. Linker に4 importを登録: solfege_emit_event, solfege_subscribe_state, now_ms, rng (§17.2)
+5. Instance::new(linker) → export取得 (solfege_init 他 + memory)
+6. リングバッファ領域を wasm線形メモリに solfege_alloc で確保し、アドレスをhost側に記録
+7. solfege_init(cfgPtr, cfgLen) を呼び、戻り値0を確認
+
+### 19.6 ツリー差分アルゴリズム (wasm側がフレーム毎に実行)
+
+- wasm側は旧IRツリーと新IRツリーを保持し、Id (安定) でノードを対応付ける
+- 共通Id: Style/Text/Imageの差分 → SetStyle/SetText/SetImage のPatch
+- 新規Id → Add (親Id + 子リスト位置つき)、消滅Id → Remove、順序変更 → Move
+- host側はPatch列を適用してツリーを更新し、変更ノードにdirtyマーク
+- 冪等性: 任意のPatch列の適用結果 == 対応する全置換ツリー (プロパティテストで検証、§12)
+
+### 19.7 CI骨格 (.github/workflows/ci.yml)
+
+- jobs: build-test (matrix: ubuntu/windows/macos × x86_64/aarch64相当のtarget指定) で sbt compile + test
+- wasm ジョブ: solfege-ui の wasmビルド → wasm-objdump -x でimport/exportをダンプし §17.2 と差分検査 → サイズ記録 → golden画像生成
+- lint ジョブ: 全ソースのSPDXヘッダ検査、機密語grep、フォントのOFL.txt同梱チェック
+- リリースジョブ (タグ時): 6ターゲットの配布物ビルド + .cwasm生成 + CHANGELOG
+
+### 19.8 雑多ファイルの骨格
+
+- AGENTS.md: 本規約の要約 + prompts/build-solfege.md への導線 + 禁止事項 (any/as/非null断言/空catch、機密語、GPL依存)
+- SECURITY.md: 脆弱性報告窓口 (GitHub private vulnerability reporting) と対応方針
+- CONTRIBUTING.md: PR規約 (I0〜I6の順守、テスト必須、SPEC改訂はSPEC.mdへ)
+
+### 19.9 レビュー受け渡し文書
+
+- 外部AI (Claude等) による設計精査の際は docs/review/ に受け渡し文書を置き、返答もそこに記録する。2026-12-13時点の受け渡し文書: docs/review/2026-12-13-claude-review-request.md
