@@ -19,6 +19,10 @@
 - UIは solfege-ui (Scala.js/wasm) にScala 3コード (Airstream) で記述する
 - 詳細は [SPEC.md](SPEC.md) の §3〜§12 を参照
 
+## AIエージェントでの実装
+
+- 新規セッションのAIコーディングエージェントに [prompts/build-solfege.md](prompts/build-solfege.md) を渡すと、SPEC.md に従って I0 から順に実装できる
+
 ## 制限
 
 - v1は単一サーフェス、横書きテキストのみ、IME/テキスト入力なし、DPR=1.0固定、縦書き・マルチウィンドウ・WebGPUはv2以降
