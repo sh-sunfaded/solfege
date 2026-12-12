@@ -1,6 +1,6 @@
 # Solfege 仕様書 v0.1 (SPEC)
 
-- 版: v0.1 (2026-12-13 策定。2026-12-12の設計・精査の決定を反映)
+- 版: v0.2 (2026-12-13。§17詳細設計・§18依存ピン留め追加)
 - 位置づけ: Solfege の仕様の正本。論証・競合比較・精査の経緯はプロジェクト正本キャンバス側に記録する
 - プロジェクト: Solfege — Scala 3単一言語で書くネイティブ描画ゲームUIフレームワーク
 
@@ -127,7 +127,7 @@ sealed trait Patch derives Codec  // wasm→host のフレーム差分 (Add/Remo
 - 起動コスト対策: リリース時に wasmtime の事前コンパイル済みモジュール (.cwasm) を生成・同梱し、起動時は deserialize で読む。wasmtimeのバージョン/アーキテクチャに紐づくためCIで6ターゲット分を作り直す。キャッシュが無い環境ではJITにフォールバック。開発時は常にJIT
 - wasmサイズ: linkerのDCE+minifyと後処理(-Oz相当)で削減し、UI層wasm単体で1MB以下 (gzip前) を目標。I0でHelloWorld級、I5でAirstream同梱後を計測
 - プラットフォーム (v1): Linux / Windows / macOS × x86_64 / aarch64 の6ターゲット。CIで6ターゲットをビルド
-- 依存のピン留め: Scala Native 0.5.13、Scala.js 1.23.x、wasmtime C API版、sokol単一ヘッダはコミットハッシュ固定
+- 依存のピン留め: §18 の正本に従う (Scala Native 0.5.13、Scala.js 1.23.x、wasmtime v51、sokolコミット固定 など)
 - GC: ゲームループでは GC.none または Boehm 固定 (マルチスレッドImmix/Commixのヒープ破損問題が未解決のため不採用。継続ウォッチ)
 - 公開API表面: Solfege.init(config), Solfege.beginFrame(), Solfege.endFrame(), Solfege.injectEvent(ev), Solfege.pushState(topic, payload)。sbtプラグイン sbt-solfege が wasmビルド/事前コンパイルキャッシュ生成/ゴールデン画像更新タスクを提供
 
@@ -182,7 +182,7 @@ I0 → I1 → I2 → I3 → I4 (M0) → I5 (M1) → I6 (M2) の順。各イン�
 ## 16. ライセンス・命名
 
 - ライセンス: LGPL-3.0-only (周辺プロジェクトと統一)。ゲームがSolfegeを静的リンクする場合、LGPLのソース提供義務はSolfege部分にかかることをREADMEに明記
-- 依存ライセンス整合: すべてpermissive (sokol=zlib, Yoga=MIT, HarfBuzz=Old MIT, FreeType=FTL, wasmtime=Apache-2.0+LLVM例外, Scala.js/Scala Native=Apache-2.0)。フォントはOFL系のみ
+- 依存ライセンス整合: すべてpermissive (ライセンス一覧は NOTICE を参照)。フォントはOFL系のみ
 - 命名: Solfege (ラテン語 scala=scaleに由来する言語Scalaの音階唱名 solfège から。「Solfege = Scalaの音階」)。repo名・パッケージ名は小文字の solfege で統一。新規repoは SHA-256 object format で作成する規約
 
 ## 17. 詳細設計 (第三回深掘り, 2026-12-13)
@@ -297,3 +297,30 @@ Solfege.endFrame()        // 差分パッチがリングバッファへ
 - MOD署名ロード: §9のwsc/Ed25519検証をhostのロードパスに追加
 - WebGPU: solfege-gfxのバックエンド追加 (Sceneは不変)
 - wasm別スレッド実行: §5のStoreをスレッドごとに複数持つ形へ
+
+## 18. 依存ライブラリのピン留め正本 (2026-12-13 調査)
+
+すべてpermissiveライセンスであることを確認済み (ライセンス表記は NOTICE に集約)。更新方針: 四半期に1回評価し、マイナーは追従可、メジャー版は設計見直しを挟む。Cヘッダ/静的ライブラリは deps/vendor/ に取り込み、その時点の full SHA を deps/lock に記録する。
+
+| 部品 | ピン留め版 (2026-12-13時点) | ライセンス | 取得元 | 用途 |
+|---|---|---|---|---|
+| Scala | 3.9.x LTS (3.9.0, 2026-09-03開幕のLTS系列) | Apache-2.0 | scala-lang.org | 言語基盤 |
+| sbt | 2.1.x (2.1.2現在) | Apache-2.0 | scala-sbt.org | ビルド |
+| sbt-scala-native | 0.5.13 | Apache-2.0 | Maven Central | SNビルドプラグイン |
+| Scala Native | 0.5.13 (2026-11-24) | Apache-2.0 | github.com/scala-native/scala-native/releases | ホストランタイム |
+| Scala.js + sbt-scalajs | 1.23.x (1.23.0で bare WasmModule対応) | Apache-2.0 | github.com/scala-js/scala-js | UI層wasm出力 |
+| Airstream | 17.2.0 (com.raquo %%% airstream。18.0.0-M5は評価待ち) | MIT | Maven Central | UIリアクティブ層 |
+| wasmtime (C API同梱) | v51.0.0 (2026-11-20)。各archの静的ライブラリがリリースページに同梱 | Apache-2.0 + LLVM例外 | github.com/bytecodealliance/wasmtime/releases | wasmホスト |
+| sokol (単一ヘッダ群) | master @ 2d763a0 (2026-12-07時点) をvendoring、full SHAは deps/lock に記録 | zlib | github.com/floooh/sokol | 描画バックエンド |
+| sokol-shdc | sokol-tools-bin 最新リリース (版は deps/lock に記録) | zlib | github.com/floooh/sokol-tools-bin | シェーダ事前コンパイル |
+| Yoga | v3.0.2 (C API同梱) | MIT | github.com/facebook/yoga/releases | レイアウト |
+| HarfBuzz | 15.1.0 (2026-11, リリースブランチ c0afc56) | Old MIT | github.com/harfbuzz/harfbuzz/releases | テキストシェーピング |
+| FreeType | 2.15.0 (2026-10-12) | FTL | freetype releases | SDFラスタライズ |
+| stb_image | v2.34 (master) | public domain | github.com/nothings/stb | 画像ロード |
+| Noto Sans JP | google/fonts ofl/notosansjp (OFL同梱版) | OFL-1.1 | github.com/google/fonts / notofonts/noto-cjk | 同梱フォント(主) |
+| M PLUS 1p | 最新リリース (OFL同梱) | OFL-1.1 | github.com/coz-m/MPLUS_FONTS | 同梱フォント(欧文/代替) |
+| wsc (v2の署名検証用) | 未ピン留め (v2で決定) | — | crates.io/crates/wsc | MOD署名検証 (v2) |
+
+- Airstreamは _sjs1 成果物で配布されており、Scala.js 1.16以降の Wasmバックエンドからも消費できる仕様。ただし bare WasmModule との組み合わせは I0 で実際にwasmビルドして確認する (P13に含める)
+- フォントはビルド時に OFL.txt の同梱を静的チェックし、OFL以外 (IPA等) の同梱をCIで拒否する
+- 依存追加の規約: permissiveのみ、SPEC §18 に版を追記してから入れる。GPL/AGPL/商用はコードレベルの参考も不可

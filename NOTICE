@@ -1,0 +1,21 @@
+# NOTICE — 依存ライブラリのライセンス一覧 (2026-12-13)
+
+Solfege 本体は LGPL-3.0-only (LICENSE参照)。以下の依存はすべてpermissiveライセンスであり、LGPL-3.0-only と両立する。版のピン留め正本は SPEC.md §18。
+
+| 依存 | 版 | ライセンス | 出典 |
+|---|---|---|---|
+| Scala | 3.9.x LTS | Apache-2.0 | https://github.com/scala/scala3 |
+| sbt | 2.1.x | Apache-2.0 | https://github.com/sbt/sbt |
+| Scala Native / sbt-scala-native | 0.5.13 | Apache-2.0 | https://github.com/scala-native/scala-native |
+| Scala.js / sbt-scalajs | 1.23.x | Apache-2.0 | https://github.com/scala-js/scala-js |
+| Airstream | 17.2.0 | MIT | https://github.com/raquo/Airstream |
+| wasmtime (C API) | v51.0.0 | Apache-2.0 + LLVM例外 | https://github.com/bytecodealliance/wasmtime |
+| sokol / sokol-shdc | master @ 2d763a0 / sokol-tools-bin | zlib | https://github.com/floooh/sokol |
+| Yoga | v3.0.2 | MIT | https://github.com/facebook/yoga |
+| HarfBuzz | 15.1.0 | Old MIT | https://github.com/harfbuzz/harfbuzz |
+| FreeType | 2.15.0 | FTL | https://gitlab.freedesktop.org/freetype/freetype |
+| stb_image | v2.34 | public domain | https://github.com/nothings/stb |
+| Noto Sans JP | 最新 (OFL同梱版) | OFL-1.1 | https://github.com/notofonts/noto-cjk |
+| M PLUS 1p | 最新 (OFL同梱版) | OFL-1.1 | https://github.com/coz-m/MPLUS_FONTS |
+
+注意: ゲーム側が Solfege を静的リンクする場合、LGPL-3.0 のソース提供義務は Solfege 部分にかかる (READMEにも明記)。依存ライブラリには影響しない。

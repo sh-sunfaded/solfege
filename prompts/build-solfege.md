@@ -1,6 +1,6 @@
 # Solfege 実装プロンプト (AIコーディングエージェント用マスター)
 
-- 版: v0.2 (2026-12-13)。SPEC.md v0.2 (詳細設計 §17追加) に対応する実装指示プロンプトの正本
+- 版: v0.3 (2026-12-13)。SPEC.md v0.2 (§17詳細設計・§18依存ピン留め) に対応する実装指示プロンプトの正本
 - 使い方: このファイルの内容を、新規セッションのAIコーディングエージェント (例: Vibe Code、Claude Code) にそのまま渡す。エージェントは repo ルートの SPEC.md を読み、本プロンプトに従って I0 から順に実装する
 
 ## 1. 役割
@@ -15,16 +15,17 @@
 
 ## 3. 絶対に最初に読むもの
 
-1. repo ルートの SPEC.md (仕様の正本。§1〜§17を通読し、不明点は§14の決定事項一覧と§17の詳細設計で解消すること)
-2. README.md (ライセンス条項の明記義務を確認)
-3. LICENSE (LGPL-3.0-only)
+1. repo ルートの SPEC.md (仕様の正本。§1〜§18を通読し、不明点は§14の決定事項一覧・§17の詳細設計・§18の依存ピン留めで解消すること)
+2. NOTICE (依存ライセンス一覧)
+3. README.md (ライセンス条項の明記義務を確認)
+4. LICENSE (LGPL-3.0-only)
 
 ## 4. 絶対制約 (違反したら差し戻し)
 
 - 単一言語: UI計算層もホストもすべてScala 3。JS/TSの実装を混ぜない (Zag.jsはオプションのnpm参照のみ。QuickJS-ngフォールバック構想は設計上の予約で、v1実装には入れない)
 - WebView・HTML/CSSエンジンの使用禁止
-- 依存ライセンスはpermissiveのみ (sokol=zlib, Yoga=MIT, HarfBuzz=Old MIT, FreeType=FTL, wasmtime=Apache-2.0+LLVM例外, Scala.js/Scala Native=Apache-2.0)。GPL/AGPL/商用ライセンスの依存は絶対に入れない (LGPL汚染を避けるためコードレベルの参考も不可)
-- フォントはOFL系のみ同梱 (IPAフォント不採用)
+- 依存は SPEC.md §18 のピン留め正本に従うこと。勝手に版を上げるな、§18に無い依存を入れるな。permissiveライセンスのみ (NOTICE参照)。GPL/AGPL/商用はコードレベルの参考も不可
+- フォントはOFL系のみ同梱 (IPAフォント不採用。CIでOFL.txt同梱を静的チェック)
 - wasmのexport/import ABIは SPEC.md §17.2 に固定されたもののみ (capability最小: イベント応答・状態購読 + 時計/乱数注入)。これ以外のimportを要求してはならない。WASIは有効化しない
 - IRワイヤフォーマットは SPEC.md §17.1 のバイト形式に従う。勝手な変更禁止
 - 公開APIのエラー処理はResult[SolfegeError, A]徹底 (§17.9)。パニック・any・as・非null断言・空catchの使用禁止
@@ -36,12 +37,12 @@
 
 |順|インクリメント|完了条件 (すべて満たすこと)|
 |---|---|---|
-|I0|wasm埋め込み往復|wasmtime C API経由でScala.js 1.23製wasmをScala Nativeプロセス内で実行でき (§17.2のABIで)、往復N回の決定性テスト・制限下(StoreLimiter/epoch/fuel)挙動・クラッシュ耐性テストが緑。呼び出しコストを実測して記録 (P13解決)|
+|I0|wasm埋め込み往復|wasmtime v51 C API経由でScala.js 1.23製wasmをScala Nativeプロセス内で実行でき (§17.2のABIで)、往復N回の決定性テスト・制限下(StoreLimiter/epoch/fuel)挙動・クラッシュ耐性テストが緑。呼び出しコストを実測して記録 (P13解決)。Airstream _sjs1成果物のwasmビルド可否もここで確認|
 |I1|最小IR契約|solfege-irのsealed ADTがJS/Native両プラットフォームでコンパイルでき、§17.1のワイヤフォーマットでPatch往復ラウンドトリップテストが緑。転送フォーマット(構造体直接/FlatBuffers/Cap'n Proto)の実測比較を実施し結果を記録 (P15解決)|
-|I2|最小描画|sokol_gfxで四角1枚を描画でき (§17.6のUIパイプライン設定で)、ピクセルスモークテストが緑|
-|I3|最小テキスト|HarfBuzz+FreeTypeで日本語1行を表示でき (§17.5のSDFパラメータで)、グリフアトラス既知答案テストが緑|
+|I2|最小描画|sokol (vendoring済みの単一ヘッダ) で四角1枚を描画でき (§17.6のUIパイプライン設定で)、ピクセルスモークテストが緑|
+|I3|最小テキスト|HarfBuzz 15.1.0 + FreeType 2.15.0 で日本語1行を表示でき (§17.5のSDFパラメータで)、グリフアトラス既知答案テストが緑|
 |I4|合体M0|§17.14のボタンシナリオの往復 (入力→イベント→差分→描画) スモークが緑|
-|I5|M1|Yoga統合・差分バッチング・アトラスキャッシュの回帰テスト一式が緑。§17.3のフレームシーケンス通りに動くこと|
+|I5|M1|Yoga v3.0.2統合・差分バッチング・アトラスキャッシュの回帰テスト一式が緑。§17.3のフレームシーケンス通りに動くこと|
 |I6|M2|実ゲーム接続デモが動き、§17.11のbench harnessでフレームバジェット (UI層<1ms of 16.6ms) を計測して記録 (P14解決)|
 
 - 各インクリメントは「最小の動く部品 + 自動テスト + スモーク検収」の3点セットで閉じる。次のインクリメントに進む前に必ずテストを緑にする
@@ -56,8 +57,8 @@
 
 ## 7. 成果物 (repo構成)
 
-- sbt crossProject: solfege-ir (JS/Native/JVM共通) / solfege-ui (Scala.js wasm) / solfege-host, solfege-layout, solfege-text, solfege-gfx (Scala Native) / examples/ (I0〜I6のPoC) / bench/ (I6計測の再現、§17.11) / docs/ (progressノートは docs/progress/)
-- 依存はピン留め固定: Scala Native 0.5.13、Scala.js 1.23.x、wasmtime C API版、sokol単一ヘッダはコミットハッシュ固定
+- sbt crossProject: solfege-ir (JS/Native/JVM共通) / solfege-ui (Scala.js wasm) / solfege-host, solfege-layout, solfege-text, solfege-gfx (Scala Native) / examples/ (I0〜I6のPoC) / bench/ (I6計測の再現、§17.11) / docs/ (progressノートは docs/progress/) / deps/vendor/ (Cヘッダ・静的libのvendoring) / deps/lock (full SHA記録)
+- 依存は SPEC.md §18 のピン留めのみ。sbt 2.1.x + Scala 3.9.x LTS + sbt-scala-native 0.5.13 + sbt-scalajs 1.23.x
 - AGENTS.md (本規約の要約) 、SECURITY.md、CONTRIBUTING.md、.github/workflows/ を整備
 
 ## 8. 禁止・注意
@@ -69,6 +70,6 @@
 ## 9. I0 投入用ワンショットプロンプト (雛形)
 
 ```
-SolfegeのI0 (wasm埋め込み往復) を実装せよ。repoルートのSPEC.md §2〜§5、§12、§17.1〜§17.3、および prompts/build-solfege.md §4〜§6を必ず読んでから着手すること。
-成果物: (1) solfege-host から wasmtime C API (wasmtime.h) をC FFIで叩き、Scala.js 1.23 (moduleKind := WasmModule, bare) が出力したwasmを §17.2 のABI (solfege_init/solfege_begin_frame/solfege_event/solfege_end_frame/solfege_alloc + now_ms/rng import) でプロセス内実行できる最小コード一式、(2) 往復N回の決定性テスト、(3) StoreLimiter(メモリ32MiB)・epoch interruption(4ms間隔)・fuelを有効化した状態での制限下挙動テストとクラッシュ耐性テスト、(4) 呼び出しコストの実測値を docs/progress/I0.md に記録。テストは全て緑であること。単一言語Scala 3厳守、依存はpermissiveのみ、公開APIはResult[SolfegeError, A]徹底。
+SolfegeのI0 (wasm埋め込み往復) を実装せよ。repoルートのSPEC.md §2〜§5、§12、§17.1〜§17.3、§18、および prompts/build-solfege.md §4〜§6を必ず読んでから着手すること。
+成果物: (1) solfege-host から wasmtime v51.0.0 の C API (wasmtime.h + 静的lib) をC FFIで叩き、Scala.js 1.23.0 (moduleKind := WasmModule, bare) が出力したwasmを §17.2 のABI (solfege_init/solfege_begin_frame/solfege_event/solfege_end_frame/solfege_alloc + now_ms/rng import) でプロセス内実行できる最小コード一式、(2) 往復N回の決定性テスト、(3) StoreLimiter(メモリ32MiB)・epoch interruption(4ms間隔)・fuelを有効化した状態での制限下挙動テストとクラッシュ耐性テスト、(4) 呼び出しコストの実測値を docs/progress/I0.md に記録。さらに Airstream 17.2.0 の _sjs1成果物を含むwasmがビルドできるか確認する。テストは全て緑であること。単一言語Scala 3厳守、依存は§18のピン留めのみ、公開APIはResult[SolfegeError, A]徹底。
 ```
