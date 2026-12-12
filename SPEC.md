@@ -1,6 +1,6 @@
 # Solfege 仕様書 (SPEC)
 
-版: v0.6 (2026-12-13)
+版: v0.7 (2026-12-13)
 
 改訂履歴:
 - v0.1 (2026-12-12): 設計書を仕様書化して初版を配置
@@ -9,6 +9,7 @@
 - v0.4 (2026-12-13): Claude精査の反映を §20 に追記 (線形メモリABIを暫定に格下げ)
 - v0.5 (2026-12-13): **再構成**。Claude精査で確定した方針を本文へ折り込み、§5ブリッジと§17 ABIを「数値のみABI」前提で書き直した。旧線形メモリ案・Zag.js案は §20.4 の廃案記録へ隔離。次回精査の論点を §21 に整理
 - v0.6 (2026-12-13): 第2回Claude精査 (N1〜N14) と内部精査 (F1〜F10) を本文へ反映。host→wasm経路の追加 (N1)、Id世代 (N2)、フレームのトランザクション化 (N3)、ABI version export (N4)、スクロールIR (N5)、デバッグimport (N10)、文字列転送 (N11)、キュー上限 (F1)、状態機械拡張 (Q2/F2) など。対応表は §20.6。N6 (JITかruntime-onlyか) は未決のまま §10 に両案併記
+- v0.7 (2026-12-13): プロデューサー採決により N6 を確定 (推奨案どおりフルビルド/JIT可を採用、runtime-only不採用)。host→wasm への任意長配列受け渡し (N1関連) と公証 macOS の v1 含有 (N7) は「未定、I0a の結果次第」として未決のまま §21 に記録
 
 構成の狙い (v0.5): §1〜§4 が契約 (スコープ/根拠/構造/IR)、§5〜§10 が成立させる仕組み (ブリッジ/描画/テキスト/入力/セキュリティ/配布)、§11〜§16 が計測と運用 (テスト/予算/決定/best-of/スレッド・trap/描画詳細)、§17〜§19 が具体物 (ABI/依存/実装構造)、§20〜§21 が精査記録と次の精査
 
@@ -138,7 +139,7 @@ sealed trait Patch derives Codec  // wasm→host フレーム差分
 - wasm側: capability最小import、WASI無効、StoreLimiter/epoch/fuel
 - host側デコーダの上限: ノード数/ツリー深さ/文字列長/1フレームのパッチ数。超過と範囲外Idはエラー。AtlasRef/フォントはhost登録IDのみ (wasmからパス指定不可)
 - デコーダのfuzzをI1から
-- `.cwasm` は信頼境界: exe埋め込み時にSHA-256検証、不一致・デシリアライズ失敗でJITへフォールバック (N6 未決のため §10 の選択に従う)。.cwasm は host 本体と同じ Engine 設定 (epoch/fuel/GC等) とベースライン CPU 機能で、ビルド工程が生成する (CI の実行機依存にしない)
+- `.cwasm` は信頼境界: exe埋め込み時にSHA-256検証、不一致・デシリアライズ失敗でJITへフォールバック (N6 確定済み: フルビルドのため JIT フォールバック有効)。.cwasm は host 本体と同じ Engine 設定 (epoch/fuel/GC等) とベースライン CPU 機能で、ビルド工程が生成する (CI の実行機依存にしない)
 - v1は自前UIのみで署名なし。外部wasmはv2で wsc/Ed25519+SHA-256
 
 ## 10. ビルド・配布・ターゲット・ライセンス
@@ -146,7 +147,7 @@ sealed trait Patch derives Codec  // wasm→host フレーム差分
 - sbt crossProject。`solfege-ui` は Scala.js 1.23 で `moduleKind := WasmModule` (bare)
 - **v1ターゲット3環境**: Linux x86_64、Windows x86_64、macOS arm64 (Scala NativeのWindows aarch64非対応のため)
 - wasmtime静的libは数十MBになりうるので runtime-onlyビルド/動的リンクを検討
-- **未決 (N6)**: (i) フルビルド (JIT可) でサイズを受け入れるか、(ii) runtime-only で .cwasm ハッシュ不一致を JIT フォールバックではなく致命エラーにするか。両立しないため二者択一 (Craneliftを外すとコンパイル不可)。決定後に §9 のフォールバック記述を確定する
+- **N6 確定 (2026-12-13 採決「推奨案で」)**: (i) フルビルド (JIT可) を採用し配布サイズを受け入れる。runtime-only は不採用 (.cwasm が Engine設定/CPU機能に依存しており利用者環境で読めないリスクを重視)。§9 の JIT フォールバック記述はこのまま維持する
 - **公証 (N7)**: macOS の署名・公証配布を v1 に含む場合、deserialize した .cwasm の実行にも実行可能メモリ権限 (JIT系entitlement) が必要 (要確認)。I0a の合格条件に「公証済みバイナリでの実行」を加える。Engine 設定は差し替え可能にしておき、将来の Pulley (インタプリタ) に備える
 - 配布: 単一exe = ゲームバイナリ + 埋め込みwasm (.cwasm優先+SHA-256検証) + wasmtime
 - **ライセンス: LGPL-3.0-only** (静的リンク時のソース提供義務はSolfege部分にかかることをREADMEに明記)
@@ -313,7 +314,7 @@ topicのu32 enum化、consumedビット、setConfig、reentrancy禁止+状態機
 | N3 途中 trap で差分が中途半端 | 高 | 採用 | §5.2, §5.3 |
 | N4 ABI version 検査手段がない | 高 | 採用 | §4, §17 |
 | N5 スクロール IR 不足 | 高 | 採用 | §4, §16 |
-| N6 runtime-only と JIT の両立不可 | 中 | 未決 (二者択一) | §9, §10 |
+| N6 runtime-only と JIT の両立不可 | 中 | 採用: フルビルド/JIT可 (v0.7で確定) | §9, §10 |
 | N7 公証・Pulley | 中 | 採用 (I0a条件) | §10, §11 |
 | N8 仕様内の食い違い5件 | 中 | 採用 | 各所 (§4, §5.4, §19, §13, §20) |
 | N9 fuel と epoch の併用 | 中 | 採用 | §5.4 |
@@ -335,7 +336,7 @@ topicのu32 enum化、consumedビット、setConfig、reentrancy禁止+状態機
 
 ## 21. 次回Claude精査 (v0.5対象) の論点
 
-第2回精査は 2026-12-13 に完了 (返答: `docs/review/2026-12-13-claude-review-response-v0.5.md`、プロンプト: `docs/review/2026-12-13-review-prompt.md`)。v0.6 で反映済み (§20.6)。残る論点 (次回精査または I0a 結果待ち): N6 の二者択一 (JIT vs runtime-only)、host→wasm の配列生成可否 (N1関連)、公証要件 (N7)。かつての主な問い:
+第2回精査は 2026-12-13 に完了 (返答: `docs/review/2026-12-13-claude-review-response-v0.5.md`、プロンプト: `docs/review/2026-12-13-review-prompt.md`)。v0.6 で反映済み (§20.6)。残る論点 (I0a 結果待ち): host→wasm の配列生成可否 (N1関連) は「I0a の結果次第」で未決、公証 macOS の v1 含有 (N7) は「未定」。N6 は v0.7 で確定済み (フルビルド/JIT可)。かつての主な問い:
 
 1. §5.2 の転送路 (a)/(b)/(c) について、I0aで検証すべき観点 (anyref/arrayコピー関数の有無を含む) は十分か
 2. §5.3 の状態機械 (Idle→InFrame→Delivering) に抜け漏れはないか
