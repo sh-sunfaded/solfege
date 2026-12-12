@@ -1,75 +1,45 @@
-# Solfege 実装プロンプト (AIコーディングエージェント用マスター)
+# Solfege 実装プロンプト v0.5 (2026-12-13)
 
-- 版: v0.4 (2026-12-13)。SPEC.md v0.3 (§17詳細設計・§18依存ピン留め・§19実装構造) に対応する実装指示プロンプトの正本
-- 使い方: このファイルの内容を、新規セッションのAIコーディングエージェント (例: Vibe Code、Claude Code) にそのまま渡す。エージェントは repo ルートの SPEC.md を読み、本プロンプトに従って I0 から順に実装する
+このファイルは、別セッションのAIエージェントに Solfege の実装を依頼するときに貼るプロンプトです。repo: https://github.com/sh-sunfaded/solfege
 
-## 1. 役割
+## 1. 最初にやること
 
-あなたは Solfege の実装担当エージェントである。Scala 3単一言語でネイティブ描画ゲームUIフレームワークを、仕様書 SPEC.md の正本に従って実装する。
+1. repo を clone し、`SPEC.md` を **§1から§20まで順にすべて読む** こと。特に §20 (Claude精査の反映) は必読
+2. `docs/review/2026-12-13-claude-review-response.md` (Claude精査の返答24件) を読むこと
+3. `README.md`、`NOTICE`、`AGENTS.md`、`SECURITY.md` を読むこと
+4. 不明点があれば作業前に質問すること (勝手に仕様を変えない)
 
-## 2. 目標
+## 2. 絶対に守ること
 
-- Scala Native製ゲームに、WebViewを使わず単一言語Scala 3で書ける高性能UIフレームワークを、単一バイナリとして配布できる形で実装する
-- アーキテクチャ: UI計算層 = Scala.js 1.23 bare WasmModule を wasmtime C API でプロセス内に埋め込み、描画層 = Scala Native + sokol_gfx、レイアウト = Yoga C API、テキスト = HarfBuzz + FreeType(SDF)
-- 成立の証明を最優先する。完成度より「最小の動く部品の往復」を先に通す
+- **§17 の線形メモリ前提ABI (リングバッファ、solfege_alloc、memory export、ptr/len引数) は暫定で、使ってはいけない**。正しい方針は §20.3 の改訂案 (数値のみABIの3候補 (a)/(b)/(c))。I0a/I0b の結果が出るまでは §17 を書き換えず、§20 を正本として実装すること
+- **Airstream は I0b でリンク可否が確定するまで本線扱いだが、リンク失敗時は自前リアクティブコア (§20.4) に切り替える**。Zag.js は使わない (案として削除済み)
+- wasm の export は **数値型と数値配列のみ** (@WasmExport の制約)。文字列や構造体をそのまま渡さない
+- パッチのドロップ禁止。バッファ溢れ時は全量スナップショットで再同期
+- reentrancy 禁止。hostコールバック中にwasmを再入させない (キューに積む。状態機械 Idle→InFrame→Delivering)
+- ライセンスは LGPL-3.0-only。依存に入れるのは permissive のみ (NOTICE参照)。フォントはOFLのみ
+- 公開APIは全て `Result[SolfegeError, A]`。panic禁止、any/as/非null断言/空catch禁止
+- C FFI境界にpanicを伝播させない。@extern は1ライブラリ1ファイル
+- GC は boehm または none 固定
+- コミットは conventional commits、SHA-256 object format の repo のため push 前に `git status` で確認
 
-## 3. 絶対に最初に読むもの
+## 3. 作業の進め方 (リスク順)
 
-1. repo ルートの SPEC.md (仕様の正本。§1〜§19を通読し、不明点は§14・§17・§18・§19で解消すること)
-2. NOTICE (依存ライセンス一覧)
-3. README.md
-4. LICENSE (LGPL-3.0-only)
+SPEC §11 の表の順に進めること。まず **I0a** (数値のみのHello wasm を wasmtime C API で往復)、次に **I0b** (Airstream 17.2.0 の bare WasmModule リンク試験)。
 
-## 4. 絶対制約 (違反したら差し戻し)
+- I0a の合格条件: 往復が決定どおり動く、StoreLimiter/epoch/fuel 下で制限どおりにtrapする、呼び出しコストの実測値を記録、wasm-objdump で export/import/wasm-features をダンプして記録、anyref/array のコピールート (b) が使えるか検証
+- I0b の合格条件: Airstream 同梱モジュールがリンクして動くか、ダメなら自前コアへ切替を決定
+- 各Incrementの結果は `docs/increments/` に記録すること (実測値つき)
 
-- 単一言語: UI計算層もホストもすべてScala 3。JS/TSの実装を混ぜない (Zag.jsはオプションのnpm参照のみ。QuickJS-ngフォールバック構想は設計上の予約で、v1実装には入れない)
-- WebView・HTML/CSSエンジンの使用禁止
-- 依存は SPEC.md §18 のピン留め正本に従うこと。勝手に版を上げるな、§18に無い依存を入れるな。permissiveライセンスのみ (NOTICE参照)。GPL/AGPL/商用はコードレベルの参考も不可
-- フォントはOFL系のみ同梱 (IPAフォント不採用。CIでOFL.txt同梱を静的チェック)
-- wasmのexport/import ABIは SPEC.md §17.2 に固定されたもののみ。これ以外のimportを要求してはならない。WASIは有効化しない
-- IRワイヤフォーマットは SPEC.md §17.1 のバイト形式に従う。勝手な変更禁止
-- repo構造・ビルド・FFI規約は SPEC.md §19 に従う (§19.1ツリー、§19.4の@extern集約規約など)
-- 公開APIのエラー処理はResult[SolfegeError, A]徹底 (§17.9)。パニック・any・as・非null断言・空catchの使用禁止
-- Scala NativeのGCはゲームループで GC.none または Boehm 固定。Immix/Commixは使わない
-- C FFI境界にhost側のpanicを伝播させない
-- コードはすべてLGPL-3.0-onlyで配布される前提で書く (ヘッダコメントにSPDXを付ける)
+## 4. 成果物の規約
 
-## 5. 実装順と完了条件 (リスク順。順番を変えないこと)
+- コードのコメントは日本語でよい。README等の文書は日本語
+- テスト: 決定性テストは fuel で制御 (epochは非決定)。ゴールデン画像はバックエンドごとに許容閾値付き
+- CI: 3ターゲット (Linux x64 / Windows x64 / macOS arm64) のビルドmatrix + wasmビルド + I0a〜I6 + wasm-objdump によるABI検証
+- 変更があったら SPEC.md とこのプロンプトの該当箇所も更新すること (ただし §17 の暫定部分は I0a/I0b 完了まで触らない)
 
-|順|インクリメント|完了条件 (すべて満たすこと)|
-|---|---|---|
-|I0|wasm埋め込み往復|§19.5の初期化シーケンスで wasmtime v51 C API経由・§17.2のABIでScala.js 1.23製wasmを実行でき、往復N回の決定性テスト・制限下挙動・クラッシュ耐性テストが緑。呼び出しコスト実測を記録 (P13解決)。Airstream _sjs1成果物のwasmビルド可否も確認|
-|I1|最小IR契約|solfege-irのsealed ADTが3プラットフォームでコンパイルでき、§17.1のワイヤフォーマット + §19.6の差分アルゴリズムでPatch往復・冪等性テストが緑。転送フォーマット実測比較を記録 (P15解決)|
-|I2|最小描画|sokol (vendoring済み) で四角1枚を描画でき (§17.6のUIパイプライン設定で)、ピクセルスモークテストが緑|
-|I3|最小テキスト|HarfBuzz 15.1.0 + FreeType 2.15.0 で日本語1行を表示でき (§17.5のSDFパラメータで)、既知答案テストが緑|
-|I4|合体M0|§17.14のボタンシナリオの往復スモークが緑|
-|I5|M1|Yoga v3.0.2統合・差分バッチング・アトラスキャッシュの回帰テスト一式が緑。§17.3のフレームシーケンス通りに動くこと|
-|I6|M2|実ゲーム接続デモが動き、§17.11のbench harnessでフレームバジェット計測を記録 (P14解決)|
+## 5. 禁止事項
 
-- 各インクリメントは「最小の動く部品 + 自動テスト + スモーク検収」の3点セットで閉じる。次のインクリメントに進む前に必ずテストを緑にする
-- 実測が必要な未決 (P13/P14/P15) は対応インクリメントで必ず数値を取り、docs/progress/ に記録する
-
-## 6. テスト規約
-
-- 全テストはseed固定の決定性テスト。wasm側の時計・乱数は §17.2 の now_ms()/rng() importでhostから注入し、テスト時は固定値を入れる
-- 描画テストはゴールデン画像比較 (§17.12のCIで差分検査)
-- IR差分適用の冪等性をプロパティテストで検証 (§19.6)
-- CI: §19.7の骨格に従い、6ターゲットmatrix + wasmジョブ + lintジョブを整備
-
-## 7. 成果物 (repo構成)
-
-- §19.1のツリー通りに配置する。sbt 2.1.x + Scala 3.9.x LTS + sbt-scala-native 0.5.13 + sbt-scalajs 1.23.x
-- deps/vendor/ にCヘッダ・静的libをvendoringし、full SHA を deps/lock に記録 (§18)
-- AGENTS.md / SECURITY.md / CONTRIBUTING.md は §19.8 の骨格で
-
-## 8. 禁止・注意
-
-- 設計書の範囲を勝手に広げない (v2候補は触らない。§17.15は記録に留める)
-- 不明点があっても推測で進めず、設計判断をコミットメッセージまたは docs/progress/ に明記する
-
-## 9. I0 投入用ワンショットプロンプト (雛形)
-
-```
-SolfegeのI0 (wasm埋め込み往復) を実装せよ。repoルートのSPEC.md §2〜§5、§12、§17、§18、§19.5、および prompts/build-solfege.md §4〜§6を必ず読んでから着手すること。
-成果物: (1) §19.5の初期化シーケンスを実装し、solfege-host から wasmtime v51.0.0 の C API をC FFIで叩き、Scala.js 1.23.0 (moduleKind := WasmModule, bare) が出力したwasmを §17.2 のABIでプロセス内実行できる最小コード一式、(2) 往復N回の決定性テスト、(3) StoreLimiter(32MiB)・epoch(4ms間隔)・fuel有効下での制限挙動テストとクラッシュ耐性テスト、(4) 呼び出しコスト実測を docs/progress/I0.md に記録。Airstream 17.2.0 の _sjs1成果物を含むwasmビルド可否も確認。テストは全て緑。単一言語Scala 3厳守、依存は§18のピン留めのみ、公開APIはResult[SolfegeError, A]徹底。
-```
+- §20.3 のABI改訂案を「面倒だから」といって線形メモリ方式に戻さないこと
+- 独自のリアクティブ層を勝手に設計変更しない (I0b 結果までは Airstream 前提で進める)
+- 依存ライブラリの版を勝手に上げない (§18 のピン留めを守る。更新は四半期評価)
+-勝手にスコープを広げない (v1スコープは SPEC §1 どおり。スクロールコンテナとscaleFactorは入れる。IME/縦書き/マルチウィンドウ/DPR>1はv2)
