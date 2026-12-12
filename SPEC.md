@@ -155,8 +155,8 @@ sealed trait Patch derives Codec  // wasm→host のフレーム差分 (Add/Remo
 | I6 | M2 | 実ゲーム接続、フレームバジェット計測 |
 
 - 全体を通じてseed固定の決定性テスト。wasm側の時計・乱数はhostから注入するIF (now(), rng() をimportで渡す) とし、テスト時は固定値を入れる
-- 描画テストはゴールデン画像比較 (所定シーンを所定シードで構築しPNG比較、ピクセル差分が閾値以下なら合格)
-- プロパティテスト: IR差分適用が全置換と同じ描画結果になること (冪等性) を検証
+- 描画テストはゴールデン画像比較 (所定シーンを所定シードで構築しPNG比較)
+- IR差分適用の冪等性 (差分適用 = 全置換と同じ結果) をプロパティテストで検証
 - 公開時の厳格規約 (coverage≥90%, mutation≥70%, fuzz必須) はフレームワーク化段階で全面適用。PoC段階は往復テスト重視
 
 ## 13. 開発バックログ (アジャイル・リスク順)
@@ -184,3 +184,116 @@ I0 → I1 → I2 → I3 → I4 (M0) → I5 (M1) → I6 (M2) の順。各イン�
 - ライセンス: LGPL-3.0-only (周辺プロジェクトと統一)。ゲームがSolfegeを静的リンクする場合、LGPLのソース提供義務はSolfege部分にかかることをREADMEに明記
 - 依存ライセンス整合: すべてpermissive (sokol=zlib, Yoga=MIT, HarfBuzz=Old MIT, FreeType=FTL, wasmtime=Apache-2.0+LLVM例外, Scala.js/Scala Native=Apache-2.0)。フォントはOFL系のみ
 - 命名: Solfege (ラテン語 scala=scaleに由来する言語Scalaの音階唱名 solfège から。「Solfege = Scalaの音階」)。repo名・パッケージ名は小文字の solfege で統一。新規repoは SHA-256 object format で作成する規約
+
+## 17. 詳細設計 (第三回深掘り, 2026-12-13)
+
+v0.1時点でまだ抽象だった「層」をバイト/シグネチャ単位まで落としたもの。I0〜I1で実装しながら実測で確定させる前提の机上設計。
+
+### 17.1 IRワイヤフォーマット (リングバッファのレコード形式)
+
+- ヘッダ: magic 4B "SLFG" + スキーマversion u16 LE + flags u16 (bit0: batch終端)
+- レコード: opcode u8 + flags u8 + payloadLen u32 LE + payload (8Bアライン)。opcodeは Patch種別 (Add=0x01, Remove=0x02, SetStyle=0x03, SetText=0x04, SetImage=0x05, Move=0x06, BatchEnd=0x7F)
+- 可変長フィールド: 文字列は「長さu32 + UTF-8バイト列」。64B以下はペイロード内インライン、超過は線形メモリ別領域への (ptr u32 + len u32) 参照 (§4の規約のバイト版)
+- 数値はvarint (LEB128) で圧縮。座標・サイズはi32固定でもよいがvarint既定
+- リングバッファ: 容量は設定で指定 (既定256KiB)。head/tailはu32オフセット、空/満杯は (head==tail) と残容量1レコード分で区別。満杯時は描画系レコードをドロップして次フレームへ繰り越し、ackはhostがレコード消費時にtailを進めるだけ
+
+### 17.2 wasm ABI (export/importの exact シグネチャ)
+
+- export (wasm→hostが呼ぶ): solfege_init(cfgPtr: i32, cfgLen: i32) -> i32 (0=成功、負=エラーコード), solfege_shutdown(), solfege_begin_frame() -> i32, solfege_event(ptr: i32, len: i32) -> i32, solfege_end_frame() (この時点で差分パッチがリングバッファへ書かれる), solfege_alloc(size: i32) -> i32 (hostがwasm線形メモリへ書き込むためのアロケータ), memory (export必須)
+- import (host→wasm): solfege_emit_event(ptr, len) (wasmがhostへイベント応答を返す時), solfege_subscribe_state(topicPtr, topicLen, version) (host→wasm状態購読の実体。§4の2関数capabilityはこちらに対応), now_ms() -> f64, rng() -> f64 (決定性テスト用の時計/乱数注入)
+- イベントの流れ: hostはフレーム内に solfege_event をイベント件数分だけ同期呼び出しし、wasmはその場で状態を更新する。wasm→hostの通知 (クリック等) は同フレーム内に solfege_emit_event で返る (同期なのでreentrantにならないよう、host側は呼び出し中フラグを立てる)
+
+### 17.3 フレームシーケンス (確定版)
+
+1. host: solfege_begin_frame() を呼ぶ
+2. host: 溜まった入力イベントを solfege_event(ptr,len) で件数分呼ぶ
+3. host: 状態変化があれば solfege_subscribe_state(topic, version, ptr, len) でpush (batch中はversionをまとめる)
+4. host: solfege_end_frame() を呼ぶ → wasmが差分パッチをリングバッファへ書く
+5. host: リングバッファをtailから読み、IRツリーへ差分適用 (冪等性テスト対象)
+6. host: Yogaでレイアウト (dirtyノードのみ)
+7. host: Scene構築 (描画島単位にバッチ)
+8. host: sokol passへサブミットしてpresent
+
+### 17.4 状態同期の補間 (tween) 方針
+
+- HPゲージ等の数値アニメーションはwasmでなくhost側で行う。hostはイージング関数 (easeOutCubic既定) で値を補間し、描画に必要な粒度 (例: 10段階) まで落としてからpushする。毎フレームpushしない
+- これによりwasmは純粋に「現在値を受け取って表示する」受動層になり、アニメーションのフレーム落ちがゲーム本体に影響しない
+
+### 17.5 テキスト詳細
+
+- SDFパラメータ: spread=8px相当、カットオフはアトラス生成時に記録してシェーダで適用。アトラスページは1024x1024、R8単一チャンネル (シェーダでSDF→アルファに展開)
+- シェーピングキャッシュキー: (文字列ハッシュ, fontId, size, features) → グリフ配置リスト。アトラスはページ単位LRU
+- フォントフォールバック: main font → 指定フォールバック列 → .notdef。OFLフォントのみ登録可 (ライセンス検査はビルド時に静的チェック)
+- 行折り返しv1アルゴリズム: (a) 欧文: 空白で単語分割し、はみ出した単語は次の行へ (長い単語は文字単位で強制分割)、(b) CJK: 文字単位で折り返し、簡易禁則 (行頭禁則: 。、」』etc. のみ最小セット) を適用。ellipsisは末尾から1グリフずつ削って…を入れて収まるか試す
+
+### 17.6 GPU詳細
+
+- UI用sokolパイプライン: premultiplied alpha ブレンド有効、depth無効、scissor有効。SDFテキスト用とアトラス画像用の2パイプライン (シェーダはsokol-shdcで事前コンパイル)
+- SDFテキスト: R8テクスチャをサンプリングし、smoothstep(cutoff-spread/2, cutoff+spread/2) でアルファ化
+- クリップ: scissor rectをスタックで管理し、入れ子は交差を取る。sokolのscissorはパス単位なので、UIサブミット時に1回設定してバッチ内は維持、島が変わる所で再設定
+
+### 17.7 ヒットテストと座標系
+
+- 座標系: スクリーン座標 = UI座標 (DPR=1.0固定) + サーフェスオフセットのみ。変換は加算1回
+- ヒットテスト: レイアウト済みツリーを深さ優先の逆順 (手前から) に走査し、最初に矩形に含まれるノードを採用。pointer capture中はcapture先ノード固定
+- wheelイベントはdeltaを正規化 (行単位/ピクセル単位を吸収) してからwasmへ
+
+### 17.8 フォーカスナビゲーション
+
+- 方向キー (上下左右) でフォーカス移動。候補は現在フォーカスノードの中心から各方向の矩形中心までの距離で最小のものを採用 (Common UI方式)
+- focus ringはhost側がフォーカスノードの矩形+アウトラインで描画 (wasmからは focus/blur イベントで通知されるので見た目はUI側でもよい。v1はhost側の標準リングを既定とし、カスタムはv2)
+
+### 17.9 エラー型
+
+- solfege-irに sealed trait SolfegeError: WasmInit(code), WasmTrap(code), BridgeOverflow, LayoutFailed, TextFailed(fontId), GfxFailed(msg), ConfigInvalid(field)
+- 公開APIはすべて Result[SolfegeError, A] で返す。ログへの出力はしない (ライブラリの規約)
+
+### 17.10 Configスキーマ (solfege_initに渡す構造体)
+
+- SolfegeConfig: memoryLimitMiB (既定32), fuelPerFrame (既定値はI0実測から決定、暫定1e8), epochIntervalMs (既定4), ringBufferBytes (既定256KiB), atlasBudgetBytes (既定64MiB), fonts (フォント登録リスト: path+family), surfaceSize (w,h), locale (v1は単一)
+
+### 17.11 I6 bench harness
+
+- 計測区間: begin_frame〜end_frameをhost内で区間タイマー (clock_gettime MONOTONIC) で囲み、レイアウト/Scene/presentを分離計測
+- 指標: フレーム時間のp50/p99、UI層合計、各フェーズ。60fps維持が合格線で、UI層<1msが予算
+- 再現: bench/ 以下に固定シーンデータとseedを置き、CIでも同じ計測を回して結果をアーティファクト保存
+
+### 17.12 CI詳細
+
+- matrix: 6ターゲット (3OS×2arch) のビルド + テスト
+- wasmジョブ: solfege-uiのwasmビルド → wasm-objdump -x でimport/export一覧をダンプして差分検査 (capabilityが2+時計/乱数のみであることを自動検証) → サイズ計測 → .cwasm事前コンパイル生成 (リリース時)
+- golden画像: examplesの所定シーンをレンダリングしてPNG保存、mainとのピクセル差分を計算
+
+### 17.13 セキュリティ詳細
+
+- fuel上限の校正: 既知の最大級シーンをI6で回し、その命令数の1.5倍を上限に設定 (余裕を持たせる)
+- epoch間隔: 4ms (250Hz) を既定。タイマースレッドがEngine::increment_epochを呼ぶ
+- メモリ上限: StoreLimiterで既定32MiB。超過はtrap→フォールバック
+
+### 17.14 I4 (M0ボタン) のコードスケッチ
+
+```scala
+// wasm側 (solfege-ui, Scala.js): Airstreamでボタン1つ
+val clicks = Var(0)
+val view = Div(
+  id = Id("btn"),
+  style = Style(paint = Paint(fill = Color(0x3366CC))),
+  onClick = _ => clicks.update(_ + 1),
+  children = List(Text(s"Clicked: ", id = Id("label")))
+)
+// host側 (Scala Native): フレーム内
+Solfege.beginFrame()
+Solfege.injectEvent(ev)   // マウスdown/up → wasmがClickをemit
+Solfege.endFrame()        // 差分パッチがリングバッファへ
+// → レイアウト → Scene → sokolへサブミット
+```
+
+### 17.15 v2への拡張ポイント (今の設計のどこが受けるか)
+
+- 縦書き: §7の折り返し/シェーピング層を差し替え (IRは不変)
+- IME: §8の入力に composition イベントを追加 (Event拡張のみ)
+- DSL: solfege-uiのScala 3 macro層として追加 (IR不変)
+- マルチウィンドウ/DPR>1: §6の座標変換とサーフェス管理を拡張 (DPRはpointScaleFactor連動)
+- MOD署名ロード: §9のwsc/Ed25519検証をhostのロードパスに追加
+- WebGPU: solfege-gfxのバックエンド追加 (Sceneは不変)
+- wasm別スレッド実行: §5のStoreをスレッドごとに複数持つ形へ
