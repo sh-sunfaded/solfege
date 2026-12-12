@@ -43,3 +43,19 @@ SPEC §11 の順に進めること。まず **I0a** (数値のみのHello wasm �
 - 独自のリアクティブ層を勝手に設計変更しない (I0b結果まではAirstream前提)
 - 依存ライブラリの版を勝手に上げない (SPEC §18 のピン留めを守る。更新は四半期評価)
 - 勝手にスコープを広げない (v1スコープは SPEC §1 どおり。スクロールコンテナとscaleFactorは入れる。IME/縦書き/マルチウィンドウ/DPR>1はv2)
+
+---
+
+## 6. SPEC v0.7 差分 (2026-12-13) — このプロンプトは v0.7
+
+SPEC v0.7 (commit 98df3cb4) の差分を必ず反映すること:
+
+- ABI: export に `solfege_push_state(topic: u32, version: u32, a: i64, b: i64, c: i64)` (host→wasm 状態 push) と `solfege_abi_version(): u32` を追加済み。import にはデバッグビルド限定の `log_i64` 等を許可 (リリースでは wasm-objdump で不在を検査)
+- 状態機械: Uninit / Idle / InFrame / Delivering / Faulted(Restarting) / Shutdown。trap 検出時は Idle へ強制遷移し未配信バッファと入力キューを破棄する
+- 差分は host の一時バッファに溜め、end_frame 正常終了でコミットする (トランザクション化。途中 trap では破棄)
+- Id は安定ID + generation + インスタンス世代 (trap復旧後の衝突回避)
+- 入力キュー上限 1024 件。超過時は pointer move / wheel のみ coalesce し、key down/up は捨てない。超過時は QueueOverflow イベントを通知
+- スクロール: オフセットは host 所有、wasm は購読のみ。wasm→host に `SetScroll(id, x, y, animated)`、host→wasm の Scroll は絶対オフセット
+- 文字列は UTF-8 を 8B パックした継続レコードで転送 (テーブルID方式は使わない)
+- N6 確定: wasmtime はフルビルド (JIT可)。.cwasm の SHA-256 不一致・deserialize 失敗時は JIT へフォールバック
+- I0a の数値目標は SPEC §11 の F7 項目を参照 (スカラー往復 ≤2µs、route (a) 1000パッチ ≤0.15ms、route (b) 64KiB ≤0.1ms、deserialize ≤20ms、Airstream込み wasm ≤1MB、soak GC ±5%、trap復旧 ≤50ms)
