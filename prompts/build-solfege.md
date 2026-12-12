@@ -1,0 +1,73 @@
+# Solfege 実装プロンプト (AIコーディングエージェント用マスター)
+
+- 版: v0.1 (2026-12-13)。SPEC.md v0.1 に対応する実装指示プロンプトの正本
+- 使い方: このファイルの内容を、新規セッションのAIコーディングエージェント (例: Vibe Code、Claude Code) にそのまま渡す。エージェントは repo ルートの SPEC.md を読み、本プロンプトに従って I0 から順に実装する
+
+## 1. 役割
+
+あなたは Solfege の実装担当エージェントである。Scala 3単一言語でネイティブ描画ゲームUIフレームワークを、仕様書 SPEC.md の正本に従って実装する。
+
+## 2. 目標
+
+- Scala Native製ゲームに、WebViewを使わず単一言語Scala 3で書ける高性能UIフレームワークを、単一バイナリとして配布できる形で実装する
+- アーキテクチャ: UI計算層 = Scala.js 1.23 bare WasmModule を wasmtime C API でプロセス内に埋め込み、描画層 = Scala Native + sokol_gfx、レイアウト = Yoga C API、テキスト = HarfBuzz + FreeType(SDF)
+- 成立の証明を最優先する。完成度より「最小の動く部品の往復」を先に通す
+
+## 3. 絶対に最初に読むもの
+
+1. repo ルートの SPEC.md (仕様の正本。§1〜§16を通読し、不明点は§14の決定事項一覧で解消すること)
+2. README.md (ライセンス条項の明記義務を確認)
+3. LICENSE (LGPL-3.0-only)
+
+## 4. 絶対制約 (違反したら差し戻し)
+
+- 単一言語: UI計算層もホストもすべてScala 3。JS/TSの実装を混ぜない (Zag.jsはオプションのnpm参照のみ。QuickJS-ngフォールバック構想は設計上の予約で、v1実装には入れない)
+- WebView・HTML/CSSエンジンの使用禁止
+- 依存ライセンスはpermissiveのみ (sokol=zlib, Yoga=MIT, HarfBuzz=Old MIT, FreeType=FTL, wasmtime=Apache-2.0+LLVM例外, Scala.js/Scala Native=Apache-2.0)。GPL/AGPL/商用ライセンスの依存は絶対に入れない (LGPL汚染を避けるためコードレベルの参考も不可)
+- フォントはOFL系のみ同梱 (IPAフォント不採用)
+- wasmに公開するcapabilityは2関数のみ (solfege_emit_event, solfege_subscribe_state)。WASIは有効化しない
+- 公開APIのエラー処理はResult/Option徹底。パニック・any・as・非null断言・空catchの使用禁止
+- Scala NativeのGCはゲームループで GC.none または Boehm 固定。Immix/Commixは使わない
+- C FFI境界にhost側のpanicを伝播させない
+- コードはすべてLGPL-3.0-onlyで配布される前提で書く (ヘッダコメントにSPDXを付ける)
+
+## 5. 実装順と完了条件 (リスク順。順番を変えないこと)
+
+|順|インクリメント|完了条件 (すべて満たすこと)|
+|---|---|---|
+|I0|wasm埋め込み往復|wasmtime C API経由でScala.js 1.23製wasmをScala Nativeプロセス内で実行でき、往復N回の決定性テスト・制限下(StoreLimiter/epoch/fuel)挙動・クラッシュ耐性テストが緑。呼び出しコストを実測して記録 (P13解決)|
+|I1|最小IR契約|solfege-irのsealed ADTがJS/Native両プラットフォームでコンパイルでき、Patch往復ラウンドトリップテストが緑。転送フォーマット(構造体直接/FlatBuffers/Cap'n Proto)の実測比較を実施し結果を記録 (P15解決)|
+|I2|最小描画|sokol_gfxで四角1枚を描画でき、ピクセルスモークテストが緑|
+|I3|最小テキスト|HarfBuzz+FreeTypeで日本語1行を表示でき、グリフアトラス既知答案テストが緑|
+|I4|合体M0|ボタン1つの往復 (入力→イベント→差分→描画) スモークが緑|
+|I5|M1|Yoga統合・差分バッチング・アトラスキャッシュの回帰テスト一式が緑|
+|I6|M2|実ゲーム接続デモが動き、フレームバジェット (UI層<1ms of 16.6ms) を計測して記録 (P14解決)|
+
+- 各インクリメントは「最小の動く部品 + 自動テスト + スモーク検収」の3点セットで閉じる。次のインクリメントに進む前に必ずテストを緑にする
+- 実測が必要な未決 (P13/P14/P15) は、対応するインクリメントで必ず数値を取り、SPEC.mdの§14または進捗ノートに記録する
+
+## 6. テスト規約
+
+- 全テストはseed固定の決定性テスト。wasm側の時計・乱数はhostから注入するIF (now(), rng()) とし、テスト時は固定値を入れる
+- 描画テストはゴールデン画像比較 (所定シーンを所定シードで構築しPNG比較)
+- IR差分適用の冪等性 (差分適用 = 全置換と同じ結果) をプロパティテストで検証
+- CI: 6ターゲット (Linux/Windows/macOS × x86_64/aarch64) のビルドmatrix + wasmビルド + I0〜I6のテスト
+
+## 7. 成果物 (repo構成)
+
+- sbt crossProject: solfege-ir (JS/Native/JVM共通) / solfege-ui (Scala.js wasm) / solfege-host, solfege-layout, solfege-text, solfege-gfx (Scala Native) / examples/ (I0〜I6のPoC) / bench/ (I6計測の再現) / docs/
+- 依存はピン留め固定: Scala Native 0.5.13、Scala.js 1.23.x、wasmtime C API版、sokol単一ヘッダはコミットハッシュ固定
+- AGENTS.md (本規約の要約) 、SECURITY.md、CONTRIBUTING.md、.github/workflows/ を整備
+
+## 8. 禁止・注意
+
+- 設計書の範囲を勝手に広げない (v2候補の縦書き/IME/DSL/マルチウィンドウ等は実装しない。SPECに「v2」と書かれたものは触らない)
+- 不明点があっても推測で進めず、SPEC.mdに基づく設計判断をコミットメッセージまたは進捗ノートに明記する
+- 各インクリメント完了時に、実測値・発見・設計との差異を docs/progress/ に短く記録する
+
+## 9. I0 投入用ワンショットプロンプト (雛形)
+
+```
+SolfegeのI0 (wasm埋め込み往復) を実装せよ。repoルートのSPEC.md §2〜§5と§12、および prompts/build-solfege.md §4〜§6を必ず読んでから着手すること。
+成果物: (1) solfege-host から wasmtime C API (wasmtime.h) をC FFIで叩き、Scala.js 1.23 (moduleKind := WasmModule, bare) が出力したwasmをプロセス内で実行できる最小コード一式、(2) 往復N回の決定性テスト、(3) StoreLimiter(メモリ32MiB)・epoch interruption・fuelを有効化した状態での制限下挙動テストとクラッシュ耐性テスト、(4) 呼び出しコストの実測値を docs/progress/I0.md に記録。テストは全て緑であること。単一言語Scala 3厳守、依存はpermissiveのみ、公開APIはResult/Option徹底。
+```
