@@ -2,8 +2,11 @@
 
 対象: `SPEC.md` v0.8 (9b41151)、`prompts/build-solfege.md`、`docs/increments/2026-12-13-i0a-plan.md`、`docs/review/` の round3 / B 決定 / v0.7 応答。
 方針: 本格制作はしない。I0a〜I0c の前提を壊しうる点だけを使い捨てスパイク (`spikes/2026-12-14-round4/`) で先に確かめた。**SPEC.md は編集していない** (変更案は §5)。
+追記 (2026-12-14): 依頼「全部やって」を受けて §5 の変更案を SPEC.md v0.9 に適用し、第5回実測を §8 に追加した。
 
 ## 0. 要約
+
+> **2026-12-14 追記**: 第5回実測 (依存確認・C6/C9/C10/C11・C8 机上) と SPEC v0.9 への反映は §8。
 
 1. **致命**: Scala 3 のコンパイラは `@WasmExport` / `@WasmImport` を実装していない。Scala 3 でビルドすると「リンク成功」と表示されるが **.wasm が 1 つも出ない**。さらにピン留めの Scala 3.9.0 (および 3.8.x、3.10.0) は bare WasmModule のリンク自体が失敗する。Scala 2.13.18 なら同じコードで正しく出力される。「Scala 3 のみ」の前提は solfege-ui (wasm 側) で成り立たない。
    - **追記**: 判断「Scala 3 を追う」を受けて追加調査した (§7)。原因は Scala 3 が同梱する Scala.js IR が 1.22 止まりで、1.23 の wasm 連携が未移植なこと。**Scala 3.10.1 以上なら、wasm 境界だけ Scala 2.13 の薄いモジュールに置けば本体は Scala 3 で動く** (実測済み)。さらに Scala 3.10.1 のバックエンドを手元で 1.23 に上げる改造 (2 ファイル約 90 行) で、Scala 3 単独でも Hello が動いた。
@@ -253,3 +256,125 @@
 - 再現は完全に取れたが、**修正は上流 main にマージ済みで、Scala 3.11.0 で出る見込み**。新しい issue は重複になるので**下書きは作らなかった**。上流への寄与として残る作業は見当たらない。
 - 未確認: main の nightly で実際に直っているか。nightly のリポジトリ (repo.scala-lang.org) にこの環境から接続できず、試せなかった。3.11.0-RC1 も未公開。確かめるなら、手元で scala3 の main をビルドするか、RC1 の公開を待って `repro-issue/run.sh 3.11.0-RC1 1` を流す。
 - 推奨の改訂: 短期は §7.6 どおり (本体 Scala 3.10.1+ と 2.13 の境界モジュール)。**3.11.0 が出たら境界モジュールを外す**。SPEC §18 のピンは「wasm 側 3.10.1 以上、3.11.0 で境界モジュール撤去」と書けば足りる。
+
+## 8. 第5回実測と SPEC v0.9 への反映 (2026-12-14 追記)
+
+依頼「全部やって」(SPEC/プロンプト改訂、依存確認、残る性能仮説の計測、公証 entitlement の机上調査) への結果。本格制作はしていない。スパイクは `spikes/2026-12-14-round5/` (再現手順は同 README)。環境は §1 と同じ Linux x86_64 の CPU のみで、**GPU は無い**。
+
+### 8.1 要約
+
+1. **SPEC v0.9 を作成** (§5 の提案 1〜10 と本節の結果を反映、改訂履歴と §20.8 対応表つき)。`prompts/build-solfege.md` も v0.9 に追従 (F6 の 5 か所を修正)。
+2. **host も Scala 3.10.1 で組める**。Scala Native 0.5.13 + sbt 2.1.2 + wasmtime 静的 lib でビルドと実行が通り、数値は 3.9.0 と同じ傾向。全体を 3.10.1 にピンできる。
+3. **ピン留めの依存は全部実在し、ビルドできた**。ただし **sokol @2d763a0 には `sg_update_image` が無い** (2026-10 に削除済み)。SPEC §18 の「1 画像 1 フレーム 1 回」は前提ごと古い。新しい staging buffer 経由の更新は GL で動作を確認した。
+4. **自前コアの素朴実装は wasm 予算 0.2 ms を満たさない** (HUD 100 行全更新 p50 0.9 ms)。数値だけの束縛なら 0.10 ms。原因は 1 ノード約 1 µs の汎用コストと、文字列生成による GC 停止 (1.5〜5 ms)。**GC 停止は epoch deadline 4 ms に入り、trap した**。
+5. **Yoga は増分レイアウトなら予算内**、全体再計算は予算の 2 倍強。**SDF 生成は 1 グリフ 0.4〜4 ms** で、フレーム内ではできない。
+6. **公証 (C8) は机上**: wasmtime v51 は MAP_JIT を使わないので、entitlement は `allow-unsigned-executable-memory` が必要な見込み。Pulley (インタプリタ) なら実行可能メモリが要らないが、C6 で約 9 倍遅い (実測)。
+
+### 8.2 依存の確認
+
+| 項目 | 結果 |
+|---|---|
+| host: Scala 3.10.1 + Scala Native 0.5.13 + sbt 2.1.2 | ビルド・実行可 (`round4/native-host` を `-Dsv=3.10.1`)。echo 16.8 ns/回 (Immix)、17〜18 ns (Boehm)。emit_patch を Scala コールバックにすると Immix 44〜51 / Boehm 94〜100 ns/パッチ、C バッファなら 6.4〜7.3 ns/パッチ。10 秒の churn で Immix 233,401 / Boehm 102,473 フレーム、異常なし |
+| Yoga v3.0.2 | タグ実在 (397d304e)。`yoga/` サブディレクトリの CMake で `libyogacore.a`。最上位 CMake は googletest を取りに行くためこの環境では失敗。新版 v3.2.2 あり |
+| HarfBuzz 15.1.0 | 実在 (3df40d9b)、FreeType 連携つき静的ビルド可。新版 15.2.0 あり |
+| FreeType 2.15.0 (VER-2-15-0) | 実在 (37515cf5)、静的ビルド可 |
+| sokol @2d763a0 | 実在 (2026-12-07)。HEAD は 2026-12-12。**旧 `sg_update_image` / `sg_update_buffer` / `sg_append_buffer` と dynamic/stream usage は削除済み** |
+| stb_image v2.34 | master のヘッダが v2.34 |
+| フォント | Noto Sans JP (可変) と M PLUS 1p を google/fonts から取得 |
+
+### 8.3 C6: 自前リアクティブコア (`reactive/`)
+
+構成: Rx (ランク別バケットで flush、グリッチフリー)、Var / Mapped / Combined / Observer / Owner。HUD 100 行 (各行 `"アイテム " + v + " ×" + n` と比率・偶奇)、ヘッダ、数値グラフ、ダイヤモンド検査。glue は 2.13.18、本体は Scala 3.10.1、wasm 164,547 B。wasmtime v51 (Cranelift)、epoch 有効、unchecked host 関数、20,000 フレーム。
+
+| シナリオ | p50 ms | p99 ms | 備考 |
+|---|---|---|---|
+| init (100 ノードの束縛 + 初回 flush) | 1.0〜1.2 | — | パッチ 507 |
+| idle | 0.0001 | 0.0001 | |
+| 1 行だけ変化 | 0.0036 | 0.13 | |
+| ヘッダ 2 テキスト | 0.0043 | 0.03 | max 2.6〜4.6 (GC) |
+| hp → 100 行 (ダイヤモンド) | 0.97 | 1.36 | 401 パッチ、203 再計算 |
+| 100 行すべて変化 | 0.94 | 1.47 | |
+| 文字列 100 個を作るだけ | 0.015 | 1.6〜1.8 | GC 停止 |
+| 作る + getBytes | 0.13 | 2.0 | |
+| 数値パッチ 100 個 | 0.0008 | 0.0009 | |
+| Rx 数値のみ 100 行 | 0.10 | 0.14 | |
+| 配列なし UTF-8 emit 100 個 | 0.020 | 0.035 | getBytes 版は 0.10 / 1.6 |
+| 100 行すべて変化 (配列なし UTF-8) | 0.49〜0.52 | 0.54〜0.77 | |
+| グリッチ | 0 件 | | |
+
+- 予算 (wasm 0.2 ms) に対し、全行更新は素朴実装で 4〜6 倍。内訳の目安: Rx の 1 ノードあたり約 1 µs (ジェネリクスと boxing)、`getBytes` 約 1 µs/文字列 (配列なしで約 0.2 µs)、文字列生成の GC 停止。
+- **既定の deadline 4 ms では、シナリオ 2 以降で GC 停止により `wasm trap: interrupt` が出た** (`c6-deadline4ms.log`)。GC 停止はフレーム予算ではなく暴走検出の deadline に当たる。
+- SPEC への反映: §5.4 (deadline 再校正)、§12 (設計規約)、§16 (数値特化 API、書式化キャッシュ)、§5.2 (配列なし UTF-8)。
+- Pulley (`PULLEY=1`): WasmGC も含めて動く。ダイヤモンド p50 8.8 ms、数値のみ 1.28 ms、init 9.7 ms で、**Cranelift の約 9 倍**。
+
+### 8.4 C11 / C13 のレイアウト: Yoga (`yoga/`、`yoga-sn/`)
+
+| ツリー | 全体 p50 / p99 ms | 1 テキスト dirty | 10% dirty | padding 1 か所 |
+|---|---|---|---|---|
+| 111 ノード | 0.22 / 0.34 | 0.033 / 0.052 | 0.146 / 0.233 | 0.035 / 0.075 |
+| 211 ノード (HUD 100) | 0.46 / 0.69 | 0.065 / 0.086 | 0.41 / 0.65 | 0.062 / 0.103 |
+| 1,021 | 2.35 / 3.10 | 0.19 / 0.23 | | |
+| 5,051 | 11.5 / 16.5 | 0.57 / 0.69 | | |
+| 20,101 | 47 / 59 | 2.05 / 2.76 | | |
+
+- 変化なしは 0.0001 ms。measure 呼び出しはテキスト 100 個で全体 100〜200 回、1 個 dirty で 1〜11 回 (折り返し + grow のとき多い)。
+- 予算 0.2 ms (HUD 100) に対し、増分は収まる。全体再計算と 10% dirty は超える。
+- Scala Native (3.10.1) から: measure を C shim 経由で Scala `CFuncPtr` にしても C の measure と同等 (211 ノード全体 p50 0.30 vs 0.29 ms、1 dirty 約 0.029 ms)。p99 は Boehm で 0.62〜0.70 vs 0.46〜0.48 ms。`-lstdc++` でリンク可。
+
+### 8.5 C10: テキスト (`text/`)
+
+| 計測 | Noto Sans JP (可変) | M PLUS 1p |
+|---|---|---|
+| フォント読込 | 0.09 ms (キャッシュ済み) 〜 1.2 ms (初回) | 0.08 ms |
+| hb_shape 1 行 (約 15 文字) | p50 1.0 µs | p50 0.87 µs |
+| 100 行を毎フレーム | p50 0.114 / p99 0.141 ms | p50 0.093 ms |
+| AA ラスタ 1 グリフ (12〜48px) | 5.9〜8.6 µs | 1.7〜3.7 µs |
+| SDF (outline、spread 8 既定) | 2.6〜4.5 ms | 2.0〜3.4 ms |
+
+- spread 別 (M PLUS、24〜48px): spread 2 で sdf 0.50〜0.59 / bsdf 0.38〜1.1 ms、spread 4 で 1.0〜1.3 / 0.45〜1.3 ms、spread 8 で 2.8〜3.7 / 0.8〜1.9 ms。**どれも 1 グリフでフレーム予算を超える** → 事前焼き込み、別スレッド、または 1 フレームの生成数上限 (SPEC §7)。
+- 見比べ (`c10-noto.png`、`c10-mplus.png`、`c10-noto-small-zoom.png`、素朴な bsdf: 32px ビットマップから spread 4、双線形拡大 + smoothstep): 12〜16px の SDF は AA より細く薄い。24〜28px でも「エ」「ト」など軸に沿った細い画が薄れる。**24px 境界は細い CJK には低めで、32px が候補**。正式な実装での判定は I3 のゴールデンで行う (予備観察)。
+
+### 8.6 C9: sokol @2d763a0 (`sokol/`)
+
+- API 変化 (sokol_gfx.h の文書と 2026-10-04 の変更記録): 永続データの更新は staging buffer (`.usage = {.staging_buffer, .write_transient, .copy_src}`) に `sg_write_buffer_transient` で書き、**パスの外**で `sg_copy_buffer_to_image` (dst.x/y と size で部分領域) を呼ぶ。同じ staging buffer への書き込みはそのフレームの最初の copy より前に済ませる。D3D11 は copy 元が staging buffer に限られる。毎フレームの頂点は `.write_transient` バッファ。
+- 計測: GL 4.3 core を EGL surfaceless (Mesa 25.2.8 llvmpipe) で作り、2048² R8 アトラスへ 32×32 グリフを N 個コピー、transient 頂点 + 1 パイプライン + scissor を K 回切り替えて描画。sokol の検証レイヤー有効 (debug)、検証エラー 0 件。CPU 時間 (sokol 呼び出し、glFinish 前):
+
+| アトラス更新 | クワッド | scissor 区間 | 更新呼び出し p50 | CPU 送出 p50 / p99 ms |
+|---|---|---|---|---|
+| 0 | 400 | 1 | — | 0.052 / 0.11 |
+| 0 | 2000 | 10 | — | 0.17 / 0.25 |
+| 0 | 2000 | 100 | — | 0.25 / 0.41 |
+| 10 | 2000 | 10 | 0.03 ms | 0.26 / 0.42 |
+| 50 | 2000 | 10 | 0.06 ms | 0.29 / 0.53 |
+| 200 | 2000 | 100 | 0.15 ms | 0.44 / 0.75 |
+
+- 部分コピーは 1 フレームに何回でも呼べる (旧制約は該当しない)。グリフ 1 個あたり約 0.7〜3 µs の CPU コスト。
+- **GPU 側は測れていない**: glFinish 込みの値 (0.4〜1.0 ms) は llvmpipe (CPU ラスタライザ) の数値で実 GPU の参考にならない。Metal / D3D11 / 実 GPU の GL は未実施 (I2 で実機)。
+
+### 8.7 C13 / C14: フレーム予算の見積もり (未実施部分あり)
+
+HUD 100 ノード全更新の部品別 (CPU、p50): wasm 0.9 (素朴) / 0.5 (配列なし UTF-8) / 0.10 (数値のみ)、パッチ適用 (C バッファ 300 パッチ) 約 0.002、Yoga 0.065 (増分) 〜 0.46 (全体)、シェーピング 100 行 0.115 (キャッシュなし)、sokol CPU 送出 0.2 前後。
+
+- 予算 0.8 ms は「数値中心の束縛 + 増分レイアウト + シェーピングキャッシュ」なら届く見込み (0.10 + 0.07 + 0.0〜0.1 + 0.2 ≒ 0.4〜0.5)。文字列を毎フレーム全行作り直す HUD は届かない。
+- **実 GPU での p99 と C14 (Delivering のコールバック規約が厳しすぎないか) は、実ゲームが要るので未実施** (I6)。
+
+### 8.8 C8: macOS 公証の entitlement (机上、**未実施**)
+
+- Apple の文書: `com.apple.security.cs.allow-jit` は MAP_JIT 付きの mmap を許すだけで、Hardened Runtime 下では **MAP_JIT 領域は 1 つしか作れない**。書き込みは `pthread_jit_write_with_callback_np` (許可リスト entitlement が要る) か `pthread_jit_write_protect_np` 経由、実行前に `sys_icache_invalidate` ([Porting just-in-time compilers to Apple silicon](https://developer.apple.com/documentation/apple-silicon/porting-just-in-time-compilers-to-apple-silicon))。
+- `com.apple.security.cs.allow-unsigned-executable-memory` は MAP_JIT の制限なしで書き込み可能かつ実行可能なメモリを許す。Apple は「脆弱性にさらす」と注意書きしている ([Allow Unsigned Executable Memory Entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.allow-unsigned-executable-memory))。DTS は「両方入れるのは無意味 (後者が前者を含む)」「allow-jit が最も安全だがコード側の対応が要る」と答えている ([Apple Developer Forums 776290](https://developer.apple.com/forums/thread/776290))。別スレッドでも DTS は wasm ランタイムに対し allow-jit を推し、多くの旧来 JIT は unsigned-executable-memory に頼っていると述べる。同梱の .wasm はデータ扱いで `Contents/Resources` に置けばよい ([Forums 805941](https://developer.apple.com/forums/thread/805941))。
+- wasmtime: コード領域は MAP_JIT なしの mmap で全体を写し、後から実行権限を付ける。MAP_JIT 対応は issue #11989 で、メンテナが「パッチは粗いが取り込んでよい」と言った段階で**未マージ** (2026-11 時点)。2026-08 時点で利用者が unsigned-executable-memory がまだ必要と報告 ([Zulip アーカイブ](https://bytecodealliance.github.io/zulip-archive/stream/225357-git-wasmtime/topic/wasmtime.20.2F.20issue.20.2311989.20Support.20mmap.20flag.20MAP_JIT.20for.20MACOS.html))。.cwasm の deserialize も同じくコード領域に実行権限を付けるので、JIT を使わなくても同じ entitlement が要る見込み。
+- 結論 (推定): **wasmtime v51 では `allow-unsigned-executable-memory` が要る**。`allow-jit` だけでは、wasmtime がモジュールごとに MAP_JIT なしの領域を作るため通らない見込み。I0c で公証済みバイナリで確認する。代替は Pulley (実行可能メモリ不要、ただし 9 倍遅い) と、上流の MAP_JIT 対応待ち。
+- 未確認: v51 の macOS ビルドが内部で MAP_JIT を使うかのソース確認、公証サービスがこの entitlement を受け入れるか (受け入れる前提の報告は多いが実機未確認)、Steam 配信時の扱い。
+
+### 8.9 SPEC v0.9 と prompts の変更点
+
+- SPEC: 改訂履歴 v0.9、§1 (境界モジュールの注記)、§3 (`solfege-ui-abi`)、§5.2 ((a) 確定、C shim、スカラーのみ、配列なし UTF-8、ワイヤフォーマット廃止)、§5.4 (StoreLimiter・init deadline 必須、GC 停止と deadline)、§7 (SDF 境界候補 32px、SDF 生成はフレーム外)、§10 (C8 第一候補、Pulley)、§11 (I0a のビルド条件と数値目標、I0b 実施済み、I1)、§12 (部品別の先行実測と設計規約)、§13、§15.3 (エラー分類)、§16 (自前コア実測)、§17、§18 (版、Airstream 不採用、wasmtime フルビルド、sokol 新 API、依存の新版)、§20.4 (6 ターゲットの理由訂正、廃案追加)、§20.8 (対応表)、§21 (v0.9 時点の未決)。
+- prompts: 見出しを v0.9 に、§1 の存在しないファイル参照を外し最新報告とスパイクの扱いを追加、§2 の Airstream 本線・(a)/(b)/(c) 選定を現行方針に、§3 の I0a/I0b 条件、§5 の Airstream 前提、§6 の route (b) 目標、§7 の Scala 3.9.x を修正、§8 に v0.9 差分を追加。
+
+### 8.10 確認していないこと
+
+- GPU 実機 (Metal / D3D11 / 実 GPU の GL) でのアトラス更新と描画時間、Windows / macOS での上記すべて。
+- 公証済み macOS バイナリでの wasmtime 実行 (C8)。
+- 正式な SDF 実装でのゴールデン比較 (C10)、実ゲームでのフレーム予算 (C13) と Delivering 規約 (C14)。
+- 自前コアを数値特化に書き直したときの実測 (I1 で設計)。
+

@@ -1,0 +1,81 @@
+GL: llvmpipe (LLVM 20.1.2, 256 bits) | 4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5
+--- uploads=0 glyphs(32x32 R8)  quads=400  scissor segments=1
+  upload calls only (CPU)                    p50 0.0000  p99 0.0001  max 0.0004 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.0521  p99 0.1136  max 40.5776 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.3981  p99 0.5150  max 41.2158 ms
+--- uploads=0 glyphs(32x32 R8)  quads=400  scissor segments=10
+  upload calls only (CPU)                    p50 0.0000  p99 0.0001  max 0.0006 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.0579  p99 0.0931  max 0.1146 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.4111  p99 0.5186  max 1.4882 ms
+--- uploads=0 glyphs(32x32 R8)  quads=2000  scissor segments=1
+  upload calls only (CPU)                    p50 0.0000  p99 0.0002  max 0.0002 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.1407  p99 0.2524  max 0.5316 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.4630  p99 0.6903  max 1.0053 ms
+--- uploads=0 glyphs(32x32 R8)  quads=2000  scissor segments=10
+  upload calls only (CPU)                    p50 0.0000  p99 0.0001  max 0.0003 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.1669  p99 0.2526  max 0.3203 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.4721  p99 0.6539  max 0.7212 ms
+--- uploads=0 glyphs(32x32 R8)  quads=2000  scissor segments=100
+  upload calls only (CPU)                    p50 0.0000  p99 0.0002  max 0.0225 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.2547  p99 0.4051  max 0.5460 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.6435  p99 0.9945  max 2.6364 ms
+--- uploads=10 glyphs(32x32 R8)  quads=400  scissor segments=1
+  upload calls only (CPU)                    p50 0.0162  p99 0.0569  max 1.0794 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.0879  p99 0.1992  max 1.1754 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.5607  p99 0.7485  max 3.7124 ms
+--- uploads=10 glyphs(32x32 R8)  quads=400  scissor segments=10
+  upload calls only (CPU)                    p50 0.0124  p99 0.0367  max 0.0692 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.0775  p99 0.1485  max 0.1823 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.5781  p99 0.7864  max 2.8256 ms
+--- uploads=10 glyphs(32x32 R8)  quads=2000  scissor segments=1
+  upload calls only (CPU)                    p50 0.0226  p99 0.0553  max 0.0793 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.2182  p99 0.3495  max 0.4713 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.7909  p99 1.1069  max 1.5699 ms
+--- uploads=10 glyphs(32x32 R8)  quads=2000  scissor segments=10
+  upload calls only (CPU)                    p50 0.0304  p99 0.0684  max 0.7667 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.2579  p99 0.4169  max 1.0129 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.8294  p99 1.2411  max 1.8145 ms
+--- uploads=10 glyphs(32x32 R8)  quads=2000  scissor segments=100
+  upload calls only (CPU)                    p50 0.0224  p99 0.0680  max 0.2720 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.3413  p99 0.6218  max 2.9199 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 1.0275  p99 1.4584  max 4.8651 ms
+--- uploads=50 glyphs(32x32 R8)  quads=400  scissor segments=1
+  upload calls only (CPU)                    p50 0.0510  p99 0.1037  max 0.1308 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.1429  p99 0.2630  max 0.3279 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.8063  p99 1.1025  max 4.1891 ms
+--- uploads=50 glyphs(32x32 R8)  quads=400  scissor segments=10
+  upload calls only (CPU)                    p50 0.0468  p99 0.0955  max 0.1626 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.1345  p99 0.2606  max 0.3123 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.7217  p99 0.9101  max 0.9589 ms
+--- uploads=50 glyphs(32x32 R8)  quads=2000  scissor segments=1
+  upload calls only (CPU)                    p50 0.0544  p99 0.0934  max 0.1062 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.2594  p99 0.4150  max 0.4682 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.8855  p99 1.2586  max 2.1953 ms
+--- uploads=50 glyphs(32x32 R8)  quads=2000  scissor segments=10
+  upload calls only (CPU)                    p50 0.0591  p99 0.1204  max 2.2062 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.2907  p99 0.5344  max 4.7769 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.9167  p99 2.3560  max 5.3712 ms
+--- uploads=50 glyphs(32x32 R8)  quads=2000  scissor segments=100
+  upload calls only (CPU)                    p50 0.0564  p99 0.0990  max 0.1744 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.3772  p99 0.5730  max 0.6886 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 1.0251  p99 1.3619  max 3.3878 ms
+--- uploads=200 glyphs(32x32 R8)  quads=400  scissor segments=1
+  upload calls only (CPU)                    p50 0.1524  p99 0.2557  max 0.3139 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.2448  p99 0.4167  max 0.5189 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.8304  p99 1.1004  max 1.3742 ms
+--- uploads=200 glyphs(32x32 R8)  quads=400  scissor segments=10
+  upload calls only (CPU)                    p50 0.1431  p99 0.2647  max 0.8036 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.2353  p99 0.4253  max 1.9385 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.7493  p99 1.0536  max 2.3781 ms
+--- uploads=200 glyphs(32x32 R8)  quads=2000  scissor segments=1
+  upload calls only (CPU)                    p50 0.1593  p99 0.2494  max 0.2740 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.3501  p99 0.5807  max 2.0574 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.8470  p99 1.1477  max 4.4790 ms
+--- uploads=200 glyphs(32x32 R8)  quads=2000  scissor segments=10
+  upload calls only (CPU)                    p50 0.1532  p99 0.2229  max 0.3553 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.3547  p99 0.5374  max 0.6234 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.8458  p99 1.1420  max 1.3510 ms
+--- uploads=200 glyphs(32x32 R8)  quads=2000  scissor segments=100
+  upload calls only (CPU)                    p50 0.1526  p99 0.2717  max 0.3851 ms
+  sokol CPU submit (upload+verts+draw)       p50 0.4414  p99 0.7493  max 3.7055 ms
+  incl. glFinish (llvmpipe, NOT a GPU)       p50 0.9229  p99 1.3865  max 4.6817 ms

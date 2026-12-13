@@ -1,0 +1,32 @@
+FT_New_Face /work/deps/fonts/gf/ofl/notosansjp/NotoSansJP[wght].ttf: 1.17 ms, glyphs=17936
+hb_shape 1 line (~15 chars, ja+latin)          p50    1.045  p99    1.945 us
+100 lines shaped per frame (all changed)       p50    0.114  p99    0.141 ms
+unique glyphs in sample: 87
+raster AA 12px per glyph                       p50    5.873  p99   21.369 us
+raster SDF 12px per glyph                      p50 2731.163  p99 9261.649 us
+raster AA 16px per glyph                       p50    5.936  p99   20.524 us
+raster SDF 16px per glyph                      p50 2797.464  p99 8133.565 us
+raster AA 20px per glyph                       p50    6.251  p99   22.286 us
+raster SDF 20px per glyph                      p50 3077.996  p99 8286.619 us
+raster AA 24px per glyph                       p50    6.488  p99   22.583 us
+raster SDF 24px per glyph                      p50 3428.414  p99 8662.009 us
+raster AA 32px per glyph                       p50    7.147  p99   24.337 us
+raster SDF 32px per glyph                      p50 3671.608  p99 9905.425 us
+raster AA 48px per glyph                       p50    8.187  p99   25.764 us
+raster SDF 48px per glyph                      p50 4334.113  p99 11444.054 us
+FT_New_Face /work/deps/fonts/gf/ofl/mplus1p/MPLUS1p-Regular.ttf: 0.67 ms, glyphs=8676
+hb_shape 1 line (~15 chars, ja+latin)          p50    0.869  p99    1.415 us
+100 lines shaped per frame (all changed)       p50    0.093  p99    0.115 ms
+unique glyphs in sample: 80
+raster AA 12px per glyph                       p50    1.866  p99    9.867 us
+raster SDF 12px per glyph                      p50 2077.008  p99 4999.057 us
+raster AA 16px per glyph                       p50    1.969  p99    5.553 us
+raster SDF 16px per glyph                      p50 2321.030  p99 6181.629 us
+raster AA 20px per glyph                       p50    2.192  p99    5.943 us
+raster SDF 20px per glyph                      p50 2540.208  p99 7001.194 us
+raster AA 24px per glyph                       p50    2.523  p99    6.881 us
+raster SDF 24px per glyph                      p50 2767.553  p99 7264.924 us
+raster AA 32px per glyph                       p50    2.934  p99    8.407 us
+raster SDF 32px per glyph                      p50 3020.010  p99 7717.477 us
+raster AA 48px per glyph                       p50    3.874  p99   11.205 us
+raster SDF 48px per glyph                      p50 3491.396  p99 10354.825 us
