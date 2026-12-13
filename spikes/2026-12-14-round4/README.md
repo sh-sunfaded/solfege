@@ -11,6 +11,7 @@
 | `native-host/` | Scala Native 0.5.13 + Scala 3.9.0 + sbt 2.1.2 から wasmtime 静的 lib を C shim 経由で呼ぶ (C12) | ビルド・実行成立。Scala コールバックは遅い |
 | `airstream/` | Airstream 17.2.0 を bare WasmModule にリンク (C5) | 予測どおり失敗 |
 | `glue213/` | 回避策 A': export/import 宣言だけ Scala 2.13 の `glue`、本体は Scala 3 の `app` (報告書 §7.3) | Scala 3.10.1 / 3.10.2-RC2 で成立、route (a) 約 9.4 ns/パッチ。3.9.0 は不成立 |
+| `repro-issue/` | issue 用の最小再現と、隔離環境での版ごとの再現テスト (報告書 §7.7) | 23 回すべて一致。上流 main では修正済み (3.11.0 予定) |
 | `scala3-wasm-poc/` | Scala 3.10.1 の Scala.js バックエンドを IR 1.23 に上げて wasm 注釈を実装した試作 (§7.4)。上流向けの下書き | `Hello.scala` が Scala 3 単独で動作、2.13 と同等の数値 |
 
 ## 再現手順 (Linux x86_64)

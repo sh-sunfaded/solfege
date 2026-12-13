@@ -178,7 +178,7 @@
 
 - **未対応 (追従待ち) と判断する**。Scala.js 1.23.0 は 2026-11 中旬の公開で、Scala 3 の同梱 IR はまだ 1.22。Scala 3 側の Scala.js 版上げは例年 Scala.js 本体の公開から遅れて入る。
 - ただし「注釈が黙って無視され、成功と表示される」のは利用者から見て欠陥。上流に出すなら、移植とは別に「未対応の wasm 注釈を警告かエラーにする」も小さな提案になる。
-- 上流 (scala/scala3) に既存の issue / PR があるかは **未確認**。この環境からは GitHub の検索も scala-lang の nightly リポジトリも引けなかった。寄与の前にまずここを確かめる。
+- ~~上流 (scala/scala3) に既存の issue / PR があるかは未確認。~~ **§7.7 で確認: 上流ではすでに修正が main に入っている** (未リリース)。
 
 ### 7.3 回避策 A': 境界だけ Scala 2.13 の薄いモジュール (`spikes/2026-12-14-round4/glue213/`)
 
@@ -211,7 +211,7 @@
 
 試作でやっていないこと: 宣言の検査 (トップレベル object 内か、引数・戻り値が数値型か、本体が `wasm.native` か、export 名の重複)、テスト、`.sjsir` の IR 版が 1.23 になることの互換方針 (古い sbt-scalajs ではリンクできなくなる)。**改造コンパイラを本番で使うことは勧めない**。上流に出す下書きとしてのみ置く。
 
-### 7.5 Scala 3 への寄与の道筋
+### 7.5 Scala 3 への寄与の道筋 (§7.7 により不要になった)
 
 1. scala/scala3 と scala-js/scala-js で「Scala.js 1.23 への追従」の issue / PR が既にあるか確かめる。あれば、最小再現 (`min/`) と本試作の知見 (特に `String_+` の変更) を添えて合流する。
 2. なければ issue を立てる。内容は「Scala 3 で `@WasmExport`/`@WasmImport` が黙って無視される」+ 最小再現 + 原因 (同梱 IR 1.22) + 提案。
@@ -219,8 +219,37 @@
 4. 手続き: Scala の CLA 署名が要る (署名先・方式は着手時に要確認)。PR は dotty の contributing ガイドに従う。
 5. **issue・PR・コメントの投稿はまだしていない**。公開の書き込みになるので、出すかどうかと文面は判断を待つ。
 
-### 7.6 推奨
+### 7.6 推奨 (§7.7 で改訂)
 
 - **短期 (I0a〜)**: 本体は Scala 3.10.1 以上、wasm の export/import 宣言だけを 2.13.18 の薄いモジュールに置く (案 A')。境界は数値のみなので 2.13 側は数十行で済み、ABI 表から生成もできる。3.9.0 は wasm 側に使えない。
-- **中期**: 上流の追従を待つか寄与する。入ったら境界モジュールを消して `@WasmExport` を Scala 3 側に戻すだけで、本体のコードは変わらない。
+- **中期**: ~~上流の追従を待つか寄与する。~~ **Scala 3.11.0 を待つ** (§7.7)。出たら境界モジュールを消して `@WasmExport` を Scala 3 側に戻すだけで、本体のコードは変わらない。
 - 確認が残るもの: Scala Native 0.5.13 + Scala 3.10.1 で host が組めるか (揃えられるなら全体を 3.10.1 にピンできる)、3.9.x の LTS パッチで F2 が直るか。
+
+### 7.7 issue 投稿前の再現テストと上流の状況 (2026-12-14 追記)
+
+#### 再現テスト (`spikes/2026-12-14-round4/repro-issue/`)
+
+- 最小再現 `proj/`: `object Host { @WasmImport("env", "log_i32") def logI32(x: Int): Unit = wasm.native }` と `object Exports { @WasmExport("add_one") def addOne(x: Int): Int }` の 1 ファイル。sbt 2.1.2 + sbt-scalajs 1.23.0、`withUseWebAssembly(true)` + `ModuleKind.WasmModule`、`fullLinkJS`。
+- 隔離: 毎回 `HOME`、coursier キャッシュ、sbt の boot / global を専用ディレクトリに向け、`target` と `project/target` を消し、`sbt -batch --server` で常駐サーバーを使わずに 1 回ずつ起動した。さらに 3.10.1 と 3.9.0 は空のキャッシュから 1 回ずつ追加。
+- 結果 (各版 3 回 + 空キャッシュ 2 回、計 23 回。**全回で版ごとの結果が完全に一致**、生データは `matrix-2026-12-13.txt`):
+
+| Scala | 結果 (毎回同じ) |
+|---|---|
+| 2.13.18 (対照) | 成功。`main.wasm` 42,042 B、`import "env" "log_i32"` と `export "add_one"` あり |
+| 3.7.4 / 3.10.1 / 3.10.2-RC2 | `[success]`、終了コード 0。出力ディレクトリは空で `.wasm` なし。警告もなし (`log-3.10.1-silent.txt`) |
+| 3.8.4 / 3.9.0 / 3.10.0 | リンク失敗 `Uses JS interop with a Wasm-without-JS module kind` (経路は `Vector$.<init>` → `System.getProperty` → … → `BoxesRunTime.equals`、`log-3.9.0-link-error.txt`) |
+
+- コンパイラ段階の確認: `compile` 後の `.sjsir` に export 名 `add_one` / import 名 `log_i32` の文字列が 2.13.18 では入り、3.10.1 では入らない。リンカではなくコンパイラが注釈を落としている。
+
+#### 上流の状況
+
+- scala/scala3 の **PR #27630「Upgrade to Scala.js 1.23.0.」(作者 sjrd、本文「And implement `WasmModule` support.」) が 2026-12-02 に main へマージ済み**。ラベルは `needs-minor-release`。
+- 2026-12-12 時点の main を浅く clone して確かめた: `JSCodeGen` に `@WasmImport` / `@WasmExport` の生成 (`genWasmImportedMethodDef`、`genWasmExportedMethodForwarder`、`ApplyWasmImport`)、`String_+` の `maybeConvertToString`、検査用の `PrepWasmInterop.scala` (258 行) がある。sbt-scalajs は 1.23.0。開発中の版は `3.11.0` (`project/Versions.scala`)。本試作 (§7.4) とほぼ同じ方針で、試作になかった宣言の検査も入っている。
+- F2 (3.8〜3.10.0 のリンク失敗) も上流で対処されている。PR #27299 (2026-10、未マージで閉じた) の本文に「BoxesRunTime と同様に WasmModule 定数を手元で定義」とあり、`BoxesRunTime` 側の修正が先に入って 3.10.1 で直ったと見られる (推測)。
+- 既存 issue: scala/scala3 の issue 検索で `WasmExport` / `WasmModule` / `"Scala.js 1.23"` はいずれも 0 件。
+
+#### 判断
+
+- 再現は完全に取れたが、**修正は上流 main にマージ済みで、Scala 3.11.0 で出る見込み**。新しい issue は重複になるので**下書きは作らなかった**。上流への寄与として残る作業は見当たらない。
+- 未確認: main の nightly で実際に直っているか。nightly のリポジトリ (repo.scala-lang.org) にこの環境から接続できず、試せなかった。3.11.0-RC1 も未公開。確かめるなら、手元で scala3 の main をビルドするか、RC1 の公開を待って `repro-issue/run.sh 3.11.0-RC1 1` を流す。
+- 推奨の改訂: 短期は §7.6 どおり (本体 Scala 3.10.1+ と 2.13 の境界モジュール)。**3.11.0 が出たら境界モジュールを外す**。SPEC §18 のピンは「wasm 側 3.10.1 以上、3.11.0 で境界モジュール撤去」と書けば足りる。

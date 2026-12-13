@@ -1,0 +1,7 @@
+[info] welcome to sbt 2.1.2 (Ubuntu Java 21.0.13.1)
+[info] loading project definition from /tmp/repro/proj/project
+[info] set current project to proj (in build file:/tmp/repro/proj/)
+[info] [proj] compiling 1 Scala source to /tmp/repro/proj/target/out/sjs1/scala-3.10.1/proj/classes ...
+[info] [proj] done compiling
+[info] Full optimizing /tmp/repro/proj/target/out/sjs1/scala-3.10.1/proj/proj-opt
+[success] elapsed time: 7 s, cache 20%, 1 disk cache hit, 4 onsite tasks
