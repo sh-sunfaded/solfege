@@ -1,6 +1,6 @@
 # Solfege 仕様書 (SPEC)
 
-版: v0.7 (2026-12-13)
+版: v0.8 (2026-12-13)
 
 改訂履歴:
 - v0.1 (2026-12-12): 設計書を仕様書化して初版を配置
@@ -10,6 +10,7 @@
 - v0.5 (2026-12-13): **再構成**。Claude精査で確定した方針を本文へ折り込み、§5ブリッジと§17 ABIを「数値のみABI」前提で書き直した。旧線形メモリ案・Zag.js案は §20.4 の廃案記録へ隔離。次回精査の論点を §21 に整理
 - v0.6 (2026-12-13): 第2回Claude精査 (N1〜N14) と内部精査 (F1〜F10) を本文へ反映。host→wasm経路の追加 (N1)、Id世代 (N2)、フレームのトランザクション化 (N3)、ABI version export (N4)、スクロールIR (N5)、デバッグimport (N10)、文字列転送 (N11)、キュー上限 (F1)、状態機械拡張 (Q2/F2) など。対応表は §20.6。N6 (JITかruntime-onlyか) は未決のまま §10 に両案併記
 - v0.7 (2026-12-13): プロデューサー採決により N6 を確定 (推奨案どおりフルビルド/JIT可を採用、runtime-only不採用)。host→wasm への任意長配列受け渡し (N1関連) と公証 macOS の v1 含有 (N7) は「未定、I0a の結果次第」として未決のまま §21 に記録
+- v0.8 (2026-12-13): 第3回Claude精査 (A1〜A20) と B1〜B6 決定 (推奨案採用、docs/review/2026-12-13-b-items-decision.md) を反映。転送路を (a) 既定・(c) 削除へ確定 (A1)、ABI シグネチャ正本を §17 に新設 (A2)、入力同期モデル (A3)、idleスキップ条件の精密化 (A4)、フォーカス/キャプチャ/固定3レイヤー (A5+B6)、保持型ツリーと snapshot 保証 (A6)、Id ビットレイアウト (A7=V2解)、trap復旧の数値 (A8)、自前リアクティブコア本線 (A9+B4)、パッチ検証不変条件と既定上限 (A10)、v0.3 からの脱落仕様の復元 (A11)、文書掃除 (A12)、運用規約 (A13〜A20)、内部精査 round3 の W2/W3/W8 対応。対応表は §20.7
 
 構成の狙い (v0.5): §1〜§4 が契約 (スコープ/根拠/構造/IR)、§5〜§10 が成立させる仕組み (ブリッジ/描画/テキスト/入力/セキュリティ/配布)、§11〜§16 が計測と運用 (テスト/予算/決定/best-of/スレッド・trap/描画詳細)、§17〜§19 が具体物 (ABI/依存/実装構造)、§20〜§21 が精査記録と次の精査
 
@@ -17,8 +18,8 @@
 
 - **目的**: Scala Native製ゲームに、WebViewを使わず、単一言語Scala 3で書ける高性能UIフレームワークを提供する
 - **スコープ**: UI計算層 (Scala.js/wasm) + ネイティブ描画層 (Scala Native/sokol) のブリッジ構成、IR契約、レイアウト/テキスト/入力、単一バイナリ配布
-- **v1に入れるもの**: 単一サーフェスのUI、基本ウィジェット、スクロールコンテナ (host側プリミティブ、慣性あり)、ホスト側トランジション (Style.transition と hover/active/focus 差分)、Config.scaleFactor (v1は1.0固定、IR座標はf32論理ピクセル)
-- **非スコープ (v1)**: Web版UI、HTML/CSS完全対応、高度なテキスト編集、IME、縦書き、マルチウィンドウ、DPR>1の実ピクセル対応 (v1.1以降)、専用DSL、MOD署名読み込み (v2)
+- **v1に入れるもの**: 単一サーフェスのUI、基本ウィジェット、スクロールコンテナ (host側プリミティブ、慣性あり)、ホスト側トランジション (Style.transition と hover/active/focus 差分)、Config.scaleFactor (v1は1.0固定、IR座標はf32論理ピクセル)、固定3レイヤー (Base/Popup/Tooltip、B6)。macOS は署名・公証付きで配布 (B1、I0cゲート)
+- **非スコープ (v1)**: Web版UI、HTML/CSS完全対応、TextField/IME/高度なテキスト編集 (CHAR イベントのみ予約、A20/B3)、縦書き、マルチウィンドウ、DPR>1の実ピクセル対応 (v1.1以降)、専用DSL、外部UIモジュール (MOD) の実行 (B5。署名付きMODはv2)、Linux arm64 / Windows arm64 (B2)
 
 ## 2. 設計の根拠 (リファレンス解析)
 
@@ -38,7 +39,7 @@
 | モジュール | プラットフォーム | 役割 |
 |---|---|---|
 | `solfege-ir` | JS/Native/JVM共通 | IRスキーマ (sealed ADT)、差分エンコーダ/デコーダ、バージョン管理 |
-| `solfege-ui` | Scala.js (wasm出力) | UI計算層。Airstream本線 (I0bでリンク可否確定)。失敗時は自前リアクティブコア (§20.4)。Zag.jsは廃案 |
+| `solfege-ui` | Scala.js (wasm出力) | UI計算層。**自前最小リアクティブコアが本線** (A9/B4: Airstream互換APIの最小サブセット。Airstreamの設計はMIT帰属のうえ参照・部分移植可、fork全体は不採用)。I0bはリンク可否の確認のみ。Zag.jsは廃案 |
 | `solfege-host` | Scala Native | wasmtime埋め込み、ブリッジ、入力ルーティング、フレーム調停 |
 | `solfege-layout` | Scala Native | Yoga C API FFIラッパ |
 | `solfege-text` | Scala Native | HarfBuzz/FreeType FFI、アトラス、キャッシュ |
@@ -55,6 +56,7 @@ object Node:
   case class Image(atlas: AtlasRef, rect: Rect, id: Id) extends Node
 
 sealed trait Event derives Codec   // host→wasm の入力イベント (N8-1: wasm→host の通知は emit_event 側で別型として定義し、入力用と通知用を分ける)
+// 入力 Event の種別は §17 が正本: POINTER_DOWN/UP/MOVE/ENTER/LEAVE、WHEEL、KEY_DOWN/UP(repeatフラグ付)、CHAR(予約、A20)、FOCUS/BLUR、ACTION、SCROLL(絶対値)、LAYOUT、RESIZE、APP_FOCUS、QUEUE_OVERFLOW (V4)
 object Event:
   case class Click(id: Id, pos: Point) extends Event
   case class Key(key: KeyCode, mods: Mods) extends Event
@@ -65,7 +67,7 @@ sealed trait Patch derives Codec  // wasm→host フレーム差分
 ```
 
 - Style は Layout(→Yoga) / Paint(→描画) / Text の3サブ構造に分離。加えて transition と hover/active/focus 差分は host 側で適用 (§6)
-- Id は wasm側発行の安定ID + generation 番号 (再生成で枯渇しない) に加え「インスタンス世代」を含む (N2: trap復旧後の新インスタンスが採番し直しても衝突しない)。スクロール・フォーカス等を維持したいノードにはユーザー指定の安定キー (文字列ハッシュ) を IR に持たせる
+- Id (i64) = `instance_gen(16) | slot_gen(16) | index(32)` (A7)。instance_gen は host が init 前に `solfege_set_config(INSTANCE_GEN)` で渡し (V2解)、host は他世代の Id を拒否する。ユーザー指定の安定キー (文字列の64bitハッシュ) を持つノードは full snapshot 適用時に key 一致で host 側状態 (スクロール/フォーカス等) を再結合し、key のないノードの状態は破棄する (N2/V7)
 - **バージョニング (二層分離, F5/N4/Q8)**: (i) ABI/IRスキーマの version は `solfege_abi_version(): u32` export で host がインスタンス化直後に検査 (不一致は SolfegeError)、(ii) 差分バッチ単位のフレーム番号 + full/delta フラグはバッチ内の順序・再送判定のみに使う。受理側はまず (i) を照合し、次に (ii) の連続性を検査する
 - 利点: sealed ADT なので契約違反はコンパイル時に潰れる
 - アクセシビリティ用に `role` / `label` の空きフィールドを予約する (N12。後から足すとスキーマが壊れるため)
@@ -76,28 +78,30 @@ sealed trait Patch derives Codec  // wasm→host フレーム差分
 
 ### 5.1 export / import
 
-- export: `solfege_init()`, `solfege_shutdown()`, `solfege_begin_frame()`, `solfege_end_frame()`, `solfege_event(...)` (consumed ビットを返す)、転送路固有のパッチ取得系 (§5.2)、**host→wasm 状態 push: `solfege_push_state(topic: u32, version: u32, a: i64, b: i64, c: i64)`** (N1: host→wasm のデータ経路。可変長は `put_chunk` 継続呼び出しで 8B ずつパックして送る。引数の型とパック規則 (ビット割り当て) は §17 の表にまとめる。subscribe の戻り値は「現在の購読トピックのビットマスク」とする)
-- import (capability最小): `solfege_emit_event(...)`、`solfege_subscribe_state(topic: u32)` (topicはu32 enum)、決定性注入の `now_ms()` / `rng()`。
-- デバッグビルド限定の import: `log_i64(a: i64)` 等 (N10)。bareモジュールは println 不可のため。リリースでは wasm-objdump 検査で「無いこと」を確認する
-- Config は init 時数値引数または `setConfig(key: u32, value: i64)`
+- export/import のシグネチャ正本は §17 (A2/A12: §5.1 との二重定義を廃止)。概念のみ: export は abi_version / set_config / init / shutdown / begin_frame(dt_us, flags) / end_frame / event / state_begin・state_chunk・state_commit・push_state (host→wasm 状態 push、N1/V1解) + 転送路取得系、import は emit_patch / emit_event / subscribe_state / now_ms / rng + デバッグ用 log_i64
+- import は capability 最小 (emit_patch / emit_event / subscribe_state / now_ms / rng) + デバッグビルド限定 `log_i64` 等 (N10。bareモジュールは println 不可。リリースでは wasm-objdump 検査で「無いこと」を確認)。正本は §17。`now_ms()` は ms 精度の時計、`rng()` は set_config(SEED) からの決定乱数列を返す i64 (A12)
+- Config は init 前に `solfege_set_config(key: i32, value: i64)` で渡す。key 表は §17 (A11: v0.3 の Config スキーマ memoryLimitMiB / fuelPerFrame / epochIntervalMs / atlasBudgetBytes / fonts / surfaceSize / locale 等を復元し、INSTANCE_GEN / SURFACE_W / SURFACE_H / SCALE_F32BITS / SEED / 各上限を追加)
 
 ### 5.2 wasm→host の差分転送路 (I0/I1で選定)
 
 | 候補 | 仕組み | 懸念 |
 |---|---|---|
-| (a) 既定候補 | end_frame 中にパッチごとに import `emit_patch(op, i64×N)` を数値呼び出し | 呼び出し回数コスト |
-| (b) | wasmがパッチ列を `Array[Byte]` (GCヒープのi8配列) にエンコードして export経由で返す。host は wasmtime C API でコピー | anyref/arrayコピー関数の実在をI0aで要検証 |
-| (c) 最終手段 | `takeByte(i)` のpull型で1バイトずつ host が読む | 遅い |
+| **(a) 既定 (A1で確定)** | end_frame 中にパッチごとに import `emit_patch(op, id, a, b)` を数値呼び出し (1パッチ1呼び出し。op 表は §17 が正本) | 呼び出し回数コスト (C1で実測) |
+| (b) I1で比較対象のみ | `Array[Long]` 版のみ比較。(a) の 2 倍以上悪い場合のみ昇格。配列は export のたびに新規コピーされるため **F4 (出力バッファ再利用) は撤回** | 要素ごとの取得コスト (C2で実測、8192要素 ≤0.3ms が目安) |
+| (c) | **削除 (A1)**。1バイトごとに wasm 呼び出しを伴い (b) に常に劣る | — |
+
+- host→wasm は**スカラー引数のみ**とする (A1: wasmtime C API に一括コピー関数がなく、host 側の配列生成は要素ごとの set しかないため不採用)
 
 - 文字列は数値化して運ぶ (N11): 動的テキストは wasm 側で作るのでテーブルID方式は使えず、UTF-8バイト列を 8B ずつパックした継続レコードとして `emit_patch` (route a) / バッファ (route b/c) で送る。文字列長の上限は §9 のデコーダ上限に含める
 - **パッチのドロップ禁止** (Addを落とすと後続のSetStyleが壊れる)。バッファ溢れ時は full スナップショットで再同期
 - **フレームのトランザクション化 (N3)**: route (a) の逐次 emit で end_frame 中に trap した場合に備え、差分は host の一時バッファに溜め、end_frame が正常終了した時点でコミットする。trap・上限超過時は丸ごと破棄する
 - バッファはフレーム単位 (毎フレーム先頭でreset)。リングバッファではない
-- host側デコーダのワイヤフォーマット: magic "SLFG" + version u16、レコード = opcode u8 + flags u8 + len u32 + 8Bアライン、varint数値、文字列は64B閾値 (§17)
+- ワイヤフォーマット (magic "SLFG" + version u16、レコード = opcode u8 + flags u8 + len u32 + 8Bアライン、varint、文字列64B閾値) は **(b) 専用に格下げ** (A1)。(a) の正本は §17 の op 表
 
 ### 5.3 フレームシーケンスと状態機械
 
-- begin_frame → events (キューから消費) → state push → end_frame (差分を転送) → hostが差分適用 → Yoga → Scene → present
+- begin_frame(dt_us, flags) → events (InFrame中は同期処理) → state push → end_frame (差分を転送) → hostが差分適用 → Yoga → Scene → present
+- **入力の同期モデル (A3)**: InFrame 中の入力は同期処理し `solfege_event` の consumed を即座に返す (`Solfege.handleInput(ev): Result[SolfegeError, Boolean]`)。キュー (上限1024、F1) は InFrame 外 (OSコールバック等) に届いた入力のみに使い、begin_frame で順に処理する (consumed は不明扱い、`takeConsumed()` で取得可)。キュー超過時はその入力をゲームへ素通しする (consumed=false、W4)。`Solfege.injectEvent` は生入力を受け、host がヒットテスト・フォーカス判定を行う
 - **reentrancy禁止**: hostコールバック中のwasm再入はキューに積む。違反時は SolfegeError
 - **状態機械 (Q2 拡張)**: Uninit → Idle → InFrame → Delivering → (trap 時) Faulted(Restarting) → Idle、および Shutdown。Delivering は「end_frame 後に wasm が出したイベントをゲームのコールバックへ配る相」とする。コールバック内の `Solfege.*` 呼び出しは次フレームのキューに積むだけ。InFrame 外の `injectEvent` / `pushState` はキューまたは topic ストアへ積み、begin_frame で反映する。trap 検出時は状態機械を Idle へ強制遷移する (F2)
 - host→wasm の同期呼び出しはイベント時のみ。毎フレームは差分の一方通行
@@ -107,6 +111,7 @@ sealed trait Patch derives Codec  // wasm→host フレーム差分
 - StoreLimiter (メモリ既定32MiB)、epoch interruption (deadline、既定4ms/フレーム。N8-2: tick間隔ではなく deadline と明記し、JIT/Airstream初期化用に init 用の別 deadline を持つ)、fuel (命令数、既定1e8)。いずれかでtrapしたら §15.3 の復旧手順へ
 - 注意: fuelはフレーム時間の保護にならない (epochが担う)。hostコールバックは両方を迂回するので §5.3 のreentrancy禁止で担保
 - 本番は epoch のみ有効とし、fuel は決定性テストと上限用に切り替え可能にする (N9)。I0a で「両方有効」と「epoch のみ」を測り比べる
+- 運用規約 (A13): deadline は begin_frame の前に設定し、イベント処理+state push+end_frame の合計に適用する。instantiate 前に init 用の別 deadline を設定する (Scala.js の start 関数対策、C4で確認)。host コールバックの所要時間も deadline に算入するため O(1) に保つ。fuel 上限は最大シーンの 1.5 倍に校正 (A11復元)
 
 ## 6. レンダリングパイプライン (GPUI 3フェーズ)
 
@@ -114,8 +119,8 @@ sealed trait Patch derives Codec  // wasm→host フレーム差分
 2. **Paint**: Scene (四角/角丸/グリフ/画像) をバッチ構築。同一テクスチャ+同一シェーダの連続ノードを1ドローコールに
 3. **Present**: ゲームのレンダーパス内にサブミット
 - クリップ: overflow=hidden は scissor、入れ子は矩形交差。角丸クリップはv2
-- 無効化: ノード単位dirty。**idleフレームはwasm呼び出しを丸ごとスキップ** (§12)
-- **ホスト側アニメーション**: Style.transition(duration, easing) と hover/active/focus 差分は host が wasm 往復なしで適用 (離散化によるガタつき対策)。transition 実行中に SetStyle が来た場合は「現在値から新目標へ再起動」とする (N13)
+- 無効化: ノード単位dirty。wasm の begin/end スキップは「入力なし・state push なし・transition なし・end_frame 戻り bit0 wantsNextFrame=0」のときのみ (A4)。`Solfege.endFrame()` は `FrameInfo(needsNextFrame)` を返す
+- **ホスト側アニメーション**: Style.transition(duration, easing) と hover/active/focus 差分は host が wasm 往復なしで適用 (離散化によるガタつき対策)。transition 実行中に SetStyle が来た場合は「現在値から新目標へ再起動」とする (N13)。hover/active/focus/disabled は SET_PROP の state ビットで表し、`SET_TRANSITION(id, propId, duration_ms<<8|easing)` で指定 (A19)。GPU 状態は premultiplied alpha、depth 無効、scissor、2 パイプラインと明記 (A11: v0.3 §17.6 から復元)。Linux v1 バックエンドは GL に固定 (Vulkan は experimental のため v1 対象外、A18)
 - フレーム調停: ゲーム側が `Solfege.beginFrame()` / `Solfege.endFrame()`
 
 ## 7. テキストパイプライン
@@ -123,7 +128,7 @@ sealed trait Patch derives Codec  // wasm→host フレーム差分
 - シェーピング: HarfBuzz C API。行折り返しは自前 (CJK文字単位/欧文単語単位。UAX#14・ICUはv2)
 - ラスタライズ: FreeType (FTL)。**ハイブリッド方式**: 24px未満のCJKはビットマップAA、大きい文字はSDF。I3でゴールデン比較
 - アトラス: グリフアトラスLRU、1024px R8ページ、シェーピング結果は文字列ハッシュでキャッシュ
-- フォント: OFLのみ (Noto Sans JP / M PLUS 1p)。サブセット化を検討し Reserved Font Name をCIで静的チェック。縦書きはv1非対応
+- フォント: OFLのみ (Noto Sans JP / M PLUS 1p)。サブセット化を検討し Reserved Font Name をCIで静的チェック。縦書きはv1非対応。フォールバック列 (main → 指定列 → .notdef)、シェーピングキャッシュキー、SDF パラメータ、禁則の最小セット、ellipsis の方式を明記 (A11: v0.3 §17.5 から復元)
 
 ## 8. 入力ルーティング
 
@@ -131,25 +136,34 @@ sealed trait Patch derives Codec  // wasm→host フレーム差分
 - 消費: UIが消費したらゲームへ渡さない。capture→target→bubbling、wasm側でstopPropagation
 - 入力キューに上限 (既定1024件) を設ける (F1)。超過時の合成は pointer move と wheel のみ (最新/積算に畳む)。key down/up は絶対に捨てない (押しっぱなしになる)。超過時は Event 1 件 (kind = QueueOverflow) を wasm 側へ通知する
 - 入力源は「アクション層」に正規化してから配信 (v1はキーボード+マウス。IRはアクション層経由の設計で、v2でパッド追加)
-- IME/本格テキスト入力はv1非スコープ
+- IME/本格テキスト入力はv1非スコープ (TextField 含めず、A20/B3)
+- **フォーカス (A5)**: Tab順=ツリー順、方向移動は v0.3 §17.8 を復元して host が行う (中心間距離最小へ)。focus ring は host 標準。wasm からのフォーカス要求は `SET_FOCUS(id)`。`focusable` プロパティあり
+- **ポインタキャプチャ (A5)**: `CAPTURE(id, on)`。pointer up/cancel で自動解除
+- **wheel 正規化 (A11)**: 行/ピクセル差を吸収して正規化
+- **レイヤー (A5/B6)**: ルートに固定3レイヤー Base / Popup / Tooltip。Popup に `modal` フラグで下層への入力を遮断。`pointerEvents: none|auto` と `disabled` プロパティを追加。ヒットテストは上層優先、フォーカストラップと Esc 閉じあり
+- **文字入力 (A20/B3)**: `CHAR(codepoint)` イベント種別と「フォーカス要素が文字入力を受ける」IR フラグのみ予約
 
 ## 9. セキュリティと脅威モデル
 
 - 脅威モデル: ゲームが読み込むUIモジュール (将来のMOD) がホストを壊さないこと
 - wasm側: capability最小import、WASI無効、StoreLimiter/epoch/fuel
 - host側デコーダの上限: ノード数/ツリー深さ/文字列長/1フレームのパッチ数。超過と範囲外Idはエラー。AtlasRef/フォントはhost登録IDのみ (wasmからパス指定不可)
+- **パッチ検証の不変条件 (A10、違反は §15.3 の Faulted と同等)**: Id 一意・世代一致・親が存在し自己や子孫でない (循環禁止)・index ∈ [0, 子数]・REMOVE は子孫ごと・Add 前の Set* 禁止・propId は既知で型と範囲が正しい・浮動小数は有限かつ |v| ≤ 1e6 (NaN/Inf は Yoga に渡さない)・文字列は正当な UTF-8 (不正は置換せず拒否)
+- **既定上限 (Config で変更可、A10)**: ノード 10,000、深さ 64、1フレームのパッチ 20,000、host コールバック呼び出し 50,000、emit_event 256/フレーム (kind 空間: 0x0000–0x0FFF はフレームワーク予約、0x1000〜 はアプリ定義。host は Config の allowlist のみ受理)、文字列 4KiB、状態 payload 4KiB
 - デコーダのfuzzをI1から
 - `.cwasm` は信頼境界: exe埋め込み時にSHA-256検証、不一致・デシリアライズ失敗でJITへフォールバック (N6 確定済み: フルビルドのため JIT フォールバック有効)。.cwasm は host 本体と同じ Engine 設定 (epoch/fuel/GC等) とベースライン CPU 機能で、ビルド工程が生成する (CI の実行機依存にしない)
+- **SHA-256 検証の意味 (A17)**: 埋め込み .cwasm のハッシュ検証は exe 自体を改変できる攻撃者には効かない。検証対象は外部ファイルのキャッシュと将来の外部モジュールのみとし、埋め込み分の保護は OS のコード署名に任せる
 - v1は自前UIのみで署名なし。外部wasmはv2で wsc/Ed25519+SHA-256
 
 ## 10. ビルド・配布・ターゲット・ライセンス
 
 - sbt crossProject。`solfege-ui` は Scala.js 1.23 で `moduleKind := WasmModule` (bare)
-- **v1ターゲット3環境**: Linux x86_64、Windows x86_64、macOS arm64 (Scala NativeのWindows aarch64非対応のため)
-- wasmtime静的libは数十MBになりうるので runtime-onlyビルド/動的リンクを検討
-- **N6 確定 (2026-12-13 採決「推奨案で」)**: (i) フルビルド (JIT可) を採用し配布サイズを受け入れる。runtime-only は不採用 (.cwasm が Engine設定/CPU機能に依存しており利用者環境で読めないリスクを重視)。§9 の JIT フォールバック記述はこのまま維持する
+- **v1ターゲット3環境**: Linux x86_64、Windows x86_64、macOS arm64。Linux arm64 / Windows arm64 は v1 非対象・v2 以降で再検討 (CI・実機検証コストのため。「不可能」とは書かない) (B2/W2: 「Scala Native の aarch64 非対応」は未確認のため根拠にしない)
+- wasmtime は**フルビルド (JIT可) で確定** (N6、2026-12-13 採決「推奨案で」)。静的lib肥大 (数十MB) は受け入れる。runtime-only は不採用。§9 の JIT フォールバック記述はこのまま維持 (A12: runtime-only 検討の残滓を削除)
 - **公証 (N7)**: macOS の署名・公証配布を v1 に含む場合、deserialize した .cwasm の実行にも実行可能メモリ権限 (JIT系entitlement) が必要 (要確認)。I0a の合格条件に「公証済みバイナリでの実行」を加える。Engine 設定は差し替え可能にしておき、将来の Pulley (インタプリタ) に備える
 - 配布: 単一exe = ゲームバイナリ + 埋め込みwasm (.cwasm優先+SHA-256検証) + wasmtime
+- macOS は署名・公証付きで配布する (B1)。公証済みバイナリでの wasmtime 動作 (.cwasm ロード/JIT) は I0c ゲートで確認 (entitlement は allow-jit / allow-unsigned-executable-memory のどちらで足りるか未確認、C8)
+- 外部 UI モジュール (MOD) は v1 では許さない (B5): wasm はゲーム作者がビルド時に同梱するもののみ。署名付き MOD は v2。`solfege_abi_version` は v1 から export する
 - **ライセンス: LGPL-3.0-only** (静的リンク時のソース提供義務はSolfege部分にかかることをREADMEに明記)
 - 依存は全permissive (NOTICEに一覧): sokol=zlib、Yoga=MIT、HarfBuzz=Old MIT、FreeType=FTL、wasmtime=Apache-2.0+LLVM例外、Scala.js/Native=Apache-2.0、フォント=OFL
 - 命名: Solfege / repo `solfege` (SHA-256 object format) / パッケージ `solfege.*`
@@ -158,13 +172,14 @@ sealed trait Patch derives Codec  // wasm→host フレーム差分
 
 | Increment | 部品 | テスト/合格条件 |
 |---|---|---|
-| I0a | 数値のみHello wasmのwasmtime往復 | 往復決定性、制限下trap、クラッシュ耐性、wasm-objdumpでexport/import/wasm-features検証、転送路(b)のanyref/arrayコピー可否 (長さ取得・一括コピー関数の有無、export された Array[Byte] の実際の wasm 型、host→wasm の配列生成可否、Scala例外が trap か wasm例外 か)、公証済みバイナリでの実行 (N7)、**数値目標 (F7)**: スカラー往復 ≤2µs/回 (100万回平均)、route (a) 1000パッチ ≤0.15ms、route (b) 64KiB取得 ≤0.1ms (メモリコピー相当速度が出なければ (b) 不採用)、.cwasm deserialize ≤20ms、Airstream込み wasm ≤1MB、100万フレーム soak で GC ヒープ増分 ±5% 以内、trap復旧完了 ≤50ms、fuel両方有効 vs epochのみ の比較 (N9) |
-| I0b | Airstream 17.2.0 のbare WasmModuleリンク試験 | リンク可否の確定。失敗時は自前リアクティブコアへ (§20.4) |
+| I0a | 数値のみHello wasmのwasmtime往復 | 往復決定性、制限下trap、クラッシュ耐性、wasm-objdumpでexport/import/wasm-features検証、転送路(b)のanyref/arrayコピー可否 (長さ取得・一括コピー関数の有無、export された Array[Byte] の実際の wasm 型、host→wasm の配列生成可否、Scala例外が trap か wasm例外 か)、Scala 3.9.x + Scala.js 1.23.x + sbt 2.1.x のビルド成立、import は solfege モジュール分のみ (C4/W7)、**数値目標 (F7改訂, A1)**: スカラー往復 ≤2µs/回 (100万回平均)、route (a) 1000パッチ ≤0.15ms (C1)、route (b) は Array[Long] 8192要素取得 ≤0.3ms (C2)、.cwasm deserialize ≤20ms、Airstream込み wasm ≤1MB、100万フレーム soak で GC ヒープ増分 ±5% 以内、trap復旧完了 ≤50ms、fuel両方有効 vs epochのみ の比較 (N9) |
+| I0b | Airstream 17.2.0 のbare WasmModuleリンク試験 | **確認のみ** (A9/B4: 自前コアが本線、予測は失敗)。二値で記録し、失敗箇所一覧は docs/increments/ へ |
 | I1 | 最小IR契約 + 転送路選定 (a)/(b)/(c) | ラウンドトリップ、コンパイル時契約違反デモ、デコーダfuzz開始、転送路実測 |
 | I2 | 最小描画 (sokol四角) | ピクセルスモーク、バックエンドごとのゴールデン画像+許容閾値 |
 | I3 | 日本語テキスト | CJKシェーピング既知答案 + ハイブリッド方式ゴールデン |
 | I4 | M0 ボタン往復 | 入力→イベント→差分→描画スモーク |
 | I5 | M1 Yoga統合 | 回帰テスト一式、冪等性プロパティテスト (差分適用=全置換) |
+| I0c | 公証・配布環境の検証 (B1/B2) | 公証済み macOS バイナリで wasmtime 起動・.cwasm ロード・JIT が動くこと、entitlement 最小構成の確定、Scala Native の Windows ARM64 実状況、Steam 配信での公証要否 (C8) |
 | I6 | M2 実ゲーム接続 | フレームバジェット実測 |
 
 - 決定性: wasm側の時計/乱数はimport注入。決定性テストはfuelで制御 (epochは非決定)
@@ -175,7 +190,8 @@ sealed trait Patch derives Codec  // wasm→host フレーム差分
 ## 12. パフォーマンス予算
 
 - 4シナリオ (idle / hover / HUD 100ノード / トランジション中) ごとに p99 を計測して予算化。idleフレームはwasm呼び出しをスキップするのでほぼ0
-- 目安 (I6で実測確定): 60fpsフレーム16.6msのうちUI層はシナリオ次第で <1ms を目標
+- 予算表暫定値 (A14、C13で確定): idle 0ms、hover ≤0.2ms、HUD 100ノード更新 ≤0.8ms (内訳: wasm 0.2 / パッチ適用 0.1 / レイアウト 0.2 / Scene 0.2 / アップロード+描画 0.1)、transition 中 ≤0.3ms (host のみ)。p99 で評価
+- bench ハーネス (A11: v0.3 §17.11 から復元): clock_gettime MONOTONIC、p50/p99、フェーズ分離、固定シーン。GPU-less CI は Linux のソフトウェア GL (llvmpipe 等) を golden 正本とし、Windows/macOS は閾値つきスモークのみ。ロジックテストは sokol dummy backend (A18)
 
 ## 13. 机上決定事項
 
@@ -195,12 +211,17 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 ### 15.1 スレッド
 - wasmはゲームのメインスレッドで同期実行。Storeはスレッドローカル (別スレッドはv2)
 - epochタイマーは **C側スレッド** で回す (Boehm GC配下でScalaヒープに触れない)
+- host コールバックの hot path は `wasmtime_func_new_unchecked` / `wasmtime_func_call_unchecked` 系を最初から使う (存在と効果は C1 で確認) (A15)
 
 ### 15.2 エラー
-- 公開APIは全て `Result[SolfegeError, A]` (sealed trait 8種)。C FFI境界にpanicを伝播させない
+- 公開APIは全て `Result[SolfegeError, A]`。C FFI境界にpanicを伝播させない
+- SolfegeError の全列挙は v0.3 §17.9 を復元して記載する (A11。少なくとも InitFailed / AbiMismatch / BridgeOverflow (A6) / LimitExceeded / InvalidPatch / TrapRecovered / Shutdown を含む)
 
 ### 15.3 trap復旧
-- Moduleは再利用、Store/Instanceは作り直す。再開は上限+バックオフ付き。trap 検出時は状態機械を Idle へ強制遷移し、未配信の出力バッファと入力イベントキューを破棄する (F2)。host 側の Id キー状態 (スクロール位置・フォーカス・ポインタキャプチャ・hover・進行中 transition) は明示的に破棄する (N2)
+- Moduleは再利用、Store/Instanceは作り直す。trap 検出時は状態機械を Idle へ強制遷移し、未配信の出力バッファと入力イベントキューを破棄する (F2)。host 側の Id キー状態 (スクロール位置・フォーカス・ポインタキャプチャ・hover・進行中 transition) は明示的に破棄する (N2)
+- **復旧の数値と手順 (A8)**: 再起動は 60 秒の窓で最大 3 回、待ち 0 / 1 / 5 秒 (壁時計)。超えたら恒久フォールバック (host 内蔵の静的 Scene で「UI unavailable (code N)」を表示、wasm 非依存。内蔵フォントも OFL の最小フォントを同梱、W6)。init 時の trap も回数に数える。`onUiFault(SolfegeError, restartsLeft)` をゲームへ通知し、UI 不在中の入力は全てゲームへ素通し (consumed=false)。復旧後の初回フレームは full snapshot + 全 topic 再 push + 購読再確立
+- **snapshot の保証 (A6)**: wasm は保持型ツリー (ノード表) を持ち、バインディングは表とパッチの両方を更新する。snapshot は表の走査で生成。staging が上限超過ならそのフレームを破棄して次 begin_frame に full 要求を立てる。snapshot 自体が上限を超えたら BridgeOverflow (致命、Faulted 扱い) で再要求しない
+- **GC 循環リーク対策 (A16)**: wasmtime の collector は C API から固定できない (DRC は循環ゴミを回収できない) ため、自前コアは dispose 時に相互参照を明示的に切る (循環を作らない設計規約)。計画的なインスタンス再生成 `Solfege.recycleUi()` (画面遷移時、状態は topic から復元) を用意し、soak (C3) で漏れが見えたら必須化する
 - 復旧後の最初のフレームは全量スナップショットを再送
 - wasm内のVar等の状態は失われるので、重要な状態は host側 topic 規約に一本化する (Q3: 数値のみABIでは任意構造を運べないため `snapshot()`/`restore()` は削除)。復旧後は全 topic の最新値を再 push する。復旧前に emit 済みのイベントは捨てる
 - ゲーム本体は落とさない (フォールバック表示に切替)
@@ -209,6 +230,7 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 
 - **fine-grained bindings (I1より前に確定する不可逆決定, Q4賛成)**: ツリー全体のO(N)差分は毎フレームでは無駄なので、Signal更新が直接 SetStyle/SetText パッチを発行する方式を本線に。リストは split で差分化
 - パッチの順序不変条件: 親 Add → 子 Add → Set*、Remove は子孫ごと。同一フレーム内の (id, prop) は後勝ちで畳む。バインディングの寿命はノードの寿命に束縛する
+- リアクティブ層は自前最小コアが本線 (A9/B4、§3 と同じ)。Airstream 互換 API の最小サブセット (Var / Signal / EventStream / Observer / Owner / split) で書き、I0b はリンク可否の確認のみ
 - **ツリー差分との書き分け (F6)**: ノードの生成・破棄・親子関係の変更はツリー差分、既存ノードのプロパティ変更は細粒度バインディング。入れ替えは「破棄+生成」としてツリー差分側に倒す (§19 の記述もこちらに合わせる)
 - **スクロールの所有権 (F3)**: オフセットは host が所有し wasm は購読のみ、慣性も host 側で完結、wasm には確定オフセットのみ渡す。wasm→host に `SetScroll(id, x, y, animated)` を追加し (N5)、host→wasm の Scroll は絶対オフセットとする。ビューポート/コンテンツサイズは Layout イベントで購読ノードのみに通知
 - バッチング: 「描画島」をツリー構築時に記録
@@ -217,13 +239,39 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 - 公開API: `Solfege.init/beginFrame/endFrame/injectEvent/pushState`。sbtプラグイン `sbt-solfege` は v1.0 同時公開から外し、v1 は手動ビルド手順で足りる (N14)
 - 自前リアクティブコア (I0b失敗時の本線, Q5/F9): Signal/Var/Observer/split に Owner (購読の寿命スコープ。ノード Remove で自動解除しリーク防止)、グリッチフリーな伝播順序 (ダイヤモンド依存で中間状態を見せない)、キー付き split (キーごとに子 Owner)、時間源として begin_frame の `dt` を Ticker で公開 (JSタイマー不可)、ユーザーコールバックの例外で伝播が壊れないこと、を要件に追加する
 
-## 17. ABI詳細 (v0.5: 数値のみABIで書き直し)
+## 17. ABI詳細 (v0.8: シグネチャ正本、A2)
 
-- export: `solfege_init` / `solfege_shutdown` / `solfege_begin_frame` / `solfege_end_frame` / `solfege_event(id, kind, a, b, c): u32` (consumed) / `solfege_push_state(topic: u32, version: u32, a: i64, b: i64, c: i64)` (N1) / `solfege_abi_version(): u32` (N4) + 転送路固有の取得系。`solfege_event` の引数型 (i64/f64 のビット割り当て: 座標 f32×2 + ボタン + 修飾キー) はここで表に定める
-- import: `solfege_emit_event(...)` / `solfege_subscribe_state(topic: u32)` / `now_ms(): i64` / `rng(): i64` / (route a) `emit_patch(op: u32, a: i64, b: i64, c: i64)` / デバッグビルド限定 `log_i64(a: i64)` 等 (N10)
-- 転送路: §5.2 の (a) を既定候補とし、I0aで (b) のanyref/arrayコピー可否を検証、I1で実測して確定。(c) は最終手段。**フォールバック判断木 (F8)**: 転送路は (a)→(b)→(c)、リアクティブ層は Airstream→自前コア。いずれも失敗なら I0a 不合格として自前コア路線を本線化する。(b) が成立した場合のみ、wasm 側の出力バッファを再利用し長さだけ `getOutputLen` で返す方式とする (F4)
+- **export (host→wasm、すべて数値) の正本**:
+
+| 名前 | 引数 | 戻り | 備考 |
+|---|---|---|---|
+| `solfege_abi_version` | () | i32 | `major<<16 | minor`。major 一致必須、host.minor ≥ wasm.minor (N4) |
+| `solfege_set_config` | (key i32, value i64) | i32 | init 前のみ。key 表は下記 |
+| `solfege_init` | () | i32 | 0=OK |
+| `solfege_shutdown` | () | — | |
+| `solfege_begin_frame` | (dt_us i64, flags i32) | i32 | flags bit0 = full snapshot 要求 (A4) |
+| `solfege_event` | (kind i32, target i64, a i64, b i64) | i32 | bit0=consumed。座標は f32×2 を a に格納 (x bits \| y<<32) |
+| `solfege_state_begin` | (topic i32, version i32, total_len i32) | i32 | 可変長 payload の開始 (V1解) |
+| `solfege_state_chunk` | (a,b,c,d i64) | i32 | 32B/呼び出し、リトルエンディアン、最後は 0 埋め |
+| `solfege_state_commit` | () | i32 | 古い version は破棄。end_frame までに commit されなければ破棄 |
+| `solfege_push_state` | (topic i32, version i32, a,b,c i64) | i32 | ≤24B のショートカット (begin+chunk+commit と等価、W5) |
+| `solfege_end_frame` | () | i32 | bit0=wantsNextFrame、bit1=snapshotComplete (A4) |
+
+- **set_config の key 表 (A11復元+追加)**: INSTANCE_GEN / SURFACE_W / SURFACE_H / SCALE_F32BITS / SEED / memoryLimitMiB / fuelPerFrame / epochIntervalMs / atlasBudgetBytes / fonts / locale / 各 §9 の上限
+- **import (wasm→host、モジュール名 `solfege`) の正本**:
+
+| 名前 | 引数 | 戻り | 備考 |
+|---|---|---|---|
+| `emit_patch` | (op i32, id i64, a i64, b i64) | — | route (a) の正本 |
+| `emit_event` | (kind i32, id i64, a i64, b i64) | — | host はキューに積むだけ (Delivering で配信)。kind 空間と上限 256 は §9 |
+| `subscribe_state` | (topic i32) | i32 | 購読ビットマスク (topic < 32) |
+| `now_ms` / `rng` | () | i64 | ms 精度の時計 / SEED からの決定乱数列 |
+| `log_i64` | (v i64) | — | デバッグビルド限定 (N10) |
+
+- **op コード (i32) = `class<<24 | code`** (V6の予約表): class `0x01`=構造 (ADD/REMOVE/MOVE)、`0x02`=プロパティ (SET_PROP、state ビット付き、A19)、`0x03`=文字列 (STR_BEGIN/STR_CHUNK、24B/チャンク)、`0x04`=host 所有物 (SET_SCROLL/SET_FOCUS/CAPTURE/SET_TRANSITION/SUBSCRIBE_LAYOUT、A5)、`0x7F`=制御 (SNAPSHOT_BEGIN/END)、`0x80`以上=無視可能な拡張。それ以外の未知 op はエラー
+- 転送路 (A1で確定): **(a) を既定**とし I1 で実測確定。(c) は削除。(b) は Array[Long] 版のみ I1 の比較対象 ((a) の 2 倍以上悪い場合のみ昇格)。**フォールバック判断木 (F8改訂、W8)**: 転送路は (a)→(b) のみ。リアクティブ層は自前コア本線 (A9) で I0b は確認のみ。F4 は撤回済み
 - バッファ: フレーム単位、毎フレームreset、ドロップ禁止、溢れたらfullフラグ+全量スナップショット
-- ワイヤフォーマット (hostデコーダ用): magic "SLFG" + version u16、レコード = opcode u8 + flags u8 + len u32 + 8Bアライン、varint、文字列64B閾値
+- ワイヤフォーマット (magic "SLFG" 等) は (b) 専用 (A1)。(a) の正本はこの節の op 表
 - I0a/I0b の結果を受けて微調整する (構造は変えない)
 
 ## 18. 依存ライブラリ (ピン留め、2026-12-13)
@@ -334,9 +382,20 @@ topicのu32 enum化、consumedビット、setConfig、reentrancy禁止+状態機
 | F9 リーク対策 | 低 | 採用 (Ownerモデル, Q5) | §16 |
 | F10 全文スイープ | 低 | 採用 (N8を出発点にv0.6で実施) | 全体 |
 
-## 21. 次回Claude精査 (v0.5対象) の論点
+### 20.7 第3回精査 (Claude, v0.7対象) と B決定の対応表 (v0.8反映)
 
-第2回精査は 2026-12-13 に完了 (返答: `docs/review/2026-12-13-claude-review-response-v0.5.md`、プロンプト: `docs/review/2026-12-13-review-prompt.md`)。v0.6 で反映済み (§20.6)。残る論点 (I0a 結果待ち): host→wasm の配列生成可否 (N1関連) は「I0a の結果次第」で未決、公証 macOS の v1 含有 (N7) は「未定」。N6 は v0.7 で確定済み (フルビルド/JIT可)。かつての主な問い:
+- 返答: `docs/review/2026-12-13-claude-review-response-v0.7.md`、B決定: `docs/review/2026-12-13-b-items-decision.md`、内部精査 round3: `docs/review/2026-12-13-vibe-review-round3.md` (W1〜W9)
+- **A 群 (机上確定、20件)**: A1 転送路確定 (a)既定/(c)削除 → §5.2/§17、A2 ABI正本表 → §17、A3 入力同期 → §5.3/§8、A4 idle条件 → §6、A5 フォーカス/キャプチャ/レイヤー → §8、A6 保持型ツリー/snapshot → §15.3、A7 Idビットレイアウト → §4、A8 trap復旧数値 → §15.3、A9 自前コア本線 → §3/§16、A10 不変条件+上限 → §9、A11 脱落仕様復元 → 各所、A12 文書掃除 → 各所、A13 epoch/fuel運用 → §5.4、A14 予算表 → §12、A15 unchecked hot path → §15.1、A16 GC循環対策 → §15.3、A17 .cwasmハッシュの意味 → §9、A18 GPU-less CI → §12、A19 stateビット/SET_TRANSITION → §6/§17、A20 CHAR予約 → §8/§4
+- **B 群 (人間判断、6件)**: B1〜B6 すべて推奨案で決定済み (b-items-decision.md)。B1 公証は v1 含めるが I0c ゲート、B2 arm64 は v1 非対象 (根拠はコスト、W2)、B3 TextField なし、B4 自前コア本線、B5 MOD 不可、B6 固定3レイヤーあり
+- **C 群 (実測、14件)**: C1〜C14 を I0a (C1/C4) / I0b (C5) / I0c (C8) / I2〜I6 で計測し `docs/increments/` へ記録
+- 内部精査 round3 の W1〜W9: W2/W3/W8 を v0.8 で対応、W1 は A11 復元時の注意として反映、W4〜W7 も各所に反映済み
+
+## 21. 未決一覧 (v0.8時点、A12で改題)
+
+第3回精査 (v0.7対象) も完了 (返答: `docs/review/2026-12-13-claude-review-response-v0.7.md`、内部精査 round3: `docs/review/2026-12-13-vibe-review-round3.md`)。v0.8 で A1〜A20 と B決定を反映済み (§20.7)。残る未決は実測のみ:
+- **B 群**: B1〜B6 すべて決定済み (docs/review/2026-12-13-b-items-decision.md)
+- **C 群**: C1〜C14。I0a (C1/C4) → I0b (C5、確認のみ) → I0c (C8) → I2〜I6 で計測し `docs/increments/` へ
+- 机上の未決は解消済み (host→wasm はスカラーのみで確定、N6 はフルビルドで確定)。かつての主な問い:
 
 1. §5.2 の転送路 (a)/(b)/(c) について、I0aで検証すべき観点 (anyref/arrayコピー関数の有無を含む) は十分か
 2. §5.3 の状態機械 (Idle→InFrame→Delivering) に抜け漏れはないか

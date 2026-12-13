@@ -59,3 +59,17 @@ SPEC v0.7 (commit 98df3cb4) の差分を必ず反映すること:
 - 文字列は UTF-8 を 8B パックした継続レコードで転送 (テーブルID方式は使わない)
 - N6 確定: wasmtime はフルビルド (JIT可)。.cwasm の SHA-256 不一致・deserialize 失敗時は JIT へフォールバック
 - I0a の数値目標は SPEC §11 の F7 項目を参照 (スカラー往復 ≤2µs、route (a) 1000パッチ ≤0.15ms、route (b) 64KiB ≤0.1ms、deserialize ≤20ms、Airstream込み wasm ≤1MB、soak GC ±5%、trap復旧 ≤50ms)
+
+---
+
+## 7. SPEC v0.8 差分 (2026-12-13) — このプロンプトは v0.8
+
+SPEC v0.8 (A1〜A20 + B決定反映済み) に合わせること:
+- 転送路は (a) emit_patch 既定・(c) 削除。(b) は Array[Long] 版のみ I1 で比較。F4撤回済み。host→wasm はスカラーのみ
+- ABI の正本は SPEC §17 のシグネチャ表 (export/import/op)。§5.1 の記述は参照のみ
+- 状態機械 Uninit/Idle/InFrame/Delivering/Faulted(Restarting)/Shutdown、trap時 Idle復帰+キュー破棄
+- 入力は InFrame 中同期処理 (consumed 即時返却)、InFrame 外のみキューへ
+- Id = instance_gen(16)|slot_gen(16)|index(32)、INSTANCE_GEN は set_config で init 前に渡す
+- リアクティブ層は自前最小コアが本線 (Airstream互換API)。I0b は確認のみ
+- 固定3レイヤー (Base/Popup/Tooltip)、フォーカス/キャプチャ/SET_SCROLL 等の host 所有物 op (class 0x04)
+- I0a 合格条件: ビルド成立 (Scala 3.9.x + Scala.js 1.23.x + sbt 2.1.x)、import は solfege のみ、数値目標は SPEC §11
