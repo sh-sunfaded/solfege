@@ -1,0 +1,177 @@
+--- a/dotty/tools/backend/sjs/JSDefinitions.scala
++++ b/dotty/tools/backend/sjs/JSDefinitions.scala
+@@ -54,6 +54,10 @@
+   @threadUnsafe lazy val JSNativeAnnotType: TypeRef = requiredClassRef("scala.scalajs.js.native")
+   def JSNativeAnnot(using Context) = JSNativeAnnotType.symbol.asClass
+ 
++  // [solfege PoC] Scala.js 1.23 Wasm interop annotations (absent from older scalajs-library)
++  def WasmImportAnnot(using Context): Symbol = getClassIfDefined("scala.scalajs.wasm.annotation.WasmImport")
++  def WasmExportAnnot(using Context): Symbol = getClassIfDefined("scala.scalajs.wasm.annotation.WasmExport")
++
+   @threadUnsafe lazy val JSAnyType: TypeRef = requiredClassRef("scala.scalajs.js.Any")
+   def JSAnyClass(using Context) = JSAnyType.symbol.asClass
+   @threadUnsafe lazy val JSObjectType: TypeRef = requiredClassRef("scala.scalajs.js.Object")
+--- a/dotty/tools/backend/sjs/JSCodeGen.scala
++++ b/dotty/tools/backend/sjs/JSCodeGen.scala
+@@ -436,7 +436,8 @@
+     // Generate members (constructor + methods)
+ 
+     val methodsBuilder = List.newBuilder[js.MethodDef]
+-    val jsNativeMembersBuilder = List.newBuilder[js.JSNativeMemberDef]
++    val jsNativeMembersBuilder = List.newBuilder[js.TopLevelImportDef]
++    val wasmExportDefsBuilder = List.newBuilder[js.TopLevelWasmMethodExportDef]
+ 
+     for (tree <- collectValOrDefDefs(td.rhs.asInstanceOf[Template])) {
+       tree match {
+@@ -451,8 +452,24 @@
+           if sym.hasAnnotation(jsdefn.JSNativeAnnot) then
+             if !sym.is(Accessor) then
+               jsNativeMembersBuilder += genJSNativeMemberDef(dd)
++          else if hasWasmAnnot(sym, jsdefn.WasmImportAnnot) then
++            // [solfege PoC] @WasmImport def -> WasmImportedMethodDef
++            jsNativeMembersBuilder += genWasmImportedMethodDef(dd)
+           else
+-            methodsBuilder ++= genMethod(dd)
++            val methods = genMethod(dd)
++            methodsBuilder ++= methods
++            // [solfege PoC] @WasmExport def -> static forwarder + TopLevelWasmMethodExportDef
++            if hasWasmAnnot(sym, jsdefn.WasmExportAnnot) then
++              for
++                annot <- sym.getAnnotation(jsdefn.WasmExportAnnot)
++                exportName <- annot.argumentConstantString(0)
++                method <- methods
++              do
++                val exportTarget = genWasmExportedMethodForwarder(dd, method)
++                methodsBuilder += exportTarget
++                wasmExportDefsBuilder += js.TopLevelWasmMethodExportDef(
++                    jswkn.DefaultModuleID, exportName, exportTarget.name.name)(
++                    exportTarget.pos)
+       }
+     }
+ 
+@@ -465,7 +482,7 @@
+     val memberExports = jsExportsGen.genMemberExports(sym)
+ 
+     // Generate top-level export definitions
+-    val topLevelExportDefs = jsExportsGen.genTopLevelExports(sym)
++    val topLevelExportDefs = jsExportsGen.genTopLevelExports(sym) ::: wasmExportDefsBuilder.result()
+ 
+     // Static initializer
+     val optStaticInitializer = {
+@@ -528,7 +545,7 @@
+                 methods = forwarders,
+                 jsConstructor = None,
+                 jsMethodProps = Nil,
+-                jsNativeMembers = Nil,
++                topLevelImportDefs = Nil,
+                 topLevelExportDefs = Nil
+             )(js.OptimizerHints.empty)
+             generatedStaticForwarderClasses += sym -> forwardersClassDef
+@@ -689,7 +706,7 @@
+         methods,
+         Some(generatedConstructor),
+         jsMethodProps,
+-        jsNativeMembers = Nil,
++        topLevelImportDefs = Nil,
+         topLevelExports)(
+         OptimizerHints.empty)
+ 
+@@ -1591,6 +1608,59 @@
+     js.JSNativeMemberDef(flags, methodName, jsNativeLoadSpec)
+   }
+ 
++  // [solfege PoC] Scala.js 1.23 Wasm interop ----------------------------------
++
++  private def hasWasmAnnot(sym: Symbol, annot: Symbol): Boolean =
++    annot.exists && sym.hasAnnotation(annot.asClass)
++
++  def genWasmImportedMethodDef(dd: DefDef): js.WasmImportedMethodDef = {
++    implicit val pos = dd.span
++    val sym = dd.symbol
++    val annot = sym.getAnnotation(jsdefn.WasmImportAnnot).get
++    val moduleName = annot.argumentConstantString(0).get
++    val functionName = annot.argumentConstantString(1).get
++    withNewLocalNameScope {
++      withPerMethodBodyState(sym) {
++        val vparamss = dd.termParamss
++        val params = if (vparamss.isEmpty) Nil else vparamss.head.map(_.symbol)
++        js.WasmImportedMethodDef(
++            js.MemberFlags.empty.withNamespace(js.MemberNamespace.PublicStatic),
++            encodeMethodSym(sym),
++            params.map(genParamDef(_)),
++            toIRType(patchedResultType(sym)),
++            moduleName,
++            functionName)
++      }
++    }
++  }
++
++  def genWasmExportedMethodForwarder(dd: DefDef, targetMethod: js.MethodDef): js.MethodDef = {
++    implicit val pos = dd.span
++    val sym = dd.symbol
++    withNewLocalNameScope {
++      withPerMethodBodyState(sym) {
++        val methodName = targetMethod.name.name
++        val resultType = targetMethod.resultType
++        val vparamss = dd.termParamss
++        val params = (if (vparamss.isEmpty) Nil else vparamss.head.map(_.symbol)).map(genParamDef(_))
++        val args = params.map(p => js.VarRef(p.name.name)(p.ptpe)(p.pos))
++        val body = js.Apply(js.ApplyFlags.empty, genLoadModule(sym.owner)(using dd.sourcePos),
++            js.MethodIdent(methodName), args)(resultType)
++        js.MethodDef(
++            js.MemberFlags.empty.withNamespace(js.MemberNamespace.PublicStatic),
++            js.MethodIdent(methodName), originalNameOfMethod(sym), params,
++            resultType, Some(body))(OptimizerHints.empty, Unversioned)
++      }
++    }
++  }
++
++  private def genWasmImportedMethodCall(tree: Apply): js.Tree = {
++    implicit val pos = tree.span
++    val sym = tree.fun.symbol
++    js.ApplyWasmImport(encodeClassName(sym.owner), encodeMethodSym(sym),
++        genActualArgs(sym, tree.args))(toIRType(patchedResultType(sym)))
++  }
++
+   private def genMethod(dd: DefDef): Option[js.MethodDef] = {
+     withScopedVars(
+         localNames := new LocalNameGenerator
+@@ -2504,7 +2574,7 @@
+         jsFieldDefs += fdef
+     }
+ 
+-    assert(originalClassDef.jsNativeMembers.isEmpty,
++    assert(originalClassDef.topLevelImportDefs.isEmpty,
+         "Found JS native members in anonymous JS class at " + pos)
+ 
+     assert(originalClassDef.topLevelExportDefs.isEmpty,
+@@ -2518,7 +2588,7 @@
+           ClassKind.AbstractJSType, None, Some(parent), interfaces = Nil,
+           jsSuperClass = None, jsNativeLoadSpec = None, fields = Nil,
+           methods = originalClassDef.methods, jsConstructor = None,
+-          jsMethodProps = Nil, jsNativeMembers = Nil, topLevelExportDefs = Nil)(
++          jsMethodProps = Nil, topLevelImportDefs = Nil, topLevelExportDefs = Nil)(
+           originalClassDef.optimizerHints)
+     }
+ 
+@@ -3067,7 +3137,10 @@
+       args: List[Tree]): js.Tree = {
+     implicit val pos = tree.span
+ 
+-    js.BinaryOp(js.BinaryOp.String_+, genExpr(receiver), genExpr(args.head))
++    // [solfege PoC] IR 1.23: String_+ requires `string` operands (same as the IR 1.22 deserialization hack)
++    def toStr(t: js.Tree): js.Tree =
++      if (t.tpe == jstpe.StringType) t else js.UnaryOp(js.UnaryOp.ToString, t)
++    js.BinaryOp(js.BinaryOp.String_+, toStr(genExpr(receiver)), toStr(genExpr(args.head)))
+   }
+ 
+   /** Gen JS code for a call to Any.## */
+@@ -3212,6 +3285,8 @@
+     if (isDelambdafyTarget(sym)) {
+       // Force inlining at compile-time
+       genApplyInline(consumeDelambdafyTarget(sym), receiver, args)
++    } else if (hasWasmAnnot(sym, jsdefn.WasmImportAnnot)) {
++      genWasmImportedMethodCall(tree)
+     } else if (isMethodStaticInIR(sym)) {
+       genApplyStatic(sym, genActualArgs(sym, args))
+     } else if (sym.owner.isJSType) {
