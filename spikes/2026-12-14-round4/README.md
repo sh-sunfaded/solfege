@@ -10,6 +10,8 @@
 | `harness/recover.c` | trap 後の Store/Instance 再生成の最小確認 | 繰り返し復旧可 |
 | `native-host/` | Scala Native 0.5.13 + Scala 3.9.0 + sbt 2.1.2 から wasmtime 静的 lib を C shim 経由で呼ぶ (C12) | ビルド・実行成立。Scala コールバックは遅い |
 | `airstream/` | Airstream 17.2.0 を bare WasmModule にリンク (C5) | 予測どおり失敗 |
+| `glue213/` | 回避策 A': export/import 宣言だけ Scala 2.13 の `glue`、本体は Scala 3 の `app` (報告書 §7.3) | Scala 3.10.1 / 3.10.2-RC2 で成立、route (a) 約 9.4 ns/パッチ。3.9.0 は不成立 |
+| `scala3-wasm-poc/` | Scala 3.10.1 の Scala.js バックエンドを IR 1.23 に上げて wasm 注釈を実装した試作 (§7.4)。上流向けの下書き | `Hello.scala` が Scala 3 単独で動作、2.13 と同等の数値 |
 
 ## 再現手順 (Linux x86_64)
 
@@ -25,6 +27,9 @@ FUEL=1 EPOCH=1 ./harness $W traps; MEMLIM=33554432 FUEL=1 EPOCH=0 ./harness $W t
 ./harness $W soak 1000000
 # Scala 3 再現
 cd ../min && sbt -batch -Dsv=3.10.1 "clean; fullLinkJS"    # 成功表示だが .wasm なし
+cd ../glue213 && sbt -batch "app/fullLinkJS"          # -Dsv=3.9.0 にすると F2 で失敗
+# 試作コンパイラ (cs, java 17+ が必要。作業は scala3-wasm-poc/work/)
+cd ../scala3-wasm-poc && ./build.sh && cd link && sbt -batch fullLinkJS
 cd ../native-host && sbt -batch -Dsv=3.9.0 -Dgc=boehm nativeLink && ./target/out/native0.5/scala-3.9.0/native-host/native-host $W
 ```
 

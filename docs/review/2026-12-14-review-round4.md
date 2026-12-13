@@ -6,6 +6,7 @@
 ## 0. 要約
 
 1. **致命**: Scala 3 のコンパイラは `@WasmExport` / `@WasmImport` を実装していない。Scala 3 でビルドすると「リンク成功」と表示されるが **.wasm が 1 つも出ない**。さらにピン留めの Scala 3.9.0 (および 3.8.x、3.10.0) は bare WasmModule のリンク自体が失敗する。Scala 2.13.18 なら同じコードで正しく出力される。「Scala 3 のみ」の前提は solfege-ui (wasm 側) で成り立たない。
+   - **追記**: 判断「Scala 3 を追う」を受けて追加調査した (§7)。原因は Scala 3 が同梱する Scala.js IR が 1.22 止まりで、1.23 の wasm 連携が未移植なこと。**Scala 3.10.1 以上なら、wasm 境界だけ Scala 2.13 の薄いモジュールに置けば本体は Scala 3 で動く** (実測済み)。さらに Scala 3.10.1 のバックエンドを手元で 1.23 に上げる改造 (2 ファイル約 90 行) で、Scala 3 単独でも Hello が動いた。
 2. **高**: route (b) (`Array[Long]` 8192 要素取得) は 1.08 ms で目標 0.3 ms の約 3.6 倍。(a) は目標内なので **(a) 単独で確定してよい**。
 3. **高**: host 関数を Scala Native のコールバック (`CFuncPtr`) で実装すると 1 パッチ 45〜160 ns で、Boehm では 1000 パッチ 0.10〜0.16 ms と目標 0.15 ms の境界。**emit_patch は C shim でバッファに積み、Scala Native はフレーム末に読む**構成なら 6〜9 ns/パッチ。
 4. 目標内だったもの: スカラー往復 15〜21 ns (unchecked)、route (a) 1000 パッチ 0.006 ms、.cwasm deserialize 0.4〜0.7 ms、trap 復旧 0.04〜0.6 ms、100 万フレーム soak の RSS 増分 0.0%、StoreLimiter は GC ヒープにも効く、import は `solfege` のみ。
@@ -38,6 +39,7 @@
 - 案 B: Scala 3 コンパイラへの WasmExport/WasmImport 実装を待つか寄与する。時期が読めないので I0a のゲートにはできない。
 - 案 C: Scala 3 のまま JS グルーあり (WasmModule でない) にする。wasmtime 単体でホストできなくなるため不可。
 - I0a の前に「wasm 側の言語版」を決めないと、Hello の雛形もビルド設定も書けない。
+- **追記: 判断は「Scala 3 を追う」。推奨を案 A' (本体 Scala 3.10.1 以上 + 2.13 の薄い境界モジュール) と上流への移植寄与に変更する (§7)。案 A は取り下げ。**
 
 ### 高
 
@@ -148,13 +150,13 @@
 
 ## 5. SPEC への変更提案 (未適用)
 
-1. **§2/§18 言語版**: 「wasm 側 (solfege-ui) は Scala 2.13.18、host と IR は Scala 3.9.x」とする (F1/F2)。IR の op 表は両版で読めるソースに置く。新しい B 項目として決定を取る。
+1. **§2/§18 言語版** (§7 で改訂): 「Scala 3 のみ」は維持し、例外として「wasm の export/import 宣言だけを置く `solfege-ui-abi` (Scala 2.13.18、本体ロジックなし) を許す。上流の Scala 3 が Scala.js 1.23 の wasm 連携に追従したら削除する」と書く。wasm 側の Scala 3 は **3.10.1 以上** (3.9.0 / 3.10.0 は F2 でリンク不能)。host 側を 3.9.x のままにするか 3.10.1 に揃えるかは、Scala Native 0.5.13 + 3.10.1 の確認後に決める (未計測)。
 2. **§5.2**: route (b) を削除し (a) 単独で確定。emit_patch は unchecked の C shim でバッファに積む、と明記 (F3/F4/F5)。
 3. **§5.2 host→wasm**: 「スカラーのみ」の確定を実測で裏付け (配列は 23 倍遅い)。§21 の旧問い 1 を閉じる。
 4. **§15 / A13**: start 関数ありを確認済みとして init deadline を必須に。Scala 例外は trap code なしの wasm 例外として来るので、エラー分類は「code なし = Scala 例外」で行う。
 5. **§10 / §15**: StoreLimiter の memory 上限を必須設定に。`memoryLimitMiB` = GC ヒープ上限。
 6. **§18**: wasmtime 行を「フルビルド」に、Airstream 行を「不採用 (C5 で確認)」に。
-7. **§11 I0a**: 「Airstream 込み wasm ≤1MB」→「Hello wasm ≤1MB (実測 47 KB)」。受け入れ条件のビルド成立を「wasm 側 Scala 2.13 + Scala.js 1.23 + sbt 2.1、host 側 Scala 3.9 + Scala Native 0.5.13」に。
+7. **§11 I0a**: 「Airstream 込み wasm ≤1MB」→「Hello wasm ≤1MB (実測 47 KB)」。受け入れ条件のビルド成立を「wasm 側 Scala 3.10.1+ (境界のみ 2.13.18) + Scala.js 1.23 + sbt 2.1、host 側 Scala 3.9 + Scala Native 0.5.13」に。
 8. **§20.4 / §13 / §21**: 上記「中」の食い違いを修正。
 9. **`prompts/build-solfege.md`**: F6 の箇所を v0.8 に合わせる。存在しないファイルへの参照を外すか作る。
 10. **C8**: entitlement は `allow-unsigned-executable-memory` を第一候補として I0c で検証、と書き換え。
@@ -162,4 +164,63 @@
 ## 6. I0a 計画への影響
 
 - C1 / C2 / C3 (soak の一部) / C4 / C5 / C12 (Linux) は本スパイクで先行確認済み。I0a で再計測するときはこのハーネスを流用できる。
-- I0a の着手前に F1 の言語版決定が必要。決定までは I0a の雛形を書かない。
+- ~~I0a の着手前に F1 の言語版決定が必要。~~ 決定済み (Scala 3 を追う)。I0a は §7.6 の構成 (本体 Scala 3.10.1 + 2.13 境界モジュール) で雛形を書ける。`spikes/2026-12-14-round4/glue213/` がそのまま最小形。
+
+## 7. 追記: Scala 3 ルートの追跡 (判断「Scala 3 を追う」を受けて)
+
+### 7.1 原因
+
+- Scala 3 コンパイラは Scala.js の IR 定義を `dotty.tools.sjs.ir` として自分の中に同梱している (scala3-compiler の sources jar の `scalajs-ir-src/`)。同梱版は 3.7.4 → 1.19、3.8.0 → 1.20.1、**3.9.0 / 3.10.0 / 3.10.1 / 3.10.2-RC2 → 1.22.0**。
+- `@WasmExport` / `@WasmImport` と、それを表す IR (`TopLevelWasmMethodExportDef`、`WasmImportedMethodDef`、`ApplyWasmImport`、`ClassDef.topLevelImportDefs`) は **Scala.js 1.23.0 で入った**。scalajs-library 1.19〜1.22 には注釈クラス自体がない。
+- Scala 2 側は `scalajs-compiler` (nscplugin) の `PrepWasmInterop` と `GenJSCode` (クラス生成時の export/import 登録、export 用 static forwarder、呼び出し側の `ApplyWasmImport`) が担う。Scala 3 のバックエンド (`dotty/tools/backend/sjs/JSCodeGen.scala` ほか) には対応コードが 1 行もない。注釈は未知の注釈として黙って捨てられ、export が 0 個のモジュールとしてリンクが「成功」する。
+
+### 7.2 バグか未対応か
+
+- **未対応 (追従待ち) と判断する**。Scala.js 1.23.0 は 2026-11 中旬の公開で、Scala 3 の同梱 IR はまだ 1.22。Scala 3 側の Scala.js 版上げは例年 Scala.js 本体の公開から遅れて入る。
+- ただし「注釈が黙って無視され、成功と表示される」のは利用者から見て欠陥。上流に出すなら、移植とは別に「未対応の wasm 注釈を警告かエラーにする」も小さな提案になる。
+- 上流 (scala/scala3) に既存の issue / PR があるかは **未確認**。この環境からは GitHub の検索も scala-lang の nightly リポジトリも引けなかった。寄与の前にまずここを確かめる。
+
+### 7.3 回避策 A': 境界だけ Scala 2.13 の薄いモジュール (`spikes/2026-12-14-round4/glue213/`)
+
+- `glue` (Scala 2.13.18): `@WasmImport` の宣言、それを包む普通のメソッド (`Host.emitPatch`)、`@WasmExport` の関数群 (中身は `Glue.ui` に委譲するだけ)。`Ui` trait を定義。
+- `app` (Scala 3): `enum` などを使った本体が `Ui` を実装し、`main` で `Glue.ui = App` を差す。
+- 注意点 2 つ: (1) Scala 3 側から `@WasmImport` のメソッドを直接呼ぶと普通の呼び出しになりリンクで失敗するので、2.13 側に普通のメソッドの包みを置く。(2) sbt の `dependsOn` は 2.13 と 3 の混在を拒否するので、glue の成果物を `unmanagedClasspath` に載せる。
+- 結果 (wasmtime v51、FUEL=1 EPOCH=1): Scala 3.10.1 / 3.10.2-RC2 で成立。fullopt 44,693 B、export 5 個 + import は `solfege.emit_patch` のみ、start 関数あり。スカラー往復 unchecked 19.8 ns / checked 201.9 ns、`solfege_event` 22.0 ns、route (a) 1000 / 8192 / 20000 パッチで 9.3 / 9.6 / 9.4 ns/パッチ (trait 経由の分だけ純 2.13 より約 3 ns 増)、Scala 例外は従来どおり code なしの wasm 例外 (復旧 0.03〜0.15 ms)。
+- **Scala 3.9.0 では不成立** (F2 と同じ `Uses JS interop with a Wasm-without-JS module kind`)。wasm 側は 3.10.1 以上が必要。
+
+### 7.4 手元での移植試作 (`spikes/2026-12-14-round4/scala3-wasm-poc/`)
+
+`build.sh` が Scala 3.10.1 のバックエンドのソースと Scala.js IR 1.23.0 のソースを取り、IR を `dotty.tools.sjs.ir` に置き直し、パッチ (`scala3-3.10.1-sjs-1.23-wasm.patch`、2 ファイル・変更 89 行) を当てて差し替えクラスを作る。それを先頭に置いた Scala 3.10.1 で `hello-wasm/Hello.scala` を**そのまま Scala 3 として**コンパイルし、普通の sbt-scalajs 1.23.0 でリンクした。
+
+パッチの中身:
+1. IR 1.23 の改名に追従: `ClassDef` の `jsNativeMembers` → `topLevelImportDefs`。
+2. `JSDefinitions`: `WasmImport` / `WasmExport` 注釈 (古い scalajs-library でも壊れないよう `getClassIfDefined`)。
+3. `JSCodeGen.genScalaClass`: `@WasmImport def` → `WasmImportedMethodDef`、`@WasmExport def` → 通常メソッド + `PublicStatic` の forwarder + `TopLevelWasmMethodExportDef`。nscplugin の実装をほぼ写した。
+4. 呼び出し側: `@WasmImport` メソッドの呼び出しを `ApplyWasmImport` に。
+5. **IR 1.23 のもう 1 つの変更への追従**: `String_+` の両辺が `string` 型であることを要求するようになった (1.22 以前の IR は読み込み時に補正される)。これを直さないと文字列連結を含むコードが IR 検査で落ちる。移植作業は wasm だけでは済まない例。
+
+結果 (Scala 3 単独、fullopt 48,313 B、export 11 個 + import 2 個、start 関数あり):
+
+| 項目 | 純 Scala 3 (試作) | 参考: 2.13.18 (§3) |
+|---|---|---|
+| スカラー往復 unchecked / checked | 19.9 / 201.4 ns | 15〜21 / 約 200 ns |
+| route (a) 1000 / 8192 / 20000 | 7.6 / 7.3 / 7.1 ns/パッチ | 6.2 ns/パッチ |
+| route (b) 8192 要素 | 1.05 ms | 1.08 ms |
+| trap 分類 (例外 / 配列外 / NPE / 無限ループ / GC 暴走) | code なし / 14 / 9 / 10 / 10 | 同じ |
+| soak 100 万フレーム RSS 増分 | +0.0% | +0.0% |
+
+試作でやっていないこと: 宣言の検査 (トップレベル object 内か、引数・戻り値が数値型か、本体が `wasm.native` か、export 名の重複)、テスト、`.sjsir` の IR 版が 1.23 になることの互換方針 (古い sbt-scalajs ではリンクできなくなる)。**改造コンパイラを本番で使うことは勧めない**。上流に出す下書きとしてのみ置く。
+
+### 7.5 Scala 3 への寄与の道筋
+
+1. scala/scala3 と scala-js/scala-js で「Scala.js 1.23 への追従」の issue / PR が既にあるか確かめる。あれば、最小再現 (`min/`) と本試作の知見 (特に `String_+` の変更) を添えて合流する。
+2. なければ issue を立てる。内容は「Scala 3 で `@WasmExport`/`@WasmImport` が黙って無視される」+ 最小再現 + 原因 (同梱 IR 1.22) + 提案。
+3. PR の範囲 (推測を含む): 同梱 IR を 1.23 に上げる (ビルド定義側の Scala.js 版指定)、本試作のコード生成部分、`PrepWasmInterop` 相当の検査を `PrepJSInterop` に移植、`String_+` 対応、Scala.js のテストスイートを Scala 3 で回すジョブでの wasm ケース。Scala.js 版上げは例年 Scala.js の作者自身が行っているので、先に issue で方針を合わせるのがよい。
+4. 手続き: Scala の CLA 署名が要る (署名先・方式は着手時に要確認)。PR は dotty の contributing ガイドに従う。
+5. **issue・PR・コメントの投稿はまだしていない**。公開の書き込みになるので、出すかどうかと文面は判断を待つ。
+
+### 7.6 推奨
+
+- **短期 (I0a〜)**: 本体は Scala 3.10.1 以上、wasm の export/import 宣言だけを 2.13.18 の薄いモジュールに置く (案 A')。境界は数値のみなので 2.13 側は数十行で済み、ABI 表から生成もできる。3.9.0 は wasm 側に使えない。
+- **中期**: 上流の追従を待つか寄与する。入ったら境界モジュールを消して `@WasmExport` を Scala 3 側に戻すだけで、本体のコードは変わらない。
+- 確認が残るもの: Scala Native 0.5.13 + Scala 3.10.1 で host が組めるか (揃えられるなら全体を 3.10.1 にピンできる)、3.9.x の LTS パッチで F2 が直るか。
