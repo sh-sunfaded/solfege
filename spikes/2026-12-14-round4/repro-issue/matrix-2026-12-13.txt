@@ -1,0 +1,23 @@
+2.13.18 | run1 | sbt_rc=0 | success_lines=1 | wasm_bytes=42042 | outdir_files=[main.wasm main.wasm.map ] | exports/imports=import "env" "log_i32";export "add_one"; | first_error=none
+2.13.18 | run2 | sbt_rc=0 | success_lines=1 | wasm_bytes=42042 | outdir_files=[main.wasm main.wasm.map ] | exports/imports=import "env" "log_i32";export "add_one"; | first_error=none
+2.13.18 | run3 | sbt_rc=0 | success_lines=1 | wasm_bytes=42042 | outdir_files=[main.wasm main.wasm.map ] | exports/imports=import "env" "log_i32";export "add_one"; | first_error=none
+3.9.0 | run1 | sbt_rc=1 | success_lines=0 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=[error] Uses JS interop with a Wasm-without-JS module kind
+3.9.0 | run2 | sbt_rc=1 | success_lines=0 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=[error] Uses JS interop with a Wasm-without-JS module kind
+3.9.0 | run3 | sbt_rc=1 | success_lines=0 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=[error] Uses JS interop with a Wasm-without-JS module kind
+3.10.1 | run1 | sbt_rc=0 | success_lines=1 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=none
+3.10.1 | run2 | sbt_rc=0 | success_lines=1 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=none
+3.10.1 | run3 | sbt_rc=0 | success_lines=1 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=none
+3.10.2-RC2 | run1 | sbt_rc=0 | success_lines=1 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=none
+3.10.2-RC2 | run2 | sbt_rc=0 | success_lines=1 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=none
+3.10.2-RC2 | run3 | sbt_rc=0 | success_lines=1 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=none
+3.7.4 | run1 | sbt_rc=0 | success_lines=1 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=none
+3.7.4 | run2 | sbt_rc=0 | success_lines=1 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=none
+3.7.4 | run3 | sbt_rc=0 | success_lines=1 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=none
+3.8.4 | run1 | sbt_rc=1 | success_lines=0 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=[error] Uses JS interop with a Wasm-without-JS module kind
+3.8.4 | run2 | sbt_rc=1 | success_lines=0 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=[error] Uses JS interop with a Wasm-without-JS module kind
+3.8.4 | run3 | sbt_rc=1 | success_lines=0 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=[error] Uses JS interop with a Wasm-without-JS module kind
+3.10.0 | run1 | sbt_rc=1 | success_lines=0 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=[error] Uses JS interop with a Wasm-without-JS module kind
+3.10.0 | run2 | sbt_rc=1 | success_lines=0 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=[error] Uses JS interop with a Wasm-without-JS module kind
+3.10.0 | run3 | sbt_rc=1 | success_lines=0 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=[error] Uses JS interop with a Wasm-without-JS module kind
+3.10.1 | runfresh | sbt_rc=0 | success_lines=1 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=none
+3.9.0 | runfresh | sbt_rc=1 | success_lines=0 | wasm_bytes=- | outdir_files=[] | exports/imports=- | first_error=[error] Uses JS interop with a Wasm-without-JS module kind
