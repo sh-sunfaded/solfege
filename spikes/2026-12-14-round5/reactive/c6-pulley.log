@@ -1,0 +1,17 @@
+engine is_pulley=1
+init (setup 100-node HUD bindings + first flush): 10.288 ms, patches=507
+0 idle (flush only)            p50 0.0009 ms  p99 0.0014 ms  max 0.0164 ms  patches/frame 0.0  recomputes/frame 0.0
+1 one row changes              p50 0.0933 ms  p99 0.2528 ms  max 0.2724 ms  patches/frame 2.7  recomputes/frame 1.8
+2 header 2 texts               p50 0.1744 ms  p99 0.2629 ms  max 3.0640 ms  patches/frame 4.0  recomputes/frame 2.0
+3 hp -> 100 rows (diamond)     p50 8.8278 ms  p99 12.5366 ms  max 13.3771 ms  patches/frame 401.0  recomputes/frame 203.0
+4 all 100 rows change          p50 8.5170 ms  p99 11.0853 ms  max 13.9779 ms  patches/frame 300.0  recomputes/frame 200.0
+5 glitch check                 p50 0.0255 ms  p99 0.0547 ms  max 0.0753 ms  patches/frame 0.0  recomputes/frame 3.0
+6 build 100 strings only       p50 0.3088 ms  p99 2.0698 ms  max 2.6564 ms  patches/frame 0.0  recomputes/frame 0.0
+7 build+utf8 100 strings       p50 4.9186 ms  p99 7.2979 ms  max 9.0338 ms  patches/frame 0.0  recomputes/frame 0.0
+8 encode+emit 100 fixed str    p50 4.5262 ms  p99 6.4338 ms  max 8.1157 ms  patches/frame 300.0  recomputes/frame 0.0
+9 emit 100 numeric patches     p50 0.0182 ms  p99 0.0360 ms  max 0.0510 ms  patches/frame 100.0  recomputes/frame 0.0
+10 Rx numeric-only 100 rows    p50 1.2872 ms  p99 1.8636 ms  max 5.1724 ms  patches/frame 100.0  recomputes/frame 100.0
+11 fast utf8 emit 100 fixed    p50 0.8627 ms  p99 1.3766 ms  max 2.0238 ms  patches/frame 300.0  recomputes/frame 0.0
+12 concat+fast emit 100        p50 1.4966 ms  p99 3.8283 ms  max 4.8350 ms  patches/frame 300.0  recomputes/frame 0.0
+13 all 100 rows, fast utf8     p50 4.1809 ms  p99 5.6682 ms  max 8.1595 ms  patches/frame 300.0  recomputes/frame 200.0
+glitches observed: 0
