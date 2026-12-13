@@ -1,0 +1,4 @@
+wrap=0 grow=0: measure calls full=100 (100 texts), 1-dirty=1
+wrap=0 grow=1: measure calls full=160 (100 texts), 1-dirty=1
+wrap=1 grow=0: measure calls full=100 (100 texts), 1-dirty=1
+wrap=1 grow=1: measure calls full=200 (100 texts), 1-dirty=11

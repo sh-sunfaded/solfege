@@ -1,0 +1,41 @@
+[error] Uses JS interop with a Wasm-without-JS module kind
+[error]   called from scala.runtime.BoxesRunTime$.equals(java.lang.Object,java.lang.Object)boolean
+[error]   called from static scala.runtime.BoxesRunTime.equals(java.lang.Object,java.lang.Object)boolean
+[error]   called from scala.collection.Iterator.sameElements(scala.collection.IterableOnce)boolean
+[error]   called from scala.collection.SeqOps.sameElements(scala.collection.IterableOnce)boolean
+[error]   dispatched from scala.collection.Seq.sameElements(scala.collection.IterableOnce)boolean
+[error]   called from scala.collection.Seq.equals(java.lang.Object)boolean
+[error]   called from scala.collection.AbstractSeq.equals(java.lang.Object)boolean
+[error]   dispatched from java.lang.Object.equals(java.lang.Object)boolean
+[error]   called from java.util.Objects$.equals(java.lang.Object,java.lang.Object)boolean
+[error]   called from java.util.HashMap.java$util$HashMap$$put0(java.lang.Object,java.lang.Object,int,boolean)java.lang.Object
+[error]   called from private java.util.HashMap.put0(java.lang.Object,java.lang.Object,boolean)java.lang.Object
+[error]   called from java.util.HashMap.put(java.lang.Object,java.lang.Object)java.lang.Object
+[error]   called from java.util.Hashtable.put(java.lang.Object,java.lang.Object)java.lang.Object
+[error]   dispatched from java.util.Properties.put(java.lang.Object,java.lang.Object)java.lang.Object
+[error]   called from java.util.Properties.setProperty(java.lang.String,java.lang.String)java.lang.Object
+[error]   called from static java.lang.System$SystemProperties$.java$lang$System$SystemProperties$$$anonfun$loadSystemProperties$1(java.lang.String,java.lang.String,java.util.Properties)void
+[error]   called from java.lang.System$SystemProperties$$anonfun$loadSystemProperties$2.accept(java.lang.String,java.lang.String)void
+[error]   called from java.lang.System$SystemProperties$$anonfun$loadSystemProperties$2.accept(java.lang.Object,java.lang.Object)void
+[error]   dispatched from java.util.function.BiConsumer.accept(java.lang.Object,java.lang.Object)void
+[error]   called from private java.lang.System$SystemProperties$.initSystemProperties(java.util.function.BiConsumer)void
+[error]   called from private java.lang.System$SystemProperties$.loadSystemProperties()java.util.Properties
+[error]   called from constructor java.lang.System$SystemProperties$.<init>()void
+[error]   called from java.lang.System$.getProperty(java.lang.String,java.lang.String)java.lang.String
+[error]   called from static java.lang.System.getProperty(java.lang.String,java.lang.String)java.lang.String
+[error]   called from constructor scala.collection.immutable.Vector$.<init>()void
+[error]   called from constructor scala.collection.immutable.IndexedSeq$.<init>()void
+[error]   called from constructor scala.package$.<init>()void
+[error]   called from constructor scala.util.hashing.MurmurHash3$.<init>()void
+[error]   called from scala.scalajs.js.JavaScriptException.hashCode()int
+[error]   dispatched from java.lang.Object.hashCode()int
+[error]   called from java.lang.Object.toString()java.lang.String
+[error]   called from core module emitter
+[error] involving instantiated classes:
+[error]   scala.collection.immutable.LazyList
+[error]   scala.collection.mutable.StringBuilder
+[error]   java.util.HashMap
+[error]   java.util.Properties
+[error]   java.lang.System$SystemProperties$$anonfun$loadSystemProperties$2
+[error]   scala.scalajs.js.JavaScriptException
+[error]   scala.collection.immutable.Map$

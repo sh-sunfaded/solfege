@@ -1,33 +1,38 @@
-# Solfege 実装プロンプト v0.6 (2026-12-13)
+# Solfege 実装プロンプト v0.9 (2026-12-14)
 
 このファイルは、別セッションのAIエージェントに Solfege の実装を依頼するときに貼るプロンプトです。repo: https://github.com/sh-sunfaded/solfege
+
+対応する仕様: **SPEC.md v0.9**。§1〜§5 が現行の指示で、§6 以降は版ごとの差分記録。§6〜§7 の内容のうち v0.9 で変わったものは §8 が優先する。
 
 ## 1. 最初にやること
 
 1. repo を clone し、`SPEC.md` を **§1から§21まで順にすべて読む** こと (§20は精査記録、§21は次回精査の論点)
-2. `docs/review/2026-12-13-claude-review-response.md` (Claude精査の返答24件) を読むこと
-3. `README.md`、`NOTICE`、`AGENTS.md`、`SECURITY.md` を読むこと
-4. 不明点があれば作業前に質問すること (勝手に仕様を変えない)
+2. `docs/review/2026-12-13-claude-review-response.md` (Claude精査の返答24件) と、最新の精査 `docs/review/2026-12-14-review-round4.md` (§2 所見、§7 Scala 3 ルート、§8 第5回実測) を読むこと
+3. `README.md`、`NOTICE` を読むこと (`AGENTS.md` / `SECURITY.md` はまだ無い。作る場合は SPEC と矛盾させない)
+4. `spikes/2026-12-14-round4/` と `spikes/2026-12-14-round5/` は使い捨ての実験コード。設計の根拠として読んでよいが、そのまま本実装へ移さない
+5. 不明点があれば作業前に質問すること (勝手に仕様を変えない)
 
 ## 2. 絶対に守ること
 
 - **wasmのABIは数値型と数値配列のみ** (@WasmExport/@WasmImportの制約)。文字列・構造体・線形メモリポインタ・リングバッファは使わない (旧線形メモリ案は廃案、SPEC §20.4)
-- **Airstream は I0b でリンク可否が確定するまで本線扱い**。リンク失敗時は自前リアクティブコア (Signal/Var/Observer/split) に切替 (SPEC §20.4)。Zag.jsは使わない (廃案)
-- 転送路は SPEC §5.2 の (a) を既定候補とし、I0aで (b) のanyref/arrayコピー可否を検証、I1で実測して (a)/(b)/(c) から確定すること
+- **言語版**: 本体 (host・IR・`solfege-ui`) は **Scala 3.10.1 以上**。wasm の `@WasmExport`/`@WasmImport` 宣言だけを Scala 2.13.18 の薄い境界モジュール `solfege-ui-abi` に置く (Scala 3.10.x はこれらの注釈を出力しないため)。Scala 3.11.0 で境界モジュールを撤去する (SPEC §3/§18)。3.9.x は wasm 側に使えない
+- **リアクティブ層は自前最小コアが本線** (SPEC §16)。Airstream は bare WasmModule にリンクできないことを確認済みで不採用。Zag.jsは使わない (廃案)。自前コアは数値特化の束縛を基本にし、フレームごとの文字列生成を避ける (SPEC §12/§16)
+- **転送路は route (a) `emit_patch` のみ** (SPEC §5.2)。(b)/(c) は削除済み。emit_patch の host 実装は unchecked の C shim でバッファに積み、Scala Native は end_frame 後にまとめて読む。host→wasm はスカラー引数のみ
 - パッチのドロップ禁止。バッファ溢れ時は full スナップショットで再同期
 - reentrancy 禁止。hostコールバック中にwasmを再入させない (キューに積む。状態機械 Idle→InFrame→Delivering)
 - ライセンスは LGPL-3.0-only。依存は permissive のみ (NOTICE参照)。フォントはOFLのみ
 - 公開APIは全て `Result[SolfegeError, A]`。panic禁止、any/as/非null断言/空catch禁止
 - C FFI境界にpanicを伝播させない。@extern は1ライブラリ1ファイル
 - GC は boehm または none 固定
+- wasmtime: StoreLimiter (memoryLimitMiB) と init 用 epoch deadline は必須設定。host 関数は unchecked 系 (SPEC §5.4/§15.1)
+- sokol は @2d763a0。`sg_update_image` 等は存在しない。動的アトラスは staging buffer + `sg_copy_buffer_to_image` (SPEC §18)
 - コミットは conventional commits。SHA-256 object format の repo なので push 前に `git status` で確認
 
 ## 3. 作業の進め方 (リスク順)
 
-SPEC §11 の順に進めること。まず **I0a** (数値のみのHello wasm を wasmtime C API で往復)、次に **I0b** (Airstream 17.2.0 の bare WasmModule リンク試験)。
+SPEC §11 の順に進めること。まず **I0a** (数値のみのHello wasm を wasmtime C API で往復)。計画は `docs/increments/2026-12-13-i0a-plan.md`、最小形は `spikes/2026-12-14-round4/glue213/`。I0b (Airstream リンク試験) は round4 で実施済み (リンク不可) なので記録の転記だけでよい。
 
-- I0a の合格条件: 往復が決定どおり動く、StoreLimiter/epoch/fuel 下で制限どおりにtrapする、呼び出しコスト実測を記録、wasm-objdump で export/import/wasm-features をダンプ、転送路(b)の anyref/array コピールートが使えるか検証
-- I0b の合格条件: Airstream 同梱モジュールがリンクして動くか、ダメなら自前コアへ切替を決定
+- I0a の合格条件: SPEC §11 の I0a 行。ビルド成立 = wasm 側 Scala 3.10.1+ (境界のみ 2.13.18) + Scala.js 1.23.x + sbt 2.1.x、host 側 Scala 3.10.1 + Scala Native 0.5.13。往復が決定どおり動く、StoreLimiter/epoch/fuel 下で制限どおりに trap する、呼び出しコスト実測を記録、wasm-objdump で export/import/wasm-features をダンプ、epoch deadline の既定値を校正 (GC 停止が deadline に入るため)
 - 各Incrementの結果は `docs/increments/` に実測値つきで記録すること
 
 ## 4. 成果物の規約
@@ -40,13 +45,13 @@ SPEC §11 の順に進めること。まず **I0a** (数値のみのHello wasm �
 ## 5. 禁止事項
 
 - 線形メモリ/リングバッファ方式に戻さないこと (廃案、SPEC §20.4)
-- 独自のリアクティブ層を勝手に設計変更しない (I0b結果まではAirstream前提)
+- リアクティブ層の方針 (自前最小コア本線、SPEC §16) を勝手に変えない
 - 依存ライブラリの版を勝手に上げない (SPEC §18 のピン留めを守る。更新は四半期評価)
 - 勝手にスコープを広げない (v1スコープは SPEC §1 どおり。スクロールコンテナとscaleFactorは入れる。IME/縦書き/マルチウィンドウ/DPR>1はv2)
 
 ---
 
-## 6. SPEC v0.7 差分 (2026-12-13) — このプロンプトは v0.7
+## 6. SPEC v0.7 差分 (2026-12-13、記録)
 
 SPEC v0.7 (commit 98df3cb4) の差分を必ず反映すること:
 
@@ -58,18 +63,31 @@ SPEC v0.7 (commit 98df3cb4) の差分を必ず反映すること:
 - スクロール: オフセットは host 所有、wasm は購読のみ。wasm→host に `SetScroll(id, x, y, animated)`、host→wasm の Scroll は絶対オフセット
 - 文字列は UTF-8 を 8B パックした継続レコードで転送 (テーブルID方式は使わない)
 - N6 確定: wasmtime はフルビルド (JIT可)。.cwasm の SHA-256 不一致・deserialize 失敗時は JIT へフォールバック
-- I0a の数値目標は SPEC §11 の F7 項目を参照 (スカラー往復 ≤2µs、route (a) 1000パッチ ≤0.15ms、route (b) 64KiB ≤0.1ms、deserialize ≤20ms、Airstream込み wasm ≤1MB、soak GC ±5%、trap復旧 ≤50ms)
+- I0a の数値目標は SPEC §11 の I0a 行を参照 (v0.9 時点: スカラー往復 ≤2µs、route (a) 1000パッチ ≤0.15ms、deserialize ≤20ms、Hello wasm ≤1MB、soak GC ±5%、trap復旧 ≤50ms。route (b) の目標と「Airstream込み」は v0.9 で削除)
 
 ---
 
-## 7. SPEC v0.8 差分 (2026-12-13) — このプロンプトは v0.8
+## 7. SPEC v0.8 差分 (2026-12-13、記録)
 
 SPEC v0.8 (A1〜A20 + B決定反映済み) に合わせること:
-- 転送路は (a) emit_patch 既定・(c) 削除。(b) は Array[Long] 版のみ I1 で比較。F4撤回済み。host→wasm はスカラーのみ
+- 転送路は (a) emit_patch 既定・(c) 削除 (v0.9 で (b) も削除)。host→wasm はスカラーのみ
 - ABI の正本は SPEC §17 のシグネチャ表 (export/import/op)。§5.1 の記述は参照のみ
 - 状態機械 Uninit/Idle/InFrame/Delivering/Faulted(Restarting)/Shutdown、trap時 Idle復帰+キュー破棄
 - 入力は InFrame 中同期処理 (consumed 即時返却)、InFrame 外のみキューへ
 - Id = instance_gen(16)|slot_gen(16)|index(32)、INSTANCE_GEN は set_config で init 前に渡す
 - リアクティブ層は自前最小コアが本線 (Airstream互換API)。I0b は確認のみ
 - 固定3レイヤー (Base/Popup/Tooltip)、フォーカス/キャプチャ/SET_SCROLL 等の host 所有物 op (class 0x04)
-- I0a 合格条件: ビルド成立 (Scala 3.9.x + Scala.js 1.23.x + sbt 2.1.x)、import は solfege のみ、数値目標は SPEC §11
+- I0a 合格条件: import は solfege のみ、数値目標は SPEC §11 (ビルド条件は v0.9 で変更、§8)
+
+---
+
+## 8. SPEC v0.9 差分 (2026-12-14) — このプロンプトは v0.9
+
+第4回精査と第5回実測 (`docs/review/2026-12-14-review-round4.md`) を反映した SPEC v0.9 に合わせること:
+- 言語版: 本体 Scala 3.10.1 以上 (host も)。wasm の export/import 宣言だけ 2.13.18 の `solfege-ui-abi`。Scala 3.11.0 で撤去
+- 転送路: route (a) のみ。emit_patch は unchecked C shim + バッファ。ワイヤフォーマット廃止
+- wasmtime: StoreLimiter 必須、init deadline 必須、trap 分類は「trap code なし = Scala 例外」。GC 停止も epoch deadline に入る
+- sokol @2d763a0 は staging buffer + `sg_copy_buffer_to_image` でアトラスを更新する (`sg_update_image` は無い)
+- テキスト: SDF 生成はフレーム外。AA/SDF の境界は暫定 24px、32px を I3 で比較
+- 予算: 自前コアの素朴実装は HUD 100 ノード全更新で約 0.9 ms (予算 0.2 ms)。数値特化の束縛、書式化キャッシュ、配列なし UTF-8、Yoga の増分レイアウトを前提に設計する
+- 公証 (macOS): entitlement の第一候補は `allow-unsigned-executable-memory`。I0c で実機確認

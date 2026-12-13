@@ -1,0 +1,24 @@
+frame: trap: error while executing at wasm backtrace:
+    0:  0x17d95 - <unknown>!<wasm function 625>
+    1:   0xebfd - <unknown>!<wasm function 139>
+    2:   0xeaac - <unknown>!<wasm function 129>
+    3:   0xf31e - <unknown>!<wasm function 165>
+    4:  0x15920 - <unknown>!<wasm function 459>
+    5:  0x1bce5 - <unknown>!<wasm function 841>
+    6:  0x14b4a - <unknown>!<wasm function 398>
+    7:  0x14422 - <unknown>!<wasm function 372>
+    8:  0x1740d - <unknown>!<wasm function 559>
+    9:  0x169c3 - <unknown>!<wasm function 512>
+   10:  0x14e68 - <unknown>!<wasm function 405>
+   11:  0x168ac - <unknown>!<wasm function 503>
+   12:  0x14f25 - <unknown>!<wasm function 413>
+   13:  0x20254 - <unknown>!<wasm function 1432>
+
+Caused by:
+    wasm trap: interrupt
+
+engine is_pulley=0
+init (setup 100-node HUD bindings + first flush): 1.069 ms, patches=507
+0 idle (flush only)            p50 0.0001 ms  p99 0.0001 ms  max 0.0287 ms  patches/frame 0.0  recomputes/frame 0.0
+1 one row changes              p50 0.0036 ms  p99 0.1278 ms  max 0.1670 ms  patches/frame 3.0  recomputes/frame 2.0
+2 header 2 texts               p50 0.0043 ms  p99 0.0280 ms  max 2.6057 ms  patches/frame 4.5  recomputes/frame 2.0

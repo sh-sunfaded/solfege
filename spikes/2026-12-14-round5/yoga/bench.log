@@ -1,0 +1,26 @@
+full layout 111 nodes                  p50 0.2192 ms  p99 0.2434 ms  max 0.3315 ms
+1 text dirty, 111 nodes                p50 0.0318 ms  p99 0.0457 ms  max 0.0535 ms
+10% text dirty, 111 nodes              p50 0.1384 ms  p99 0.1574 ms  max 0.1699 ms
+1 padding change, 111 nodes            p50 0.0319 ms  p99 0.0459 ms  max 0.0538 ms
+no change, 111 nodes                   p50 0.0001 ms  p99 0.0001 ms  max 0.0001 ms
+full layout 211 nodes                  p50 0.4423 ms  p99 0.4755 ms  max 0.6182 ms
+1 text dirty, 211 nodes                p50 0.0622 ms  p99 0.0825 ms  max 0.1595 ms
+10% text dirty, 211 nodes              p50 0.3868 ms  p99 0.4288 ms  max 0.5581 ms
+1 padding change, 211 nodes            p50 0.0587 ms  p99 0.0792 ms  max 0.1577 ms
+no change, 211 nodes                   p50 0.0001 ms  p99 0.0001 ms  max 0.0003 ms
+full layout 1021 nodes                 p50 2.3462 ms  p99 3.1407 ms  max 5.0120 ms
+1 text dirty, 1021 nodes               p50 0.1842 ms  p99 0.2283 ms  max 0.2386 ms
+10% text dirty, 1021 nodes             p50 1.9780 ms  p99 2.0603 ms  max 2.1676 ms
+1 padding change, 1021 nodes           p50 0.1650 ms  p99 0.2099 ms  max 0.2239 ms
+no change, 1021 nodes                  p50 0.0001 ms  p99 0.0001 ms  max 0.0138 ms
+full layout 5051 nodes                 p50 11.8809 ms  p99 12.5816 ms  max 12.6982 ms
+1 text dirty, 5051 nodes               p50 0.6208 ms  p99 0.7139 ms  max 0.7167 ms
+10% text dirty, 5051 nodes             p50 9.4945 ms  p99 9.8322 ms  max 9.8384 ms
+1 padding change, 5051 nodes           p50 0.5935 ms  p99 0.7090 ms  max 0.7332 ms
+no change, 5051 nodes                  p50 0.0001 ms  p99 0.0001 ms  max 0.0001 ms
+full layout 20101 nodes                p50 47.0531 ms  p99 51.5646 ms  max 69.3278 ms
+1 text dirty, 20101 nodes              p50 1.9641 ms  p99 2.1190 ms  max 2.1355 ms
+10% text dirty, 20101 nodes            p50 35.7326 ms  p99 43.3914 ms  max 48.6055 ms
+1 padding change, 20101 nodes          p50 1.9092 ms  p99 2.1405 ms  max 2.2045 ms
+no change, 20101 nodes                 p50 0.0001 ms  p99 0.0001 ms  max 0.0001 ms
+measure calls total: 10241921
