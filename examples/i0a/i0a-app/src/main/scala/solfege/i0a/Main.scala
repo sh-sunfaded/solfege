@@ -231,7 +231,8 @@ object Main:
       Case("無限ループ (epoch)", engE, modE, I0aEvent.InfiniteLoop, 0, _ == TrapKind.WasmTrap(10)),
       Case("無限ループ (fuel のみの Engine)", engFo, modFo, I0aEvent.InfiniteLoop, 0, _ == TrapKind.WasmTrap(11)),
       Case("無限ループ (fuel+epoch、先に来た方)", engF, modF, I0aEvent.InfiniteLoop, 0, k => k == TrapKind.WasmTrap(11) || k == TrapKind.WasmTrap(10)),
-      Case("無制限の GC 確保 (既定 deadline)", engE, modE, I0aEvent.UnboundedAlloc, 0, _ == TrapKind.WasmTrap(10)),
+      Case("無制限の GC 確保 (既定 deadline 20ms、StoreLimiter 32MiB が先)", engE, modE, I0aEvent.UnboundedAlloc, 0, _ == TrapKind.EngineError),
+      Case("無制限の GC 確保 (旧既定 deadline 4ms)", engE, modE, I0aEvent.UnboundedAlloc, 0, _ == TrapKind.WasmTrap(10), HostConfig(frameDeadlineTicks = 4)),
       Case("無制限の GC 確保 (deadline 5 秒、StoreLimiter 32MiB)", engE, modE, I0aEvent.UnboundedAlloc, 0, _ == TrapKind.EngineError,
         HostConfig(frameDeadlineTicks = 5000)),
       Case("無制限の GC 確保 (deadline 5 秒、StoreLimiter 128MiB)", engE, modE, I0aEvent.UnboundedAlloc, 0, _ == TrapKind.EngineError,
@@ -396,23 +397,27 @@ object Main:
       println(f"- 文字列 $strings%4d 個/フレーム: p50 ${ms(pct(xs, 50).toDouble)}, p99 ${ms(pct(xs, 99).toDouble)}, p99.9 ${ms(pct(xs, 99.9).toDouble)}, max ${ms(xs.max.toDouble)}")
       note(s"frame time strings=$strings (p50/p99/max)", s"${ms(pct(xs, 50).toDouble)} / ${ms(pct(xs, 99).toDouble)} / ${ms(xs.max.toDouble)}")
       must(h.shutdown(), "shutdown")
-      // 既定 4 tick (約 3〜4ms) で同じ負荷を回したときの trap 回数
-      val h4 = new SolfegeHost(modE, HostConfig(), realClock)
-      must(h4.init(), "init")
-      must(frame(h4, 16_666)(must(h4.handleInput(I0aEvent.SetStringsPerFrame, 0L, strings.toLong, 0L), "set")), "set")
-      var traps = 0
-      var i = 0
-      while i < 20000 do
-        if frame(h4, 16_666)(()).isLeft then traps += 1
-        if h4.isPermanentlyFaulted then i = 20000
-        i += 1
-      println(s"  既定 deadline 4 tick で 20,000 フレーム: trap $traps 回${if h4.isPermanentlyFaulted then " (恒久フォールバックに到達)" else ""}")
-      note(s"deadline 4 tick traps strings=$strings", s"$traps")
+      // 旧既定 4 tick (約 3〜4ms) と新既定 20 tick で同じ負荷を回したときの trap 回数
+      for ticks <- Seq(4L, 20L) do
+        val h4 = new SolfegeHost(modE, HostConfig(frameDeadlineTicks = ticks), realClock)
+        must(h4.init(), "init")
+        must(frame(h4, 16_666)(must(h4.handleInput(I0aEvent.SetStringsPerFrame, 0L, strings.toLong, 0L), "set")), "set")
+        var traps = 0
+        var i = 0
+        while i < 20000 do
+          frame(h4, 16_666)(()) match
+            case Left(SolfegeError.Trapped(_, _, _)) => traps += 1 // 待ち中の Unavailable は数えない
+            case _                                  => ()
+          if h4.isPermanentlyFaulted then i = 20000
+          i += 1
+        println(s"  deadline $ticks tick で 20,000 フレーム: trap $traps 回${if h4.isPermanentlyFaulted then " (恒久フォールバックに到達)" else ""}")
+        note(s"deadline $ticks tick traps strings=$strings", s"$traps")
+        if ticks == 20L then check(traps == 0, s"新既定 deadline 20 tick では文字列 $strings 個/フレームでも trap しない")
 
     // ---- 循環ごみの soak (A16) ----
     section("循環参照ごみの soak (SPEC §15.3 A16)")
     var cycleMaxNs = 0L
-    def cycleSoak(cyclicMode: Boolean, deadline: Long = 4): (Long, String, Double, Boolean) =
+    def cycleSoak(cyclicMode: Boolean, deadline: Long = 20): (Long, String, Double, Boolean) =
       cycleMaxNs = 0L
       val h = new SolfegeHost(modE, HostConfig(frameDeadlineTicks = deadline), realClock)
       must(h.init(), "init")
