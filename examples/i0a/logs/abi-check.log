@@ -1,0 +1,27 @@
+file: target/out/sjs1/scala-3.10.1/solfege-ui/solfege-ui-opt/main.wasm (49941 bytes)
+sections: Type, Import, Function, Tag, Global, Export, Start, Elem, DataCount, Code, Data, Custom
+wasm-objdump -h:
+  main.wasm:	file format wasm 0x1
+  Sections:
+       Type start=0x0000000d end=0x000022ce (size=0x000022c1) count: 262
+     Import start=0x000022d3 end=0x0000233c (size=0x00000069) count: 5
+   Function start=0x00002341 end=0x0000262d (size=0x000002ec) count: 418
+        Tag start=0x00002632 end=0x00002636 (size=0x00000004) count: 1
+     Global start=0x0000263b end=0x00003c24 (size=0x000015e9) count: 78
+     Export start=0x00003c29 end=0x00003d14 (size=0x000000eb) count: 11
+      Start start=0x00003d19 end=0x00003d1b (size=0x00000002) start: 422
+       Elem start=0x00003d20 end=0x00003d2d (size=0x0000000d) count: 1
+  DataCount start=0x00003d32 end=0x00003d33 (size=0x00000001) count: 2
+       Code start=0x00003d38 end=0x0000903b (size=0x00005303) count: 418
+       Data start=0x00009040 end=0x0000c2ef (size=0x000032af) count: 2
+     Custom start=0x0000c2f4 end=0x0000c315 (size=0x00000021) "sourceMappingURL"
+PASS memory section なし (線形メモリ不使用)
+PASS start section あり (Scala.js の初期化、init deadline 必須)
+PASS tag section あり (exceptions)
+imports: solfege.emit_patch(func), solfege.emit_event(func), solfege.subscribe_state(func), solfege.now_ms(func), solfege.rng(func)
+exports: solfege_abi_version(func), solfege_set_config(func), solfege_init(func), solfege_shutdown(func), solfege_begin_frame(func), solfege_event(func), solfege_state_begin(func), solfege_state_chunk(func), solfege_state_commit(func), solfege_push_state(func), solfege_end_frame(func)
+PASS import はすべて solfege モジュールの関数
+PASS import 名は §17 の表の範囲 (release は log_i64 なし)
+PASS export は §17 の 11 関数ちょうど
+PASS 関数以外の export なし (memory/table/global を出さない)
+PASS サイズ ≤ 1MB (49941 bytes)

@@ -1,8 +1,8 @@
-# Solfege 実装プロンプト v0.9 (2026-12-14)
+# Solfege 実装プロンプト v0.10 (2026-12-14)
 
 このファイルは、別セッションのAIエージェントに Solfege の実装を依頼するときに貼るプロンプトです。repo: https://github.com/sh-sunfaded/solfege
 
-対応する仕様: **SPEC.md v0.9**。§1〜§5 が現行の指示で、§6 以降は版ごとの差分記録。§6〜§7 の内容のうち v0.9 で変わったものは §8 が優先する。
+対応する仕様: **SPEC.md v0.10**。§1〜§5 が現行の指示で、§6 以降は版ごとの差分記録。古い版の記述と食い違うときは新しい版 (§9 > §8 > §7 > §6) が優先する。
 
 ## 1. 最初にやること
 
@@ -24,13 +24,14 @@
 - 公開APIは全て `Result[SolfegeError, A]`。panic禁止、any/as/非null断言/空catch禁止
 - C FFI境界にpanicを伝播させない。@extern は1ライブラリ1ファイル
 - GC は boehm または none 固定
-- wasmtime: StoreLimiter (memoryLimitMiB) と init 用 epoch deadline は必須設定。host 関数は unchecked 系 (SPEC §5.4/§15.1)
+- wasmtime: StoreLimiter (memoryLimitMiB) と init 用 epoch deadline は必須設定。フレーム deadline の既定は 20 ms (暴走検出用、予算監視は p99)。host 関数は unchecked 系 (SPEC §5.4/§15.1)
+- **wasm 側で循環参照を作らない** (既定の collector は循環を回収しない、SPEC §15.3 A16)。循環 soak を CI に入れ、`recycleUi()` を実装する
 - sokol は @2d763a0。`sg_update_image` 等は存在しない。動的アトラスは staging buffer + `sg_copy_buffer_to_image` (SPEC §18)
 - コミットは conventional commits。SHA-256 object format の repo なので push 前に `git status` で確認
 
 ## 3. 作業の進め方 (リスク順)
 
-SPEC §11 の順に進めること。まず **I0a** (数値のみのHello wasm を wasmtime C API で往復)。計画は `docs/increments/2026-12-13-i0a-plan.md`、最小形は `spikes/2026-12-14-round4/glue213/`。I0b (Airstream リンク試験) は round4 で実施済み (リンク不可) なので記録の転記だけでよい。
+SPEC §11 の順に進めること。**I0a は完了** (`docs/increments/2026-12-14-i0a.md`、実装 `examples/i0a/`)。次は I0c / I1。以下は I0a 時点の指示 (記録): まず **I0a** (数値のみのHello wasm を wasmtime C API で往復)。計画は `docs/increments/2026-12-13-i0a-plan.md`、最小形は `spikes/2026-12-14-round4/glue213/`。I0b (Airstream リンク試験) は round4 で実施済み (リンク不可) なので記録の転記だけでよい。
 
 - I0a の合格条件: SPEC §11 の I0a 行。ビルド成立 = wasm 側 Scala 3.10.1+ (境界のみ 2.13.18) + Scala.js 1.23.x + sbt 2.1.x、host 側 Scala 3.10.1 + Scala Native 0.5.13。往復が決定どおり動く、StoreLimiter/epoch/fuel 下で制限どおりに trap する、呼び出しコスト実測を記録、wasm-objdump で export/import/wasm-features をダンプ、epoch deadline の既定値を校正 (GC 停止が deadline に入るため)
 - 各Incrementの結果は `docs/increments/` に実測値つきで記録すること
@@ -91,3 +92,14 @@ SPEC v0.8 (A1〜A20 + B決定反映済み) に合わせること:
 - テキスト: SDF 生成はフレーム外。AA/SDF の境界は暫定 24px、32px を I3 で比較
 - 予算: 自前コアの素朴実装は HUD 100 ノード全更新で約 0.9 ms (予算 0.2 ms)。数値特化の束縛、書式化キャッシュ、配列なし UTF-8、Yoga の増分レイアウトを前提に設計する
 - 公証 (macOS): entitlement の第一候補は `allow-unsigned-executable-memory`。I0c で実機確認
+
+---
+
+## 9. SPEC v0.10 差分 (2026-12-14) — このプロンプトは v0.10
+
+I0a 実装結果 (`docs/increments/2026-12-14-i0a.md`) の反映:
+- 循環参照の禁止: wasm の既定 collector は循環を回収しない (実測で約 106 秒で 32MiB を使い切る)。自前コアは依存グラフを数値 Id の表で持つ等で循環を作らない。循環 soak を CI と I1 の受け入れ条件に入れる。`Solfege.recycleUi()` は必須 (SPEC §15.3/§16)
+- フレーム deadline の既定は 20 ms (暴走検出用)。tick 1 ms。フレーム予算は p99 計測で監視する (SPEC §5.4)
+- trap 分類は 4 つ: trap code あり / code なし = Scala 例外 / wasmtime_error (GC ヒープ枯渇) / host 上限 (SPEC §15.3)
+- ABI 検証は wasm-objdump -h + 最小パーサ (import/export) + wasmtime 検証プローブ (wasm-features)。`examples/i0a/scripts/abi_check.py` を流用する (SPEC §19)
+- set_config key / op code / event kind は SPEC §17 の暫定数値表に従い、I1 で確定させる
