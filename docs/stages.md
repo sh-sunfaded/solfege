@@ -8,7 +8,7 @@
 |---|---|---|---|---|
 | S0 基盤実証 | I0a | 数値のみ Hello wasm の wasmtime 往復 + 全計測 | **完了** (PR #3, 全項目合格、`docs/increments/2026-12-14-i0a.md`) | SPEC §11 の I0a 数値目標すべて合格 (達成) |
 | S0 基盤実証 | I0b | Airstream リンク試験 (確認のみ) | **完了** (round4 C5: リンク不可を記録) | 二値記録のみ (達成) |
-| S0 配布ゲート | I0c | 公証 macOS での .cwasm 実行確認 (C8) | **未実施** (机上のみ。entitlement 第一候補 `allow-unsigned-executable-memory`) | 公証済みバイナリで JIT 実行できることを実機確認 |
+| S0 配布ゲート | I0c | 公証 macOS での .cwasm 実行確認 (C8) | **確認不可** (2026-12-15: macOS 実機を持っていないため実機確認できない。机上調査のみ: entitlement 第一候補 `allow-unsigned-executable-memory`)。v1 の macOS 対応の扱いは未決 (B1 との兼ね合い) | 公証済みバイナリで JIT 実行できることの確認 |
 | S1 コア契約 | I1 | 最小IR契約 + route (a) を実 op 表で再計測、デコーダ fuzz 開始、§17 の set_config key / op code / event kind 数値表を確定、循環 soak を CI と受け入れ条件に | **次** | ラウンドトリップ、コンパイル時契約違反デモ、循環 soak 合格 |
 | S2 最小の見た目 | I2 | 最小描画 (sokol 四角) | 未実施 | ピクセルスモーク、バックエンドごとのゴールデン画像 |
 | S2 最小の見た目 | I3 | 日本語テキスト | 未実施 (round5 C10 は予備観察のみ) | CJK シェーピング既知答案 + ハイブリッド方式ゴールデン (AA/SDF 境界 24px か 32px をここで確定) |
@@ -18,14 +18,14 @@
 
 ## 依存関係
 
-- I1 は I0a の実装 (`examples/i0a/`) の上に直接乗る。I0c は独立 (macOS 実機さえあればいつでも可、I1 と並行可)
+- I1 は I0a の実装 (`examples/i0a/`) の上に直接乗る。I0c は独立だが、現状は確認不可 (macOS 実機なし)。I1 と並行可なのは I2 のみ
 - I2 は host 側単独で進められる (I1 と並行可)。I3 は I2 の描画が必要。I4 は I1 + I2 (I3 は任意)
 - I5 は I4 まで必要。I6 は全部 + 実ゲーム側の接続
-- v1 出荷判定 (S4 の最後): 3ターゲット (Linux x64 / Windows x64 / macOS arm64) CI、公証 (I0c)、埋め込み .cwasm の SHA-256 検証、入力キュー coalesce、文字列転送 (STR_BEGIN/STR_CHUNK) が揃っていること
+- v1 出荷判定 (S4 の最後): 3ターゲット (Linux x64 / Windows x64 / macOS arm64) CI、公証 (I0c)、埋め込み .cwasm の SHA-256 検証、入力キュー coalesce、文字列転送 (STR_BEGIN/STR_CHUNK) が揃っていること。**macOS 公証だけ I0c 次第で未達の見込み**
 
 ## 残実測 (C 群) の置き場
 
-C8 → I0c。C9 (GPU 実機: Metal/D3D11/実 GPU) → I2 以降。C10 (正式 SDF ゴールデン) → I3。C13/C14 (実ゲームでのフレーム予算) → I6。記録はすべて `docs/increments/` へ。
+C8 → I0c (現状確認不可)。C9 (GPU 実機: Metal/D3D11/実 GPU) → I2 以降。C10 (正式 SDF ゴールデン) → I3。C13/C14 (実ゲームでのフレーム予算) → I6。記録はすべて `docs/increments/` へ。
 
 ## 次の一手
 
