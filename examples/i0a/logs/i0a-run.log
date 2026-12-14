@@ -1,0 +1,191 @@
+# I0a run (wasm 49941 bytes, soak 1000000 frames)
+
+## wasm-features (wasmtime 検証プローブ)
+features: WasmFeatures(true,true,true,true,true)
+CHECK PASS 全機能有効の wasmtime で検証が通る
+CHECK PASS GC / exceptions / tail-call / function-references がいずれも必須 (1 つ切ると検証失敗)
+CHECK PASS Hello wasm ≤1MB (49941 bytes)
+
+## Engine: epoch のみ
+compile (JIT, Cranelift): 88.9602 ms
+.cwasm 506824 bytes, deserialize best 0.5528 ms / median 0.6049 ms / max 0.7798 ms (20 回)
+CHECK PASS [epoch のみ] .cwasm deserialize ≤20ms (median)
+load path: Precompiled
+CHECK PASS [epoch のみ] .cwasm 優先でロード
+init (instantiate + start 関数 + ABI 照合 + set_config + solfege_init): 0.1487 ms
+CHECK PASS [epoch のみ] subscribe_state(1) が host に届く (mask=2)
+CHECK PASS [epoch のみ] 初回フレームは full snapshot (2050 パッチ)
+scalar round-trip (handleInput → solfege_event, 1,000,000 回平均): 75.3 ns/回 (consumed=500000)
+CHECK PASS [epoch のみ] スカラー往復 ≤2µs/回
+CHECK PASS [epoch のみ] consumed ビットが往復する (偶数 a のみ consumed)
+route (a)  1000 パッチ/フレーム: mean 0.0573 ms, p50 0.0533 ms, p99 0.0926 ms (57.3 ns/パッチ、end_frame+検証+commit)
+CHECK PASS [epoch のみ] route (a) 1000 パッチ ≤0.15ms (p50)
+route (a)  8192 パッチ/フレーム: mean 0.4577 ms, p50 0.4491 ms, p99 0.6214 ms (55.9 ns/パッチ、end_frame+検証+commit)
+route (a) 20000 パッチ/フレーム: mean 1.1177 ms, p50 1.0966 ms, p99 1.3752 ms (55.9 ns/パッチ、end_frame+検証+commit)
+  frame 0 rss 39412 KiB
+  frame 100000 rss 39412 KiB
+  frame 200000 rss 39412 KiB
+  frame 300000 rss 39412 KiB
+  frame 400000 rss 39412 KiB
+  frame 500000 rss 39412 KiB
+  frame 600000 rss 39412 KiB
+  frame 700000 rss 39412 KiB
+  frame 800000 rss 39412 KiB
+  frame 900000 rss 39412 KiB
+soak 1000000 フレーム: 1.459 µs/フレーム, 最大 2.5718 ms, RSS 開始 39348 KiB / 10% 時点 39412 KiB / 終了 39412 KiB (+0.00%), trap 0 回, fuel/frame 0
+CHECK PASS [epoch のみ] soak 中の trap 0 回 (StoreLimiter 32MiB 下)
+CHECK PASS [epoch のみ] soak でヒープ (RSS 代理) 増分 ±5% 以内 (+0.00%)
+
+## Engine: fuel+epoch
+compile (JIT, Cranelift): 83.8367 ms
+.cwasm 552008 bytes, deserialize best 0.5244 ms / median 0.5705 ms / max 0.6709 ms (20 回)
+CHECK PASS [fuel+epoch] .cwasm deserialize ≤20ms (median)
+load path: Precompiled
+CHECK PASS [fuel+epoch] .cwasm 優先でロード
+init (instantiate + start 関数 + ABI 照合 + set_config + solfege_init): 0.1090 ms
+CHECK PASS [fuel+epoch] subscribe_state(1) が host に届く (mask=2)
+CHECK PASS [fuel+epoch] 初回フレームは full snapshot (2050 パッチ)
+scalar round-trip (handleInput → solfege_event, 1,000,000 回平均): 57.1 ns/回 (consumed=500000)
+CHECK PASS [fuel+epoch] スカラー往復 ≤2µs/回
+CHECK PASS [fuel+epoch] consumed ビットが往復する (偶数 a のみ consumed)
+route (a)  1000 パッチ/フレーム: mean 0.0580 ms, p50 0.0560 ms, p99 0.0794 ms (58.0 ns/パッチ、end_frame+検証+commit)
+CHECK PASS [fuel+epoch] route (a) 1000 パッチ ≤0.15ms (p50)
+route (a)  8192 パッチ/フレーム: mean 0.4723 ms, p50 0.4719 ms, p99 0.5158 ms (57.7 ns/パッチ、end_frame+検証+commit)
+route (a) 20000 パッチ/フレーム: mean 1.1664 ms, p50 1.1576 ms, p99 1.3985 ms (58.3 ns/パッチ、end_frame+検証+commit)
+  frame 0 rss 58288 KiB
+  frame 100000 rss 58288 KiB
+  frame 200000 rss 58288 KiB
+  frame 300000 rss 58288 KiB
+  frame 400000 rss 58288 KiB
+  frame 500000 rss 58288 KiB
+  frame 600000 rss 58288 KiB
+  frame 700000 rss 58288 KiB
+  frame 800000 rss 58288 KiB
+  frame 900000 rss 58288 KiB
+soak 1000000 フレーム: 1.309 µs/フレーム, 最大 2.8900 ms, RSS 開始 58288 KiB / 10% 時点 58288 KiB / 終了 58288 KiB (+0.00%), trap 0 回, fuel/frame 1000
+CHECK PASS [fuel+epoch] soak 中の trap 0 回 (StoreLimiter 32MiB 下)
+CHECK PASS [fuel+epoch] soak でヒープ (RSS 代理) 増分 ±5% 以内 (+0.00%)
+
+## 往復決定性 (fuel+epoch、仮想時計)
+seed 42: hash=3420d52f6896d164 clicks=78040 fuel/frame(最終)=960
+seed 42: hash=3420d52f6896d164 clicks=78040
+seed 43: hash=6c0c4778dee0065d
+CHECK PASS 同じ seed・同じ入力で 2000 フレームのパッチ列ハッシュと emit_event が一致
+CHECK PASS 同じ入力で 1 フレームごとの fuel 消費が一致
+CHECK PASS seed を変えるとパッチ列が変わる (rng import が効いている)
+
+## 制限下 trap・クラッシュ耐性・復旧時間
+- Scala 例外 (throw): 分類 ScalaException, trap まで 0.1748 ms, Store 破棄+再生成+init 0.1434 ms, snapshot フレーム 0.0949 ms, 復旧完了 0.2383 ms, gen=2, 原因=thrown Wasm exception
+CHECK PASS Scala 例外 (throw) → 期待どおりの分類 (ScalaException)
+CHECK PASS Scala 例外 (throw) → 復旧し full snapshot を再送
+- 配列の範囲外: 分類 WasmTrap(ARRAY_OUT_OF_BOUNDS), trap まで 0.1267 ms, Store 破棄+再生成+init 0.0779 ms, snapshot フレーム 0.0946 ms, 復旧完了 0.1725 ms, gen=2, 原因=wasm trap: out of bounds array access
+CHECK PASS 配列の範囲外 → 期待どおりの分類 (WasmTrap(ARRAY_OUT_OF_BOUNDS))
+CHECK PASS 配列の範囲外 → 復旧し full snapshot を再送
+- null 参照: 分類 WasmTrap(NULL_REFERENCE), trap まで 0.0839 ms, Store 破棄+再生成+init 0.0603 ms, snapshot フレーム 0.1076 ms, 復旧完了 0.1678 ms, gen=2, 原因=wasm trap: null reference
+CHECK PASS null 参照 → 期待どおりの分類 (WasmTrap(NULL_REFERENCE))
+CHECK PASS null 参照 → 復旧し full snapshot を再送
+- 無限ループ (epoch): 分類 WasmTrap(INTERRUPT), trap まで 3.6164 ms, Store 破棄+再生成+init 0.0762 ms, snapshot フレーム 0.1035 ms, 復旧完了 0.1797 ms, gen=2, 原因=wasm trap: interrupt
+CHECK PASS 無限ループ (epoch) → 期待どおりの分類 (WasmTrap(INTERRUPT))
+CHECK PASS 無限ループ (epoch) → 復旧し full snapshot を再送
+- 無限ループ (fuel のみの Engine): 分類 WasmTrap(OUT_OF_FUEL), trap まで 6.6866 ms, Store 破棄+再生成+init 0.0808 ms, snapshot フレーム 0.0967 ms, 復旧完了 0.1775 ms, gen=2, 原因=wasm trap: all fuel consumed by WebAssembly
+CHECK PASS 無限ループ (fuel のみの Engine) → 期待どおりの分類 (WasmTrap(OUT_OF_FUEL))
+CHECK PASS 無限ループ (fuel のみの Engine) → 復旧し full snapshot を再送
+- 無限ループ (fuel+epoch、先に来た方): 分類 WasmTrap(INTERRUPT), trap まで 3.9667 ms, Store 破棄+再生成+init 0.1078 ms, snapshot フレーム 0.0973 ms, 復旧完了 0.2051 ms, gen=2, 原因=wasm trap: interrupt
+CHECK PASS 無限ループ (fuel+epoch、先に来た方) → 期待どおりの分類 (WasmTrap(INTERRUPT))
+CHECK PASS 無限ループ (fuel+epoch、先に来た方) → 復旧し full snapshot を再送
+- 無制限の GC 確保 (既定 deadline): 分類 WasmTrap(INTERRUPT), trap まで 4.3878 ms, Store 破棄+再生成+init 0.3990 ms, snapshot フレーム 0.1169 ms, 復旧完了 0.5160 ms, gen=2, 原因=wasm trap: interrupt
+CHECK PASS 無制限の GC 確保 (既定 deadline) → 期待どおりの分類 (WasmTrap(INTERRUPT))
+CHECK PASS 無制限の GC 確保 (既定 deadline) → 復旧し full snapshot を再送
+- 無制限の GC 確保 (deadline 5 秒、StoreLimiter 32MiB): 分類 EngineError, trap まで 7.1625 ms, Store 破棄+再生成+init 0.7068 ms, snapshot フレーム 0.0958 ms, 復旧完了 0.8026 ms, gen=2, 原因=GC heap out of memory: no capacity for allocation of 524320 bytes
+CHECK PASS 無制限の GC 確保 (deadline 5 秒、StoreLimiter 32MiB) → 期待どおりの分類 (EngineError)
+CHECK PASS 無制限の GC 確保 (deadline 5 秒、StoreLimiter 32MiB) → 復旧し full snapshot を再送
+- 無制限の GC 確保 (deadline 5 秒、StoreLimiter 128MiB): 分類 EngineError, trap まで 31.2803 ms, Store 破棄+再生成+init 1.5972 ms, snapshot フレーム 0.0966 ms, 復旧完了 1.6938 ms, gen=2, 原因=GC heap out of memory: no capacity for allocation of 524320 bytes
+CHECK PASS 無制限の GC 確保 (deadline 5 秒、StoreLimiter 128MiB) → 期待どおりの分類 (EngineError)
+CHECK PASS 無制限の GC 確保 (deadline 5 秒、StoreLimiter 128MiB) → 復旧し full snapshot を再送
+- 無制限の GC 確保 (deadline 5 秒、StoreLimiter なし): 分類 EngineError, trap まで 1804.7695 ms, Store 破棄+再生成+init 129.9965 ms, snapshot フレーム 0.1002 ms, 復旧完了 130.0967 ms (参考、判定外), gen=2, 原因=GC heap out of memory: no capacity for allocation of 524320 bytes
+CHECK PASS 無制限の GC 確保 (deadline 5 秒、StoreLimiter なし) → 期待どおりの分類 (EngineError)
+CHECK PASS 無制限の GC 確保 (deadline 5 秒、StoreLimiter なし) → 復旧し full snapshot を再送
+- 深い再帰: 分類 WasmTrap(STACK_OVERFLOW), trap まで 0.2956 ms, Store 破棄+再生成+init 0.0938 ms, snapshot フレーム 0.1168 ms, 復旧完了 0.2106 ms, gen=2, 原因=
+CHECK PASS 深い再帰 → 期待どおりの分類 (WasmTrap(STACK_OVERFLOW))
+CHECK PASS 深い再帰 → 復旧し full snapshot を再送
+- emit_event 1000 件 (上限 256): 分類 HostLimit, trap まで 0.0808 ms, Store 破棄+再生成+init 0.0682 ms, snapshot フレーム 0.1010 ms, 復旧完了 0.1692 ms, gen=2, 原因=solfege: emit_event limit per frame
+CHECK PASS emit_event 1000 件 (上限 256) → 期待どおりの分類 (HostLimit)
+CHECK PASS emit_event 1000 件 (上限 256) → 復旧し full snapshot を再送
+- emit_patch 60,000 回 (コールバック上限 50,000): 分類 HostLimit, trap まで 0.6669 ms, Store 破棄+再生成+init 0.0557 ms, snapshot フレーム 0.0943 ms, 復旧完了 0.1501 ms, gen=2, 原因=solfege: host callback limit per frame
+CHECK PASS emit_patch 60,000 回 (コールバック上限 50,000) → 期待どおりの分類 (HostLimit)
+CHECK PASS emit_patch 60,000 回 (コールバック上限 50,000) → 復旧し full snapshot を再送
+復旧完了の最大 (StoreLimiter ありの全ケース): 1.6938 ms
+CHECK PASS trap 復旧完了 ≤50ms (StoreLimiter ありの全ケースの最大)
+- パッチ 30,000 (上限 20,000): 破棄=true, commit されたパッチ=0, 次フレーム snapshot=true (2050 パッチ)
+CHECK PASS パッチ上限超過のフレームは丸ごと破棄 (一部だけ適用しない)
+CHECK PASS 破棄の次フレームで full snapshot により再同期
+- instance_gen: 復旧前 1 → 復旧後 2 (パッチの Id 上位 16bit = 2)
+CHECK PASS 復旧で instance_gen が進み、新しい Id で snapshot が届く
+
+## 再起動ポリシー (仮想時計)
+- 1 回目後 state=Idle, 2 回目直後 beginFrame=Left(Unavailable(false)), 1 秒後再開=true, 3 回目後 4 秒時点=Left(Unavailable(false)), 5 秒後再開=true, 4 回目後 恒久=true, 入力素通し=Right(false), onUiFault restartsLeft=2,1,0,0
+CHECK PASS 1 回目: 待ち 0 で即復旧
+CHECK PASS 2 回目: 1 秒待ってから復旧
+CHECK PASS 3 回目: 5 秒待ってから復旧
+CHECK PASS 4 回目 (60 秒以内): 恒久フォールバック、入力はゲームへ素通し
+CHECK PASS onUiFault に restartsLeft が 2,1,0,0 で届く
+CHECK PASS 60 秒より間隔があけば、何度 trap しても恒久フォールバックにならない
+
+## 不正モジュール
+- solfege 以外の import (env.foo): Left(InitFailed(instantiate: unknown import: `env::foo` has not been defined))
+CHECK PASS solfege 以外の import を持つモジュールは InitFailed
+- abi_version major=2: Left(AbiMismatch(1,131072))
+CHECK PASS ABI major 不一致は AbiMismatch
+- 壊れた .cwasm (途中で切断): Right(JitFallback(InitFailed(deserialize: failed to parse section headers
+
+Caused by:
+    Invalid ELF section header offset/size/alignment
+))) (80.3140 ms)
+CHECK PASS 壊れた .cwasm は JIT へフォールバック
+- Engine 設定違い (fuel 有効で作った .cwasm を epoch のみの Engine で): Right(JitFallback(InitFailed(deserialize: Module was compiled with fuel support but it is not enabled for the host)))
+CHECK PASS Engine 設定の違う .cwasm は拒否され JIT へフォールバック
+
+## epoch deadline の校正 (フレーム内の文字列生成)
+- 文字列    0 個/フレーム: p50 0.0006 ms, p99 0.0015 ms, p99.9 0.1040 ms, max 0.3939 ms
+  既定 deadline 4 tick で 20,000 フレーム: trap 0 回
+- 文字列  100 個/フレーム: p50 0.2322 ms, p99 0.4686 ms, p99.9 0.5322 ms, max 2.4410 ms
+  既定 deadline 4 tick で 20,000 フレーム: trap 0 回
+- 文字列 1000 個/フレーム: p50 1.7247 ms, p99 2.9643 ms, p99.9 3.6273 ms, max 8.7085 ms
+  既定 deadline 4 tick で 20,000 フレーム: trap 1 回
+
+## 循環参照ごみの soak (SPEC §15.3 A16)
+  (失敗直前まで、deadline 4 tick) 最終 100 フレームの平均 100.928 µs
+  (失敗直前まで、deadline 5000 tick) 最終 100 フレームの平均 13.733 µs
+- 循環ペア (deadline 5 秒): フレーム 6545 で失敗, 原因 EngineError: GC heap out of memory: no capacity for allocation of 160 bytes
+- 循環ペア 10 組/フレーム: フレーム 6383 で失敗 (63830 ペア), 6.315 µs/フレーム, 原因 WasmTrap(10): wasm trap: interrupt, 復旧して snapshot 再送=true
+- 対照 (片方向参照 10 組/フレーム、deadline 5 秒): 200000 フレーム失敗なし, 12.821 µs/フレーム, 最大フレーム 5.2596 ms
+CHECK PASS 非循環のごみは回収される (200000 フレーム、StoreLimiter 32MiB 下で失敗なし)
+CHECK PASS 循環ごみで GC ヒープが溢れても host は落ちず、復旧して snapshot を再送する
+
+## N9: fuel+epoch vs epoch のみ (1000 パッチ + 文字列 100 個/フレーム)
+  fuel/frame 219703
+- fuel+epoch: p50 0.2928 ms / 0.2934 ms / 0.2910 ms (3 巡)
+- epoch のみ: p50 0.2854 ms / 0.2877 ms / 0.2842 ms (3 巡)
+- fuel を足した増分 (中央値どうし): +2.6%
+
+## 要約
+- JIT compile: epoch のみ 88.9602 ms | fuel+epoch 83.8367 ms
+- .cwasm deserialize median: epoch のみ 0.6049 ms | fuel+epoch 0.5705 ms
+- init: epoch のみ 0.1487 ms | fuel+epoch 0.1090 ms
+- scalar round-trip: epoch のみ 75.3 ns | fuel+epoch 57.1 ns
+- route (a) 1000 patches p50: epoch のみ 0.0533 ms | fuel+epoch 0.0560 ms
+- soak ns/frame: epoch のみ 1.459 µs | fuel+epoch 1.309 µs
+- soak RSS growth (10%→end): epoch のみ +0.00% | fuel+epoch +0.00%
+- soak max frame: epoch のみ 2.5718 ms | fuel+epoch 2.8900 ms
+- fuel/frame (soak): 1000
+- trap 復旧完了の最大: 1.6938 ms
+- frame time strings=0 (p50/p99/max): 0.0006 ms / 0.0015 ms / 0.3939 ms
+- deadline 4 tick traps strings=0: 0
+- frame time strings=100 (p50/p99/max): 0.2322 ms / 0.4686 ms / 2.4410 ms
+- deadline 4 tick traps strings=100: 0
+- frame time strings=1000 (p50/p99/max): 1.7247 ms / 2.9643 ms / 8.7085 ms
+- deadline 4 tick traps strings=1000: 1
+- 循環ごみ soak (10 ペア/フレーム): フレーム 6383 で GC ヒープ枯渇 (非循環の対照は 200000 フレーム OK)
+- N9 heavy frame p50 (epoch / fuel+epoch): 0.2854 ms / 0.2928 ms (+2.6%)
+
+FAILURES 0
