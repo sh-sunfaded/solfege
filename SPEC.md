@@ -1,6 +1,6 @@
 # Solfege 仕様書 (SPEC)
 
-版: v0.9 (2026-12-14)
+版: v0.10 (2026-12-14)
 
 改訂履歴:
 - v0.1 (2026-12-12): 設計書を仕様書化して初版を配置
@@ -11,6 +11,7 @@
 - v0.6 (2026-12-13): 第2回Claude精査 (N1〜N14) と内部精査 (F1〜F10) を本文へ反映。host→wasm経路の追加 (N1)、Id世代 (N2)、フレームのトランザクション化 (N3)、ABI version export (N4)、スクロールIR (N5)、デバッグimport (N10)、文字列転送 (N11)、キュー上限 (F1)、状態機械拡張 (Q2/F2) など。対応表は §20.6。N6 (JITかruntime-onlyか) は未決のまま §10 に両案併記
 - v0.7 (2026-12-13): プロデューサー採決により N6 を確定 (推奨案どおりフルビルド/JIT可を採用、runtime-only不採用)。host→wasm への任意長配列受け渡し (N1関連) と公証 macOS の v1 含有 (N7) は「未定、I0a の結果次第」として未決のまま §21 に記録
 - v0.8 (2026-12-13): 第3回Claude精査 (A1〜A20) と B1〜B6 決定 (推奨案採用、docs/review/2026-12-13-b-items-decision.md) を反映。転送路を (a) 既定・(c) 削除へ確定 (A1)、ABI シグネチャ正本を §17 に新設 (A2)、入力同期モデル (A3)、idleスキップ条件の精密化 (A4)、フォーカス/キャプチャ/固定3レイヤー (A5+B6)、保持型ツリーと snapshot 保証 (A6)、Id ビットレイアウト (A7=V2解)、trap復旧の数値 (A8)、自前リアクティブコア本線 (A9+B4)、パッチ検証不変条件と既定上限 (A10)、v0.3 からの脱落仕様の復元 (A11)、文書掃除 (A12)、運用規約 (A13〜A20)、内部精査 round3 の W2/W3/W8 対応。対応表は §20.7
+- v0.10 (2026-12-14): I0a 実装結果 (`docs/increments/2026-12-14-i0a.md`) の反映提案 1〜5 を推奨案どおり採用。循環参照の禁止と循環 soak の CI 化、`recycleUi()` 必須化 (§15.3/§16)、フレーム deadline の既定を 20 ms (暴走検出用) へ (§5.4)、trap 分類を 4 つへ (§15.3)、ABI 検証の方法 (§19)、set_config key / op code / event kind の暫定数値表 (§17、I1 で確定)。対応表は §20.9
 - v0.9 (2026-12-14): 第4回精査 (I0a 前倒し実験、`docs/review/2026-12-14-review-round4.md` §2〜§7) と第5回実測 (同 §8) を反映。言語版を「本体 Scala 3.10.1 以上 + wasm の export/import 宣言だけ Scala 2.13.18 の境界モジュール `solfege-ui-abi`、Scala 3.11.0 で撤去」に (F1/F2)、route (b) を削除して (a) 単独で確定 (F3)、emit_patch は unchecked の C shim でバッファに積む (F4/F5)、host→wasm はスカラーのみを実測で確定、init deadline と StoreLimiter を必須化、trap 分類 (code なし = Scala 例外)、§18 の版と sokol 新 API (staging buffer + `sg_copy_buffer_to_image`) への書き換え、公証 entitlement の第一候補、性能実測 (C6/C9〜C11) にもとづく設計規約、§20.4/§13/§21 の食い違い修正。対応表は §20.8
 
 構成の狙い (v0.5): §1〜§4 が契約 (スコープ/根拠/構造/IR)、§5〜§10 が成立させる仕組み (ブリッジ/描画/テキスト/入力/セキュリティ/配布)、§11〜§16 が計測と運用 (テスト/予算/決定/best-of/スレッド・trap/描画詳細)、§17〜§19 が具体物 (ABI/依存/実装構造)、§20〜§21 が精査記録と次の精査
@@ -112,12 +113,13 @@ sealed trait Patch derives Codec  // wasm→host フレーム差分
 
 ### 5.4 リソース制限
 
-- **StoreLimiter は必須設定** (v0.9): `memoryLimitMiB` (既定 32MiB) を StoreLimiter の memory 上限に渡し、これが wasm GC ヒープの上限を兼ねる。epoch interruption (deadline、既定4ms/フレーム。N8-2: tick間隔ではなく deadline と明記し、JIT/Airstream初期化用に init 用の別 deadline を持つ)、fuel (命令数、既定1e8)。いずれかでtrapしたら §15.3 の復旧手順へ
+- **StoreLimiter は必須設定** (v0.9): `memoryLimitMiB` (既定 32MiB) を StoreLimiter の memory 上限に渡し、これが wasm GC ヒープの上限を兼ねる。epoch interruption (deadline、既定 20ms/フレーム = 暴走検出用、v0.10。N8-2: tick間隔ではなく deadline と明記し、JIT/Airstream初期化用に init 用の別 deadline を持つ)、fuel (命令数、既定1e8)。いずれかでtrapしたら §15.3 の復旧手順へ
 - 注意: fuelはフレーム時間の保護にならない (epochが担う)。hostコールバックは両方を迂回するので §5.3 のreentrancy禁止で担保
 - 本番は epoch のみ有効とし、fuel は決定性テストと上限用に切り替え可能にする (N9)。I0a で「両方有効」と「epoch のみ」を測り比べる
 - 運用規約 (A13): deadline は begin_frame の前に設定し、イベント処理+state push+end_frame の合計に適用する。instantiate 前に init 用の別 deadline を設定する (Scala.js の start 関数対策、C4で確認)。host コールバックの所要時間も deadline に算入するため O(1) に保つ。fuel 上限は最大シーンの 1.5 倍に校正 (A11復元)
 - **init deadline は必須** (v0.9): Scala.js の wasm 出力には start 関数がある (round4 F7 で確認)。instantiate 前に init 用 deadline を必ず設定する
-- **GC 停止も deadline に算入される** (v0.9、round5 C6): フレーム内で文字列を生成すると wasm GC の停止が 1.5〜5 ms 出て、既定 4 ms の deadline で trap した。既定値 4 ms は I0a で再校正する (候補: フレーム予算とは別に「暴走検出」用として 16〜50 ms)。あわせてフレームごとの文字列生成を抑える設計規約 (§16) を置く
+- **GC 停止も deadline に算入される** (v0.9、round5 C6): フレーム内で文字列を生成すると wasm GC の停止が 1.5〜5 ms 出て、既定 4 ms の deadline で trap した。既定値は I0a で 20 ms に再校正した (v0.10、次項)。あわせてフレームごとの文字列生成を抑える設計規約 (§16) を置く
+- **フレーム deadline の既定は 20 ms (v0.10、I0a 所見 2)**: deadline はフレーム予算ではなく暴走検出に使う。I0a 実測では、平均 µs 台の軽いフレームでも GC 停止で最大 2〜5 ms、文字列 1000 個/フレームで最大 8.7〜9.2 ms が出て、旧既定 4 ms (1 ms tick で実効 3〜4 ms) は正常な UI を trap させた。20 ms は観測最大の 2 倍以上の余裕を持ち、無限ループを 60 fps で約 1.2 フレームで止める。フレーム予算 (§12) は deadline ではなく p99 計測で監視する。tick は 1 ms (`epochIntervalMs` 既定 1)、deadline は tick 数で設定する
 
 ## 6. レンダリングパイプライン (GPUI 3フェーズ)
 
@@ -179,7 +181,7 @@ sealed trait Patch derives Codec  // wasm→host フレーム差分
 
 | Increment | 部品 | テスト/合格条件 |
 |---|---|---|
-| I0a | 数値のみHello wasmのwasmtime往復 | 往復決定性、制限下trap、クラッシュ耐性、wasm-objdumpでexport/import/wasm-features検証 (GC + function-references + exceptions + tail-call、memory なし、start 関数あり)、ビルド成立 = **wasm 側 Scala 3.10.1 以上 (境界 `solfege-ui-abi` のみ 2.13.18) + Scala.js 1.23.x + sbt 2.1.x、host 側 Scala 3.10.1 + Scala Native 0.5.13** (v0.9、round4/5 で確認済み)、import は solfege モジュール分のみ (C4/W7)、**数値目標 (F7改訂, A1, v0.9)**: スカラー往復 ≤2µs/回 (100万回平均)、route (a) 1000パッチ ≤0.15ms (C1、実測 0.006ms)、.cwasm deserialize ≤20ms、Hello wasm ≤1MB (実測 47KB)、100万フレーム soak で GC ヒープ増分 ±5% 以内、trap復旧完了 ≤50ms、fuel両方有効 vs epochのみ の比較 (N9) |
+| I0a | 数値のみHello wasmのwasmtime往復 | 往復決定性、制限下trap、クラッシュ耐性、wasm-objdumpでexport/import/wasm-features検証 (GC + function-references + exceptions + tail-call、memory なし、start 関数あり)、ビルド成立 = **wasm 側 Scala 3.10.1 以上 (境界 `solfege-ui-abi` のみ 2.13.18) + Scala.js 1.23.x + sbt 2.1.x、host 側 Scala 3.10.1 + Scala Native 0.5.13** (v0.9、round4/5 で確認済み)、import は solfege モジュール分のみ (C4/W7)、**数値目標 (F7改訂, A1, v0.9)**: スカラー往復 ≤2µs/回 (100万回平均)、route (a) 1000パッチ ≤0.15ms (C1、実測 0.006ms)、.cwasm deserialize ≤20ms、Hello wasm ≤1MB (実測 47KB)、100万フレーム soak で GC ヒープ増分 ±5% 以内、trap復旧完了 ≤50ms、fuel両方有効 vs epochのみ の比較 (N9) **v0.10: 完了、全項目合格** (`docs/increments/2026-12-14-i0a.md`、ABI 検証の方法は §19) |
 | I0b | Airstream 17.2.0 のbare WasmModuleリンク試験 | **確認のみ** (A9/B4: 自前コアが本線、予測は失敗)。二値で記録し、失敗箇所一覧は docs/increments/ へ。**round4 で先行実施済み: リンク不可** (C5) |
 | I1 | 最小IR契約 + route (a) の実測確定 | ラウンドトリップ、コンパイル時契約違反デモ、デコーダfuzz開始、route (a) を実際の op 表で再計測 |
 | I2 | 最小描画 (sokol四角) | ピクセルスモーク、バックエンドごとのゴールデン画像+許容閾値 |
@@ -229,9 +231,9 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 ### 15.3 trap復旧
 - Moduleは再利用、Store/Instanceは作り直す。trap 検出時は状態機械を Idle へ強制遷移し、未配信の出力バッファと入力イベントキューを破棄する (F2)。host 側の Id キー状態 (スクロール位置・フォーカス・ポインタキャプチャ・hover・進行中 transition) は明示的に破棄する (N2)
 - **復旧の数値と手順 (A8)**: 再起動は 60 秒の窓で最大 3 回、待ち 0 / 1 / 5 秒 (壁時計)。超えたら恒久フォールバック (host 内蔵の静的 Scene で「UI unavailable (code N)」を表示、wasm 非依存。内蔵フォントも OFL の最小フォントを同梱、W6)。init 時の trap も回数に数える。`onUiFault(SolfegeError, restartsLeft)` をゲームへ通知し、UI 不在中の入力は全てゲームへ素通し (consumed=false)。復旧後の初回フレームは full snapshot + 全 topic 再 push + 購読再確立
-- **エラー分類 (v0.9、round4 C4)**: Scala 例外は trap code を持たない wasm 例外として host に届く。host は「trap code あり = wasm trap (epoch/fuel/OOM/境界外など)」「code なし = Scala 例外」で `SolfegeError` を分類する。どちらも復旧手順は同じ
+- **エラー分類 (v0.10、round4 C4 + I0a 所見 3)**: host は呼び出し失敗を 4 つに分類する。(1) trap code あり = wasm trap (epoch の INTERRUPT / fuel の OUT_OF_FUEL / STACK_OVERFLOW / ARRAY_OUT_OF_BOUNDS / NULL_REFERENCE など)、(2) code なしの trap = Scala 例外 ("thrown Wasm exception")、(3) wasmtime_error = trap 以外の失敗 (GC ヒープ枯渇 "GC heap out of memory" はここに来る)、(4) host 側上限 (コールバック数・emit_event 数。host 関数が返した trap は error 側で届くことがあるため、host が自分でフラグを立てて判別する)。どれも復旧手順は同じ
 - **snapshot の保証 (A6)**: wasm は保持型ツリー (ノード表) を持ち、バインディングは表とパッチの両方を更新する。snapshot は表の走査で生成。staging が上限超過ならそのフレームを破棄して次 begin_frame に full 要求を立てる。snapshot 自体が上限を超えたら BridgeOverflow (致命、Faulted 扱い) で再要求しない
-- **GC 循環リーク対策 (A16)**: wasmtime の collector は C API から固定できない (DRC は循環ゴミを回収できない) ため、自前コアは dispose 時に相互参照を明示的に切る (循環を作らない設計規約)。計画的なインスタンス再生成 `Solfege.recycleUi()` (画面遷移時、状態は topic から復元) を用意し、soak (C3) で漏れが見えたら必須化する
+- **GC 循環リーク対策 (A16、v0.10 で I0a 実測により確定)**: wasmtime の collector は C API から固定できず、既定の collector は**循環参照を回収しない** (I0a 所見 1: 互いを参照する 2 オブジェクトを 10 組/フレーム作ると 6,383 フレーム、約 106 秒で StoreLimiter 32MiB を使い切る。片方向参照なら 20 万フレームでも溢れない。枯渇の直前は GC が重くなり deadline の trap が先に来る)。対策は 3 つとも必須: (i) 自前コアと wasm 側コードは**循環参照を作らない** (双方向が要る箇所は片方を数値 Id の表引きにする。dispose で参照を切るだけでは不十分とみなす)、(ii) **循環 soak を CI に入れる** (I0a の循環ペア soak と同じ形、StoreLimiter 32MiB 下で 20 万フレーム trap なし)、(iii) 計画的なインスタンス再生成 **`Solfege.recycleUi()` を必須化**する (画面遷移時。状態は topic から復元。I0a の復旧は 0.2〜1.7 ms)
 - 復旧後の最初のフレームは全量スナップショットを再送
 - wasm内のVar等の状態は失われるので、重要な状態は host側 topic 規約に一本化する (Q3: 数値のみABIでは任意構造を運べないため `snapshot()`/`restore()` は削除)。復旧後は全 topic の最新値を再 push する。復旧前に emit 済みのイベントは捨てる
 - ゲーム本体は落とさない (フォールバック表示に切替)
@@ -249,6 +251,7 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 - 公開API: `Solfege.init/beginFrame/endFrame/injectEvent/pushState`。sbtプラグイン `sbt-solfege` は v1.0 同時公開から外し、v1 は手動ビルド手順で足りる (N14)
 - 自前リアクティブコア (I0b失敗時の本線, Q5/F9): Signal/Var/Observer/split に Owner (購読の寿命スコープ。ノード Remove で自動解除しリーク防止)、グリッチフリーな伝播順序 (ダイヤモンド依存で中間状態を見せない)、キー付き split (キーごとに子 Owner)、時間源として begin_frame の `dt` を Ticker で公開 (JSタイマー不可)、ユーザーコールバックの例外で伝播が壊れないこと、を要件に追加する
 - **自前コアの実測 (v0.9、round5 C6)**: グリッチフリー伝播は素朴実装で成立 (ダイヤモンドで中間状態 0 件)。ただし 1 ノードあたり約 1 µs (ジェネリクスと boxing) と文字列生成の GC 停止で HUD 100 ノード予算 0.2 ms を満たさない。数値特化の Var/Signal (Long/Double 専用、boxing なし)、書式化文字列のキャッシュ、配列なし UTF-8 emit を I1 の設計に含める
+- **循環参照の禁止 (v0.10、§15.3 A16)**: 自前コアは Signal→Observer と Observer→Signal の双方向参照を作りがちなので、依存グラフを「上流が下流を数値 Id で引く表」で持つ等で、オブジェクト参照の循環を作らない設計にする。I1 の受け入れ条件に循環 soak を含める
 
 ## 17. ABI詳細 (v0.8: シグネチャ正本、A2)
 
@@ -283,6 +286,7 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 - 転送路 (v0.9 で確定): **(a) のみ**。(b)/(c) は削除 (§5.2)。host 実装は unchecked の C shim + バッファ。リアクティブ層は自前コア本線 (A9)、I0b (Airstream) は round4 C5 でリンク不可を確認済み
 - バッファ: フレーム単位、毎フレームreset、ドロップ禁止、溢れたらfullフラグ+全量スナップショット
 - ワイヤフォーマット (magic "SLFG" 等) は廃止 (v0.9)。(a) の正本はこの節の op 表
+- **数値の暫定表 (v0.10、I0a で割り当て、I1 で確定)**: ABI 版 0.1 (`0x00000001`)。set_config key: INSTANCE_GEN=1 / SURFACE_W=2 / SURFACE_H=3 / SCALE_F32BITS=4 / SEED=5 / memoryLimitMiB=6 / fuelPerFrame=7 / epochIntervalMs=8 (残りの key は I1 で追加)。op code: ADD=`0x01000001` / REMOVE=`0x01000002` / MOVE=`0x01000003`、SET_PROP=`0x02<<24 | state<<16 | propId`、SNAPSHOT_BEGIN=`0x7F000001` / SNAPSHOT_END=`0x7F000002`。入力 event kind: POINTER_DOWN=1 / POINTER_UP=2 / POINTER_MOVE=3 (残りは I1 で追加)。begin_frame flags bit0 = full snapshot 要求、end_frame 戻り bit0 = wantsNextFrame / bit1 = snapshotComplete
 - I0a/I0b の結果を受けて微調整する (構造は変えない)
 
 ## 18. 依存ライブラリ (ピン留め、2026-12-13、v0.9 で改訂)
@@ -309,6 +313,7 @@ Cヘッダ/静的libは deps/vendor/ へvendoringし full SHA を deps/lock に�
 - host初期化: Engine → Store+limiter → Module (.cwasm優先+SHA-256検証) → Linker (capability importのみ) → Instance → solfege_init
 - ツリー差分アルゴリズム: 安定Id+generation(+インスタンス世代, N2)で対応付け、Add/Remove/Set*/Move生成、冪等性をプロパティテストで担保。記述は §16 の書き分け (F6) に合わせ、構造変更のみをここで扱う
 - CI: 3ターゲットmatrix + wasmビルド + I0a〜I6 + wasm-objdumpによるABI検証 (export/import/wasm-features差分検出)
+- **ABI 検証の方法 (v0.10、I0a 所見 6)**: wabt 1.0.37 の wasm-objdump は WasmGC の型を読めないため、(1) `wasm-objdump -h` でセクション一覧 (Memory なし / Start あり / Tag あり)、(2) 最小パーサで import/export の名前と種別 (import は solfege モジュールの関数のみ、export は §17 の表ちょうど、リリースは log_i64 なし)、(3) wasmtime の検証プローブ (機能を 1 つずつ切った Engine で `wasmtime_module_validate` が失敗すれば必須) で wasm-features を判定する。実装は `examples/i0a/scripts/abi_check.py` とランナーの feature probe。host は instantiate 後に export の型も照合する
 
 ## 20. Claude精査記録 (2026-12-13)
 
@@ -425,11 +430,25 @@ topicのu32 enum化、consumedビット、setConfig、reentrancy禁止+状態機
 | round5 C10/C11 | SDF 境界候補 32px、SDF 生成はフレーム外、Yoga FFI | §7, §18 |
 | round5 依存確認 | host 3.10.1、ピン版の実在とビルド | §18 |
 
-## 21. 未決一覧 (v0.9時点)
+### 20.9 I0a 実装結果の対応表 (v0.10反映)
+
+- 結果: `docs/increments/2026-12-14-i0a.md`、実装: `examples/i0a/`。SPEC §11 の I0a 数値目標はすべて合格 (スカラー往復 51〜79 ns、route (a) 1000 パッチ p50 0.053 ms、deserialize 0.60 ms、wasm 49,941 B、soak 100 万フレーム RSS +0.00% / trap 0、trap 復旧最大 1.69 ms、fuel の上乗せ +1.7〜3.7%)
+
+| 提案 | 内容 | 反映先 |
+|---|---|---|
+| 1 (所見 1) | 循環参照の禁止、循環 soak の CI 化、`recycleUi()` 必須化 | §15.3, §16 |
+| 2 (所見 2) | フレーム deadline の既定 4 ms → 20 ms (暴走検出用)、予算監視は p99 | §5.4 |
+| 3 (所見 3) | trap 分類を 4 つ (code あり / code なし = Scala 例外 / wasmtime_error / host 上限) | §15.3 |
+| 4 (所見 6) | ABI 検証は wasm-objdump -h + 最小パーサ + wasmtime 検証プローブ | §19 |
+| 5 | set_config key / op code / event kind の暫定数値表 (I1 で確定) | §17 |
+| 所見 4 | StoreLimiter が GC ヒープ上限として効く (なしでは復旧 130 ms) | §5.4 の既存記述を実測で裏付け (変更なし) |
+
+## 21. 未決一覧 (v0.10時点)
 
 第3回精査 (v0.7対象) も完了 (返答: `docs/review/2026-12-13-claude-review-response-v0.7.md`、内部精査 round3: `docs/review/2026-12-13-vibe-review-round3.md`)。v0.8 で A1〜A20 と B決定を反映済み (§20.7)。v0.9 で第4回精査と第5回実測を反映 (§20.8)。残る未決:
 - **v0.9 で残る実測**: C8 (公証済み macOS での wasmtime 実行と entitlement、I0c)、C9 の GPU 実機 (Metal/D3D11/実 GPU の GL。round5 は Linux llvmpipe の CPU 側のみ)、C10 (正式な SDF 実装でのゴールデン、I3)、C13/C14 (実ゲームでのフレーム予算と Delivering の制約、I6)、Scala 3.11.0 公開後の境界モジュール撤去の確認
-- **v0.9 で残る設計判断**: 自前コアを予算内に収める数値特化 API の形 (I1)、epoch deadline の既定値 (I0a)、SDF 生成の方式 (I3)
+- **v0.9 で残る設計判断**: 自前コアを予算内に収める数値特化 API の形 (I1、v0.10 で「循環参照を作らない」を要件に追加)、SDF 生成の方式 (I3)。epoch deadline の既定値は v0.10 で 20 ms に確定 (I0a)
+- **v0.10 で残る実測**: I0a は Linux x86_64 のみ。Windows x86_64 / macOS arm64 での I0a と、埋め込み .cwasm の SHA-256 検証、入力キューの coalesce、文字列転送は I1 以降
 - **B 群**: B1〜B6 すべて決定済み (docs/review/2026-12-13-b-items-decision.md)
 - **C 群**: C1〜C14。C1/C2/C4/C5/C12 は round4、C6/C11 と C9/C10 の一部は round5 で先行計測済み。残りは I0c (C8) → I2〜I6 で計測し `docs/increments/` へ
 - 机上の未決は解消済み (host→wasm はスカラーのみで確定、N6 はフルビルドで確定)。かつての主な問い:

@@ -114,7 +114,7 @@ object Module:
 final case class HostConfig(
     memoryLimitMiB: Int = 32,
     initDeadlineTicks: Long = 1000,
-    frameDeadlineTicks: Long = 4,
+    frameDeadlineTicks: Long = 20, // 暴走検出用 (SPEC v0.10 §5.4。旧既定 4)
     initFuel: Long = 1_000_000_000L,
     fuelPerFrame: Long = 100_000_000L,
     maxPatchesPerFrame: Int = 20_000,
