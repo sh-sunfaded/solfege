@@ -70,6 +70,8 @@ final class EventProp[E] private[ui] (kind: Int, phase: Int, result: Int, pick: 
   def stopPropagation: EventProp[E] = EventProp(kind, phase, result | Handler.Stop, pick)
   /** 受けても「消費した」ことにしない (ゲーム側にも届く)。 */
   def passive: EventProp[E] = EventProp(kind, phase, result & ~Handler.Consumed, pick)
+  /** 当てはまるものだけを受ける。それ以外は、付いていないのと同じ (host の決まった働きも残る)。 */
+  def filter(p: E => Boolean): EventProp[E] = EventProp(kind, phase, result, e => pick(e).filter(p))
 
   def -->(o: Observer[E]): Mod[NodeKind] = node =>
     if kind == Abi.EventKind.Layout || kind == Abi.EventKind.LayoutContent then Tree.subscribeLayout(node)
