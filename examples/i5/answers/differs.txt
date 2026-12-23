@@ -1,9 +1,16 @@
 # ブラウザー (CSS) と違う結果になる例。答えは Yoga 3.0.2 のもの (`i5 record` が書く)。
-# 違いの説明は SPEC §6。Yoga の版を上げるときに、何が変わるかをここで見る。
+# 違いの説明は SPEC §6.1。Yoga の版を上げるときに、何が変わるかをここで見る。
 
 = 使える幅に入らない文字は、縮む指定がなくても折り返す
 row width=100                                                | 0 0 100 20
   text 40,40,40                                              | 0 0 80 20
+
+= 折り返す入れ物も、縮む指定がなくても、使える幅で折り返す
+row width=100 height=100 alignItems=start                    | 0 0 100 100
+  row flexWrap=wrap                                          | 0 0 100 20
+    box width=40 height=10                                   | 0 0 40 10
+    box width=40 height=10                                   | 40 0 40 10
+    box width=40 height=10                                   | 0 10 40 10
 
 = 折り返した文字の幅は、使える幅ではなく、いちばん長い行の幅
 box width=300 height=100 alignItems=start                    | 0 0 300 100
@@ -23,6 +30,12 @@ box width=200 alignSelf=start                                | 0 0 200 170
   box height=50% width=30                                    | 0 0 30 85
     box height=20                                            | 0 0 30 20
   box height=20                                              | 0 85 200 20
+
+= だから、残りを flexGrow だけで埋める入れ物に height=100% の子を置くと、はみ出す (flexBasis=0 も付ければ起きない)
+box width=200 height=200                                     | 0 0 200 200
+  box height=50                                              | 0 0 200 50
+  box flexGrow=1                                             | 0 50 200 200
+    box height=100%                                          | 0 50 200 200
 
 = 割合の幅は、中身から幅が決まる入れ物の中でも、使える幅に対して効く
 row alignItems=start                                         | 0 0 400 10
@@ -48,6 +61,11 @@ box width=100 height=200                                     | 0 0 100 200
 row width=44                                                 | 0 0 44 24
   box width=80 flexShrink=1 padding=12                       | 0 0 80 24
   box width=80 flexShrink=1                                  | 80 0 80 24
+
+= 縮む量は、余白も含めた大きさに比例する (CSS は余白を除いた大きさ)
+row width=120 height=40                                      | 0 0 120 40
+  box width=80 flexShrink=1 padding=10                       | 0 0 60 40
+  box width=80 flexShrink=1                                  | 60 0 60 40
 
 = はみ出すときの spaceEvenly は、間を負にして重ねる
 row width=60 height=10 justifyContent=spaceEvenly            | 0 0 60 10
@@ -118,3 +136,9 @@ row width=200 height=20 justifyContent=center                | 0 0 200 20
 row width=60 height=30 flexWrap=wrap alignItems=start alignContent=spaceAround | 0 0 60 30
   box width=40 height=20                                     | 0 -5 40 20
   box width=40 height=20                                     | 0 15 40 20
+
+= 高さと、それより大きい最小の高さをいっしょに指定すると、外側の入れ物は元の高さで計算される
+row alignItems=start                                         | 0 0 400 20
+  box                                                        | 0 0 0 40
+    box height=10 minHeight=30                               | 0 0 0 30
+    box height=10                                            | 0 30 0 10

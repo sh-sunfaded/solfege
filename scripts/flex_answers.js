@@ -133,7 +133,7 @@ function render({ lines, cases }, answers) {
 }
 const width = s => [...s].reduce((a, c) => a + (c.codePointAt(0) > 0xff ? 2 : 1), 0)
 
-/** でたらめな例。ブラウザーと Yoga で考え方が違うと分かっているものは作らない (SPEC §6 の「CSS と違う所」)。
+/** でたらめな例。ブラウザーと Yoga で考え方が違うと分かっているものは作らない (SPEC §6.1 の「CSS と違う所」)。
   *
   * wide / tall は、その向きの大きさが中身によらずに決まっているか。割合と折り返す文字は、決まっている所にだけ置く。 */
 function random(count, seed) {
