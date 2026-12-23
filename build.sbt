@@ -247,10 +247,27 @@ lazy val i3 = project
   .settings(commonScala3)
   .settings(stageSettings)
 
+// ---- examples/i4: 操作の検査 (入力 → イベント → 差分 → 描画) と計測 ----
+lazy val i4Ui = project
+  .in(file("examples/i4/ui"))
+  .enablePlugins(ScalaJSPlugin)
+  .dependsOn(ui.js)
+  .settings(name := "i4-ui", Compile / mainClass := Some("solfege.i4.ui.Main"))
+  .settings(commonScala3)
+  .settings(uiAppSettings)
+
+lazy val i4 = project
+  .in(file("examples/i4/app"))
+  .enablePlugins(ScalaNativePlugin)
+  .dependsOn(stage)
+  .settings(name := "i4", Compile / mainClass := Some("solfege.i4.Main"))
+  .settings(commonScala3)
+  .settings(stageSettings)
+
 // ---- まとめ (`sbt test` などの対象)。負例は入れない ----
 lazy val root = project
   .in(file("."))
   .settings(name := "solfege", publish / skip := true)
   .aggregate(ir.js, ir.native, ir.jvm, uiAbi, ui.js, ui.jvm, host.native, hostJVM)
   .aggregate(layout.native, layout.jvm, gfx.native, gfx.jvm, text.native, text.jvm, gameNative, gameJVM)
-  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2, i3Ui, i3)
+  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2, i3Ui, i3, i4Ui, i4)
