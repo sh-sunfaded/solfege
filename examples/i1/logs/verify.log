@@ -1,0 +1,107 @@
+
+## モジュールの検査
+features: WasmFeatures(true,true,true,true,true)
+CHECK PASS 全機能を有効にした wasmtime で検証が通る
+CHECK PASS GC / exceptions / tail-call / function-references がどれも必須
+CHECK PASS wasm ≤1MB (490441 バイト)
+compile: 1726.50 ms
+
+## .cwasm (事前コンパイル)
+CHECK PASS SHA-256 が例題と一致する (SHA 命令あり・なしの両方)
+CHECK PASS 2 つの経路が同じ値になる
+6863880 バイト、SHA-256 5.46 ms (SHA 命令なしの経路 30.43 ms)
+load (SHA-256 照合込み)          p50 13.4130  p90 14.4595  p99 15.8613  p99.9 15.8613  最大 15.8613 ms  (n=20)
+CHECK PASS .cwasm の読み込み ≤20ms (p50、SHA-256 照合込み)
+  1 ビット化けた .cwasm → SHA-256 が一致しません
+CHECK PASS 1 ビット化けた .cwasm なら .wasm から作り直して動く
+  別物の SHA-256 → SHA-256 が一致しません
+CHECK PASS 別物の SHA-256 なら .wasm から作り直して動く
+  Engine の設定が違う .cwasm → 初期化に失敗しました: deserialize: Module was compiled without fuel support but it is enabled for the host
+CHECK PASS Engine の設定が違う .cwasm なら .wasm から作り直して動く
+  下限 CPU 向け .cwasm 6863880 バイト → Precompiled
+CHECK PASS 下限の CPU に合わせた .cwasm も読めて動く
+
+## 受け付けないモジュール
+  solfege 以外の import: Left(初期化に失敗しました: unknown import: `env::foo` has not been defined)
+CHECK PASS solfege 以外の import は InitFailed
+  版違い: Left(ABI 版が合いません (host 1.0 / UI 2.0))
+CHECK PASS major の違いは AbiMismatch
+
+## 往復の基本
+CHECK PASS 最初のフレームは full snapshot (8 パッチ、Vector(idle))
+CHECK PASS 変化のないフレームは wasm を呼ばない
+HUD 表示: 648 パッチ、ノード 102
+CHECK PASS HUD の文字列が値どおり
+HUD 全更新: 121 パッチ、変わったノード 100
+CHECK PASS HUD の 100 ノードすべてが 1 フレームで更新される
+CHECK PASS 差分適用の結果 = 全置換の結果
+CHECK PASS 停止も報告もない
+
+## 一覧の並べ替え (キー付き)
+CHECK PASS 400 フレームの追加・削除・並べ替え・値の変更がすべて反映される (最後は 280 件)
+CHECK PASS 途中のどこで全量を取り直しても同じ木になる
+CHECK PASS 停止しない
+
+## 入力の往復
+  クリック後: Vector(tick 0 total 1, 開いた 0, 1)
+CHECK PASS クリックが UI の状態を変え、結果が差分で戻る
+CHECK PASS 知らない宛先は消費しない
+  solfege_event の往復: 718 ns/回 (1000000 回の平均、符号化と計時を含む)
+CHECK PASS スカラー往復 ≤2µs/回
+
+## 故障の分類と復旧
+  無限ループ                        検出まで 19.51 ms、復旧 2.97 ms: UI が停止しました (INTERRUPT): error while executing at wasm backtrace:
+CHECK PASS 無限ループ → WasmTrap(10)
+CHECK PASS 無限ループ: 作り直して同じ画面に戻る
+CHECK PASS 無限ループ: 復旧 ≤50ms
+  無制限の確保                       検出まで 16.49 ms、復旧 3.37 ms: UI が停止しました (EngineError): error while executing at wasm backtrace:
+CHECK PASS 無制限の確保 → EngineError
+CHECK PASS 無制限の確保: 作り直して同じ画面に戻る
+CHECK PASS 無制限の確保: 復旧 ≤50ms
+  無制限の確保 (deadline 5 秒)        検出まで 14.28 ms、復旧 2.81 ms: UI が停止しました (EngineError): error while executing at wasm backtrace:
+CHECK PASS 無制限の確保 (deadline 5 秒) → EngineError
+CHECK PASS 無制限の確保 (deadline 5 秒): 作り直して同じ画面に戻る
+CHECK PASS 無制限の確保 (deadline 5 秒): 復旧 ≤50ms
+  深い再帰                         検出まで 0.26 ms、復旧 2.30 ms: UI が停止しました (STACK_OVERFLOW): error while executing at wasm backtrace:
+CHECK PASS 深い再帰 → WasmTrap(0)
+CHECK PASS 深い再帰: 作り直して同じ画面に戻る
+CHECK PASS 深い再帰: 復旧 ≤50ms
+  emit_event 1000 件            検出まで 0.04 ms、復旧 2.06 ms: UI が停止しました (HostLimit): error while executing at wasm backtrace:
+CHECK PASS emit_event 1000 件 → HostLimit
+CHECK PASS emit_event 1000 件: 作り直して同じ画面に戻る
+CHECK PASS emit_event 1000 件: 復旧 ≤50ms
+  host 呼び出し 60,000 回           検出まで 0.48 ms、復旧 2.10 ms: UI が停止しました (HostLimit): error while executing at wasm backtrace:
+CHECK PASS host 呼び出し 60,000 回 → HostLimit
+CHECK PASS host 呼び出し 60,000 回: 作り直して同じ画面に戻る
+CHECK PASS host 呼び出し 60,000 回: 復旧 ≤50ms
+  配列の範囲外                       検出まで 0.07 ms、復旧 2.15 ms: UI が停止しました (ARRAY_OUT_OF_BOUNDS): error while executing at wasm backtrace:
+CHECK PASS 配列の範囲外 → WasmTrap(14)
+CHECK PASS 配列の範囲外: 作り直して同じ画面に戻る
+CHECK PASS 配列の範囲外: 復旧 ≤50ms
+  無限ループ (fuel だけで止める)          検出まで 0.31 ms、復旧 2.14 ms: UI が停止しました (OUT_OF_FUEL): error while executing at wasm backtrace:
+CHECK PASS 無限ループ (fuel だけで止める) → WasmTrap(11)
+CHECK PASS 無限ループ (fuel だけで止める): 作り直して同じ画面に戻る
+CHECK PASS 無限ループ (fuel だけで止める): 復旧 ≤50ms
+  effect の例外: Vector((Effect,8447052782873383539))
+CHECK PASS effect の例外は報告だけして動き続ける
+CHECK PASS emit_event は上限の 256 件まで届く
+  view の例外: UI が停止しました (ScalaException): error while executing at wasm b (残り 2) / UI が停止しました (ScalaException): error while executing at wasm b (残り 1) / UI が停止しました (ScalaException): error while executing at wasm b (残り 0) / UI を再起動できませんでした: UI が停止しました (ScalaException): error while ex (残り 0)
+CHECK PASS view の例外 → ScalaException
+CHECK PASS 0 / 1 / 5 秒の間隔で 3 回試して諦める (6.0 秒)
+CHECK PASS 諦めた後もフレームは回る
+
+## recycleUi (計画的な作り直し)
+recycleUi + 描き直し             p50 2.0152  p90 2.7353  p99 3.0234  p99.9 3.7956  最大 3.7956 ms  (n=500)
+  RSS 762 MiB (200 回目からの増分 +0.01%)
+CHECK PASS 作り直しを繰り返してもメモリが増え続けない
+CHECK PASS 500 回作り直しても同じ画面に戻り、再起動の回数には数えない
+
+## 決定性 (fuel あり、仮想時計)
+  木のハッシュ c139fc681b6d001d、命令数 最小 2299 / 最大 1779790
+CHECK PASS 同じ入力なら 300 フレームの木も消費命令数も完全に一致する
+
+## 開発ビルド (fastLink)
+  1 行のログ: [solfege] Effect: java.lang.IllegalStateException: effect の例外
+CHECK PASS 開発ビルドでは例外の文面が log_i64 で届く
+
+結果: 合格 57 / 不合格 0
