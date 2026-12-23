@@ -53,7 +53,8 @@ enum SolfegeError derives CanEqual:
   /** 60 秒以内に規定回数を超えて止まったので、UI を恒久的に諦めた。 */
   case UiGivenUp(last: SolfegeError)
   case LayoutFailed(reason: String)
-  case TextFailed(font: Int, reason: String)
+  /** font は `HostConfig.fonts` に書いた名前。 */
+  case TextFailed(font: String, reason: String)
   case GfxFailed(reason: String)
   /** 呼ぶ順序が違う (例: beginFrame の前の endFrame、コールバックの中の beginFrame)。 */
   case InvalidState(expected: String, actual: String)
@@ -63,6 +64,26 @@ enum SolfegeError derives CanEqual:
   private[host] def restartable: Boolean = this match
     case _: (UiFault | InvalidPatch) => true
     case _                           => false
+
+  /** 画面に出す番号 (SPEC §15.2)。`UiGivenUp` は、諦める原因になったエラーの番号。 */
+  def displayCode: Int = this match
+    case _: InitFailed      => 1
+    case _: AbiMismatch     => 2
+    case _: ConfigInvalid   => 3
+    case _: BridgeOverflow  => 4
+    case _: InvalidPatch    => 5
+    case _: LimitExceeded   => 6
+    case _: LayoutFailed    => 7
+    case _: TextFailed      => 8
+    case _: GfxFailed       => 9
+    case _: InvalidState    => 10
+    case Shutdown           => 11
+    case UiGivenUp(e)       => e.displayCode
+    case UiFault(kind, _) => kind match
+      case FaultKind.ScalaException => 20
+      case FaultKind.EngineError    => 21
+      case FaultKind.HostLimit      => 22
+      case FaultKind.WasmTrap(c)    => 100 + c
 
   def message: String = this match
     case InitFailed(r)          => s"初期化に失敗しました: $r"
@@ -78,7 +99,7 @@ enum SolfegeError derives CanEqual:
       s"UI が停止しました ($what): $m"
     case UiGivenUp(e)       => s"UI を再起動できませんでした: ${e.message}"
     case LayoutFailed(r)    => s"レイアウトに失敗しました: $r"
-    case TextFailed(f, r)   => s"フォント $f の処理に失敗しました: $r"
+    case TextFailed(f, r)   => s"フォント $f を使えません: $r"
     case GfxFailed(r)       => s"描画に失敗しました: $r"
     case InvalidState(e, a) => s"呼び出しの順序が違います ($e で呼ぶこと。現在は $a)"
     case Shutdown           => "Solfege は終了しています"
