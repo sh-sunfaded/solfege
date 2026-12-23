@@ -20,9 +20,11 @@ final case class HostConfig(
     memoryLimitMiB: Int = 32,
     /** epoch の刻み。 */
     epochIntervalMs: Int = 1,
-    /** instantiate から solfege_init までの制限時間。 */
+    /** instantiate から solfege_init までの制限時間。作り直した直後の、画面全体を組み立てるフレームにも使う。 */
     initDeadlineMs: Int = 1000,
-    /** 1 フレームの wasm 呼び出し全体の制限時間。暴走を止めるためのもので、予算ではない。 */
+    /** 1 フレームの wasm 呼び出し全体の制限時間。暴走を止めるためのもので、予算ではない。
+      * 大きな画面を 1 フレームで開くなら、遅い機械でもその時間に収まるようにする (目安は examples/i1 の bench)。
+      */
     frameDeadlineMs: Int = 20,
     /** 命令数でも制限する。決定性テスト用 (N9)。 */
     fuel: Boolean = false,

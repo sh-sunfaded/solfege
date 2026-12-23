@@ -53,7 +53,7 @@ final class DirectInstance(cfg: HostConfig) extends UiInstance:
   def value: Int = ret
   def fault: SolfegeError = err
 
-  def arm(): Unit =
+  def arm(building: Boolean): Unit =
     Port.patches.clear()
     Port.notices.clear()
   // 上限を超えたぶんは host に届かない (C の shim と同じ)
@@ -87,6 +87,8 @@ final class Flaky(inner: UiModule, plan: String => Option[SolfegeError]) extends
   val calls = mutable.ArrayBuffer.empty[String]
   /** 止まったインスタンスや閉じたインスタンスに触った呼び出し (あってはならない)。 */
   val misuse = mutable.ArrayBuffer.empty[String]
+  /** `arm` に渡った値。 */
+  val arms = mutable.ArrayBuffer.empty[Boolean]
   var instantiateError: () => Option[SolfegeError] = () => None
   var live = 0
 
@@ -133,9 +135,10 @@ final class Flaky(inner: UiModule, plan: String => Option[SolfegeError]) extends
     def endFrame(): Boolean = call("end_frame")(i.endFrame())
     def value: Int = i.value
     def fault: SolfegeError = dead.getOrElse(i.fault)
-    def arm(): Unit =
+    def arm(building: Boolean): Unit =
       use("arm")
-      i.arm()
+      arms += building
+      i.arm(building)
     def patches: PatchSource =
       use("patches")
       i.patches
