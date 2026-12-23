@@ -1,7 +1,7 @@
 package solfege.text
 
 import org.scalacheck.Gen
-import org.scalacheck.Prop.forAll
+import org.scalacheck.Prop.forAllNoShrink
 import solfege.gfx.GlyphPages
 
 class GlyphStoreTest extends munit.ScalaCheckSuite:
@@ -134,17 +134,32 @@ class GlyphStoreTest extends munit.ScalaCheckSuite:
     assertEquals((r.store.missing, r.store.evictions), (0, 1))
   }
 
-  property("詰めた四角は重ならず、板からはみ出さない") {
-    forAll(Gen.listOf(Gen.zip(Gen.chooseNum(1, 60), Gen.chooseNum(1, 60)))) { sizes =>
-      val s = Skyline(200)
-      val placed = sizes.flatMap { (w, h) =>
-        val at = s.place(w, h)
-        if at < 0 then None else Some((at & 0xffff, at >>> 16, w, h))
-      }
-      placed.foreach((x, y, w, h) => assert(x >= 0 && y >= 0 && x + w <= 200 && y + h <= 200))
-      for case List((ax, ay, aw, ah), (bx, by, bw, bh)) <- placed.combinations(2) do
-        assert(ax + aw <= bx || bx + bw <= ax || ay + ah <= by || by + bh <= ay)
-      // 入らなかった四角があるなら、面積の半分は埋まっている
-      if placed.length < sizes.length then assert(placed.map((_, _, w, h) => w * h).sum >= 200 * 200 / 2, placed.map((_, _, w, h) => w * h).sum.toString)
+  property("四角はいちばん低い所に重ならずに置き、断るのは本当に入らないときだけ") {
+    val side = 200
+    // 縮めると幅が負の四角まで試してしまうので、縮めない
+    forAllNoShrink(Gen.listOf(Gen.zip(Gen.chooseNum(1, 60), Gen.chooseNum(1, 60)))) { sizes =>
+      val s   = Skyline(side)
+      val top = new Array[Int](side) // 列ごとの、置いたものの上端
+      for (w, h) <- sizes do
+        val lowest = (0 to side - w).map(x => top.slice(x, x + w).max).min
+        val at     = s.place(w, h)
+        if at < 0 then assert(lowest + h > side, s"$w × $h は高さ $lowest に入る")
+        else
+          val (x, y) = (at & 0xffff, at >>> 16)
+          assertEquals(y, lowest)
+          assert(x + w <= side && y + h <= side, s"$w × $h が ($x, $y) ではみ出す")
+          for c <- x until x + w do
+            assert(top(c) <= y, s"$w × $h が ($x, $y) で重なる")
+            top(c) = y + h
     }
+  }
+
+  test("字の絵くらいの大きさなら、板の 9 割は埋まる") {
+    val side = GlyphPages.Size - 1
+    for seed <- 0 until 20 do
+      val r = scala.util.Random(seed)
+      val s = Skyline(side)
+      def length(em: Int) = 1 + math.max(1, (em * (0.1 + 0.9 * r.nextDouble())).toInt) // 余白 1 px 込み
+      val area = Iterator.continually { val em = 12 + r.nextInt(20); (length(em), length(em)) }.takeWhile((w, h) => s.place(w, h) >= 0).map(_ * _).sum
+      assert(area >= side * side * 0.9, s"種 $seed: ${100.0 * area / (side * side)}%")
   }
