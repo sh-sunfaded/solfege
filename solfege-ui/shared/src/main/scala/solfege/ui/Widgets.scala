@@ -29,7 +29,7 @@ object Theme:
 /** ウィジェットが見せて、変える値。`Var` はそのまま渡せる。ゲームが持つ値なら、変えたいことの届け先を添える。
   *
   * ゲームが持つ値の表示は、ゲームが topic を変えてから変わる (ゲームが認めなければ変わらない)。
-  * 例: `slider(Editable(volume.map(_ / 100f), v => setVolume.emit((v * 100f).toInt)), 0f, 1f, 0.05f)`
+  * 例: `slider(Editable(volume.map(_.toFloat), v => setVolume.emit(v.toInt)), 0f, 100f, 5f)`
   */
 into final class Editable[A](val value: Signal[A], val change: Observer[A])
 object Editable:
