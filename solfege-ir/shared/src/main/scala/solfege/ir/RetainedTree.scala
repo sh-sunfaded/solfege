@@ -40,10 +40,12 @@ final class TreeNode private[ir] (val id: Id, val kind: Int):
   def f32(prop: Prop[?, Float]): Float = F32.unpack(raw(prop))
   def isSet(prop: Prop[?, ?]): Boolean = (explicitMask & (1L << PropTable.slotOf(prop.id))) != 0L
 
-  def hasOverrides: Boolean = overMask != 0
   /** state (column) の上書きがあるか。 */
   def hasOverride(column: Int, paintIndex: Int): Boolean =
     (overMask & (1 << (column * PropTable.paintCount + paintIndex))) != 0
+  /** state (column) の上書きが 1 つでもあるか。 */
+  def hasOverridesIn(column: Int): Boolean =
+    ((overMask >>> (column * PropTable.paintCount)) & ((1 << PropTable.paintCount) - 1)) != 0
   /** state を重ねた後の見た目の値 (優先順 normal < focus < hover < active < disabled)。 */
   def resolved(prop: PaintProp[?, ?], stateBits: Int): Long =
     var v = raw(prop)
@@ -93,28 +95,41 @@ object TreeNode:
   inline val DirtyChildren    = 16
   inline val DirtyNew         = 32
 
-/** 木の変化の通知先。レイアウトエンジンなどが増分で追随するために使う。 */
+/** 木の変化の通知先。レイアウトエンジンなどが増分で追随するために使う。必要なものだけ実装する。 */
 trait TreeListener:
   /** n は親へ取り付け済み。子はまだない。 */
-  def nodeAdded(n: TreeNode, index: Int): Unit
+  def nodeAdded(n: TreeNode, index: Int): Unit = ()
   /** n とその子孫が外される直前。 */
-  def nodeRemoving(n: TreeNode): Unit
+  def nodeRemoving(n: TreeNode): Unit = ()
   /** n は移動済み。 */
-  def nodeMoved(n: TreeNode, from: TreeNode, index: Int): Unit
+  def nodeMoved(n: TreeNode, from: TreeNode, index: Int): Unit = ()
   /** 通常状態の値が変わった。 */
-  def propChanged(n: TreeNode, propId: Int): Unit
-  def textChanged(n: TreeNode): Unit
-  /** full snapshot を適用し終えた。`RetainedTree.remap` で旧 Id を引ける。 */
-  def snapshotApplied(): Unit
+  def propChanged(n: TreeNode, propId: Int): Unit = ()
+  def textChanged(n: TreeNode): Unit = ()
+  /** full snapshot を適用し終えた。この間だけ `RetainedTree.remap` で旧 Id を引ける。 */
+  def snapshotApplied(): Unit = ()
 
 object TreeListener:
-  object Ignore extends TreeListener:
-    def nodeAdded(n: TreeNode, index: Int): Unit                  = ()
-    def nodeRemoving(n: TreeNode): Unit                           = ()
-    def nodeMoved(n: TreeNode, from: TreeNode, index: Int): Unit  = ()
-    def propChanged(n: TreeNode, propId: Int): Unit               = ()
-    def textChanged(n: TreeNode): Unit                            = ()
-    def snapshotApplied(): Unit                                   = ()
+  object Ignore extends TreeListener
+  private[ir] final class Both(a: TreeListener, b: TreeListener) extends TreeListener:
+    override def nodeAdded(n: TreeNode, index: Int): Unit =
+      a.nodeAdded(n, index)
+      b.nodeAdded(n, index)
+    override def nodeRemoving(n: TreeNode): Unit =
+      a.nodeRemoving(n)
+      b.nodeRemoving(n)
+    override def nodeMoved(n: TreeNode, from: TreeNode, index: Int): Unit =
+      a.nodeMoved(n, from, index)
+      b.nodeMoved(n, from, index)
+    override def propChanged(n: TreeNode, propId: Int): Unit =
+      a.propChanged(n, propId)
+      b.propChanged(n, propId)
+    override def textChanged(n: TreeNode): Unit =
+      a.textChanged(n)
+      b.textChanged(n)
+    override def snapshotApplied(): Unit =
+      a.snapshotApplied()
+      b.snapshotApplied()
 
 /** wasm からの host 所有物への要求 (class 0x04 のうち即時に効くもの)。フレームの終わりに host がまとめて処理する。 */
 enum HostRequest derives CanEqual:
@@ -182,7 +197,9 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
   /** index の上限 (並列配列の確保に使う)。 */
   def capacity: Int = nodes.length
 
-  def setListener(l: TreeListener): Unit = listenerOf = l
+  /** 通知先を足す。外す手段はなく、木と同じだけ生きる。 */
+  def addListener(l: TreeListener): Unit =
+    listenerOf = if listenerOf eq TreeListener.Ignore then l else TreeListener.Both(listenerOf, l)
 
   /** 変更のあったノード。`clearDirty` まで溜まる。途中で外されたノードも混ざるので `isLive` で確かめること。 */
   def dirtyCount: Int = nDirty
