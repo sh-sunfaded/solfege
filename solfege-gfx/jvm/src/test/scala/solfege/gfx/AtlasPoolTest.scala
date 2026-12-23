@@ -18,6 +18,9 @@ final class FakeGfx extends Gfx:
   def unloadAtlas(atlas: Int): Unit =
     calls += s"unload $atlas"
     assert(loaded.remove(atlas))
+  def uploadGlyphs(pages: GlyphPages): Either[String, Unit] =
+    calls += "glyphs"
+    Right(pages.clean())
   def upload(scene: Scene): Either[String, Unit] =
     calls += "upload"
     Right(())

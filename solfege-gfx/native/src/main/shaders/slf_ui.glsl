@@ -4,11 +4,25 @@
 // 座標は UI の論理ピクセル (左上が原点)。色は頂点シェーダで premultiplied にして、以後はずっとその形で扱う。
 @module slf
 
-// ---- 四角・角丸・枠・画像。1 つにつき 1 インスタンス、頂点は番号から作る ----
-@vs shape_vs
-layout(binding=0) uniform shape_screen {
+@block common
+layout(binding=0) uniform screen {
   vec4 to_clip; // 論理ピクセル → クリップ座標 (xy = 倍率, zw = ずらし)
 };
+
+vec4 premultiply(vec4 c, float opacity) {
+  float a = c.a * opacity;
+  return vec4(c.rgb * a, a);
+}
+
+// 頂点の番号 → 三角形の帯の角: 左上, 右上, 左下, 右下
+vec2 corner() {
+  return vec2(float(gl_VertexIndex & 1), float(gl_VertexIndex >> 1));
+}
+@end
+
+// ---- 四角・角丸・枠・画像。1 つにつき 1 インスタンス、頂点は番号から作る ----
+@vs shape_vs
+@include_block common
 
 in vec4 i_rect;   // 左上の x, y と幅, 高さ
 in vec4 i_uv;     // 画像の切り出し (画素)。左上と右下
@@ -24,16 +38,10 @@ flat out vec4 v_border;
 flat out vec4 v_uv_range;
 flat out float v_image;
 
-vec4 premultiply(vec4 c, float opacity) {
-  float a = c.a * opacity;
-  return vec4(c.rgb * a, a);
-}
-
 void main() {
-  vec2 corner = vec2(float(gl_VertexIndex & 1), float(gl_VertexIndex >> 1)); // 三角形の帯: 左上, 右上, 左下, 右下
   vec2 half_size = i_rect.zw * 0.5;
   // 端が画素の途中に来ても縁をぼかせるように、四方へ 1px 広げて描く
-  v_pos = (corner * 2.0 - 1.0) * (half_size + 1.0);
+  v_pos = (corner() * 2.0 - 1.0) * (half_size + 1.0);
   gl_Position = vec4((i_rect.xy + half_size + v_pos) * to_clip.xy + to_clip.zw, 0.0, 1.0);
   v_uv = mix(i_uv.xy, i_uv.zw, v_pos / max(i_rect.zw, vec2(0.0001)) + 0.5);
   v_uv_range = i_uv;
@@ -82,3 +90,44 @@ void main() {
 @end
 
 @program shape shape_vs shape_fs
+
+// ---- 文字。1 字につき 1 インスタンス ----
+@vs text_vs
+@include_block common
+
+in vec4 i_rect;  // 左上の x, y と幅, 高さ
+in vec4 i_uv;    // 板の中の切り出し (画素)。左上と右下
+in vec4 i_fill;  // 文字の色
+in vec4 i_param; // 板の番号, 線の縁にあたる値, 値の差 1 が何 px か, 不透明度
+
+out vec3 v_uvw;
+flat out vec4 v_color;
+flat out vec2 v_edge;
+
+void main() {
+  vec2 c = corner();
+  gl_Position = vec4((i_rect.xy + i_rect.zw * c) * to_clip.xy + to_clip.zw, 0.0, 1.0);
+  v_uvw = vec3(mix(i_uv.xy, i_uv.zw, c) / 1024.0, i_param.x); // 板の一辺は GlyphPages.Size
+  v_color = premultiply(i_fill, i_param.w);
+  v_edge = i_param.yz;
+}
+@end
+
+@fs text_fs
+layout(binding=0) uniform texture2DArray glyphs;
+layout(binding=0) uniform sampler glyphs_sampler;
+
+in vec3 v_uvw;
+flat in vec4 v_color;
+flat in vec2 v_edge;
+
+out vec4 frag;
+
+void main() {
+  // 濃さの絵は縁 0.5・倍率 1 で値そのまま、距離の絵は縁からの距離を 1px の幅でぼかす
+  float v = texture(sampler2DArray(glyphs, glyphs_sampler), v_uvw).r;
+  frag = v_color * clamp((v - v_edge.x) * v_edge.y + 0.5, 0.0, 1.0);
+}
+@end
+
+@program text text_vs text_fs

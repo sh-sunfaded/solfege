@@ -12,5 +12,6 @@ private[gfx] object GfxShim:
   def slf_gfx_error(g: Handle): CString = extern
   def slf_gfx_load_atlas(g: Handle, slot: CInt, w: CInt, h: CInt, rgba: Ptr[Byte]): CInt = extern
   def slf_gfx_unload_atlas(g: Handle, slot: CInt): Unit = extern
+  def slf_gfx_upload_glyphs(g: Handle, n: CInt, ranges: Ptr[CInt], pages: Ptr[Ptr[Byte]]): CInt = extern
   def slf_gfx_upload(g: Handle, words: Ptr[CInt], count: CInt): CInt = extern
   def slf_gfx_draw(g: Handle, batches: Ptr[CInt], n: CInt, surfaceW: CInt, surfaceH: CInt, width: CInt, height: CInt): CInt = extern
