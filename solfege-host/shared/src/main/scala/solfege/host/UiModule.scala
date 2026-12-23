@@ -2,11 +2,21 @@ package solfege.host
 
 import solfege.ir.PatchSource
 
+/** UI モジュールをどう用意したか。 */
+enum LoadPath derives CanEqual:
+  /** 事前コンパイル済みの .cwasm をそのまま読んだ。 */
+  case Precompiled
+  /** .wasm をその場でコンパイルした。 */
+  case Compiled
+  /** .cwasm が使えなかったので、その場でコンパイルした (SPEC §9 N6)。起動は遅くなるが、動きは変わらない。 */
+  case Fallback(reason: String)
+
 /** 読み込み済みの UI モジュール。止まったときに何度でもインスタンスを作り直せる。
   *
   * 本番の実装は wasmtime (`WasmModule`)。JVM のテストは UI 層を直接つなぐ。
   */
 trait UiModule:
+  def loadedBy: LoadPath = LoadPath.Compiled
   /** 新しいインスタンスを作り、ABI の版と export の形を確かめる。 */
   def instantiate(cfg: HostConfig): Result[SolfegeError, UiInstance]
   def close(): Unit

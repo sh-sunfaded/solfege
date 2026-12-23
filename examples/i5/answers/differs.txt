@@ -25,6 +25,11 @@ row width=300 height=100 alignItems=start                    | 0 0 300 100
 box width=100 height=100                                     | 0 0 100 100
   text 30,30,30,30 position=absolute left=20 top=10          | 20 10 90 20
 
+= 絶対配置の文字は、親の幅が 0 なら折り返さない (子がどれも流れから外れている入れ物の幅は 0 になる)
+box width=200 height=100                                     | 0 0 200 100
+  box position=absolute left=20 minHeight=30                 | 20 0 0 30
+    text 16,11 position=absolute left=5 top=4                | 25 4 27 10
+
 = 割合の高さは、親の高さが決まっていなくても、使える高さに対して効く
 box width=200 alignSelf=start                                | 0 0 200 170
   box height=50% width=30                                    | 0 0 30 85

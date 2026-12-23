@@ -8,6 +8,7 @@ import solfege.ir.*
 /** フレックスボックスのレイアウト (SPEC §6.1)。計算は Yoga が行う。1 つのスレッドから、1 つの木だけに使うこと。
   *
   * 木の変化を `TreeListener` で受け取って Yoga の木に写し、変わった所と、その影響を受ける所だけを計算し直す。
+  * 位置がずれただけ (名札や当たった数字のように、`left` / `top` だけが毎フレーム変わるもの) なら、Yoga を呼ばずに置き直す。
   * 結果は、木をはじめから計算した場合と同じになる (差分適用 = 全置換)。
   */
 final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) extends LayoutEngine:
@@ -15,7 +16,7 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
   import YogaShim.*
 
   val rects: Rects = Rects()
-  /** 計算し直した回数。変化がないフレームでは増えない。 */
+  /** Yoga に計算し直させた回数。変化がないフレームと、位置がずれただけのフレームでは増えない。 */
   var runs = 0L
   /** 文字の大きさを測った回数。 */
   var measured = 0L
@@ -23,6 +24,7 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
   private var tree: Option[RetainedTree] = None
   private var stale   = true  // Yoga の木を作り直す (最初と、フォントが変わったときと、失敗した後)
   private var pending = true  // 前の計算から、レイアウトに関わる変化があった
+  private var dirty   = true  // そのうち、Yoga に計算し直させるものがあった
   private var changed = false // 前に報告してから、矩形が変わった
   private var closed  = false
   private var lastW   = -1f
@@ -34,6 +36,10 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
   private var ys   = new Array[Float](0)
   private var ends = new Array[Float](0)
   private var tail = new Array[Float](0)
+  /** 位置の指定を Yoga にどう伝えてあるか (`held(番号 * 2 + 軸)`)。 */
+  private var held = new Array[Int](0)
+  /** 置き直す要素と、その先祖。印の付いた要素の先祖には、必ず印が付いている。 */
+  private var stirred = new Array[Boolean](0)
   private val out  = new Array[Float](10)
 
   def run(t: RetainedTree, width: Float, height: Float): Either[String, Boolean] =
@@ -44,13 +50,16 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
         tree = Some(t)
         t.addListener(follower)
       reserve(t.capacity)
-      if width == lastW && height == lastH && !pending then Right(false)
-      else
+      if width != lastW || height != lastH then
         lastW = width
         lastH = height
+        pending = true
+        dirty = true
+      if !pending then Right(false)
+      else
         pending = false
-        runs += 1
-        if (!stale || rebuild(t)) && compute(width, height) then
+        if (!stale || rebuild(t)) && (!dirty || compute(width, height)) then
+          dirty = false
           var l = 0
           while l < Layer.Count do
             visit(t.root(layers(l)), 0f, 0f, 0f, 0f, false)
@@ -81,19 +90,30 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
       ys = java.util.Arrays.copyOf(ys, capacity)
       ends = java.util.Arrays.copyOf(ends, capacity)
       tail = java.util.Arrays.copyOf(tail, capacity)
+      held = java.util.Arrays.copyOf(held, capacity * 2)
+      stirred = java.util.Arrays.copyOf(stirred, capacity)
 
   // ---- 木を写す ----
   /** Yoga を呼んだ結果を受け取る。失敗したら、作り直すまで写すのをやめる。 */
   private def tell(code: Int): Unit =
     pending = true
+    dirty = true
     if code != 0 then stale = true
+
+  /** 大きさも、ほかの要素の並びも変わらず、n の位置だけがずれた。次の `run` で、n とその子孫を置き直す。 */
+  private def stir(n: TreeNode): Unit =
+    pending = true
+    var a = n
+    while !stirred(a.index) do
+      stirred(a.index) = true
+      a = a.parent // 層の根の親は、根自身
 
   private object follower extends TreeListener:
     override def nodeAdded(n: TreeNode, index: Int): Unit =
       tree.foreach(t => reserve(t.capacity))
       vanish(n) // 計算に失敗しても、前にこの番号を使っていた要素の場所には描かない
       pending = true
-      if !stale then tell(slf_layout_add(handle, n.index, n.parent.index, index, n.kind))
+      if !stale then create(n, index)
     override def nodeRemoving(n: TreeNode): Unit =
       pending = true
       if !stale then tell(slf_layout_remove(handle, n.index))
@@ -108,6 +128,11 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
       pending = true
       if !stale then tell(slf_layout_touch(handle, n.index))
 
+  private def create(n: TreeNode, at: Int): Unit =
+    held(n.index * 2) = Loose
+    held(n.index * 2 + 1) = Loose
+    tell(slf_layout_add(handle, n.index, n.parent.index, at, n.kind))
+
   /** 1 つの値を写す。 */
   private def put(n: TreeNode, propId: Int): Unit =
     if (PropTable.groupOf(propId) & PropTable.GText) != 0 then tell(slf_layout_touch(handle, n.index))
@@ -115,8 +140,10 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
       send(n, Props.Overflow.id, if n.get(Props.ScrollAxis) != ScrollAxis.None then OverflowScroll else n.raw(Props.Overflow))
     else if propId == Props.PositionType.id then
       send(n, propId, n.valueOf(propId))
-      Insets.foreach(p => send(n, p.id, if relative(n) then Unset else n.raw(p)))
-    else if propId >= Props.Left.id && propId <= Props.Bottom.id && relative(n) then tell(slf_layout_touch(handle, n.index))
+      aim(n, 0, Props.Left, Props.Right)
+      aim(n, 1, Props.Top, Props.Bottom)
+    else if propId == Props.Left.id || propId == Props.Right.id then aim(n, 0, Props.Left, Props.Right)
+    else if propId == Props.Top.id || propId == Props.Bottom.id then aim(n, 1, Props.Top, Props.Bottom)
     else if n.kind == NodeKind.Image.code && (propId == Props.Width.id || propId == Props.Height.id ||
         propId == Props.AspectRatio.id || propId == Props.ImageSrcSize.id)
     then image(n)
@@ -125,6 +152,18 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
     else send(n, propId, n.valueOf(propId))
 
   private def send(n: TreeNode, propId: Int, raw: Long): Unit = tell(slf_layout_set(handle, n.index, propId, raw))
+
+  /** 1 つの軸の位置の指定を写す。大きさに関わらない指定なら、Yoga には「その端に付ける」とだけ伝えて、端からのずれは
+    * 並べた後でこちらが足す。ずれだけが変わったときは、Yoga に知らせることがない。
+    */
+  private def aim(n: TreeNode, axis: Int, start: Prop[?, Dim], end: Prop[?, Dim]): Unit =
+    val how  = hold(n, n.get(start), n.get(end))
+    val slot = n.index * 2 + axis
+    if how == Own || how != held(slot) then
+      held(slot) = how
+      send(n, start.id, if how == Own then n.raw(start) else if how == AtStart then Zero else Unset)
+      send(n, end.id, if how == Own then n.raw(end) else if how == AtEnd then Zero else Unset)
+    if how != Own then stir(n)
 
   /** 最小が最大より大きければ、最小に合わせる (CSS と同じ)。Yoga は、そのどちらを取るかが計算の途中で変わる。 */
   private def limits(n: TreeNode, min: Prop[?, Dim], max: Prop[?, Dim]): Unit =
@@ -144,7 +183,7 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
     stale = false
     tell(slf_layout_reset(handle))
     def add(n: TreeNode, at: Int): Unit =
-      tell(slf_layout_add(handle, n.index, n.parent.index, at, n.kind))
+      create(n, at)
       if n.kind == NodeKind.Image.code then image(n)
       var p = Props.Display.id
       while p <= Props.Overflow.id do
@@ -166,6 +205,7 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
     val i = n.index
     if rects.vanish(i) then changed = true
     xs(i) = Float.NaN // 次に並べるときは、子孫までたどる
+    stirred(i) = false
     var k = 0
     while k < n.childCount do
       vanish(n.child(k))
@@ -173,26 +213,27 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
 
   // ---- 計算する ----
   private def compute(width: Float, height: Float): Boolean =
+    runs += 1
     running = Some(this)
     val code = slf_layout_run(handle, width, height)
     running = None
     code == 0 && failure.isEmpty
 
-  /** 結果を読む。計算し直したノードと、親の位置が変わった (forced) ノードだけをたどる。
+  /** 結果を読む。計算し直したノードと、親の位置が変わった (forced) ノード、置き直すノードだけをたどる。
     *
     * (px, py) は親の画面上の位置、(pw, ph) は親の中身を置く範囲の大きさ (枠と余白の内側)。
     */
   private def visit(n: TreeNode, px: Float, py: Float, pw: Float, ph: Float, forced: Boolean): Unit =
     val i = n.index
-    if slf_layout_read(handle, i, out.at(0)) == 0 && !forced then ()
+    if slf_layout_read(handle, i, out.at(0)) == 0 && !forced && !stirred(i) then ()
     else if n.get(Props.Display) == Display.None then vanish(n)
     else
-      // 並べた位置と、そこから相対位置 (left など) だけずらした位置。ずらしても、ほかの要素の並びは変わらない
+      stirred(i) = false
+      // Yoga が並べた位置と、そこから left などの分だけずらした位置。ずらしても、ほかの要素の並びは変わらない
       val flowX = px + out(0)
       val flowY = py + out(1)
-      val shifts = relative(n)
-      val x = if shifts then flowX + shift(n.get(Props.Left), n.get(Props.Right), pw) else flowX
-      val y = if shifts then flowY + shift(n.get(Props.Top), n.get(Props.Bottom), ph) else flowY
+      val x = if held(i * 2) == Own then flowX else flowX + shift(n.get(Props.Left), n.get(Props.Right), pw)
+      val y = if held(i * 2 + 1) == Own then flowY else flowY + shift(n.get(Props.Top), n.get(Props.Bottom), ph)
       val w = out(2)
       val h = out(3)
       val left   = out(4)
@@ -247,16 +288,31 @@ object YogaLayout:
   /** スクロールする入れ物を表す Overflow の値 (Yoga の列挙)。 */
   private inline val OverflowScroll = 2L
 
-  private val Insets = Vector(Props.Left, Props.Top, Props.Right, Props.Bottom)
-  private val Unset  = summon[Bits[Dim]].to(Dim.auto)
+  private val Unset = summon[Bits[Dim]].to(Dim.auto)
+  private val Zero  = summon[Bits[Dim]].to(Dim.px(0f))
 
-  /** 流れの中に並べるノードか。その left などは Yoga に渡さず、並べた後でこちらがずらす。
-    *
-    * Yoga 3.0.2 は、入れ物と向きの違う子の割合を縦横逆の大きさで計算し、折り返す入れ物の中ではずらすのを忘れるため。
-    */
+  /** 流れの中に並べるノードか。 */
   private def relative(n: TreeNode): Boolean = n.get(Props.PositionType) == Position.Relative
 
-  /** 相対位置によるずれ。始めの側 (left / top) の指定が優先。 */
+  // ---- 位置の指定 (left と right、top と bottom) を、Yoga にどう伝えるか ----
+  /** 何も伝えず、並べた後でこちらがずらす。流れの中の要素。Yoga 3.0.2 は、入れ物と向きの違う子の割合を縦横逆の大きさで計算し、
+    * 折り返す入れ物の中ではずらすのを忘れるため。
+    */
+  private inline val Loose = 0
+  /** 始めの側 (left / top) が 0 だと伝え、並べた後でこちらがずらす。流れから外れていて、始めの側だけが px で決まっている要素。 */
+  private inline val AtStart = 1
+  /** 同じく、終わりの側 (right / bottom) だけが px で決まっている要素。 */
+  private inline val AtEnd = 2
+  /** そのまま伝えて、Yoga に任せる。割合や、大きさまで決めることのある両側の指定。どちらの側も決まっていないもの。 */
+  private inline val Own = 3
+
+  private def hold(n: TreeNode, start: Dim, end: Dim): Int =
+    if relative(n) then Loose
+    else if start.unit == Dim.UnitPx && end == Dim.auto then AtStart
+    else if end.unit == Dim.UnitPx && start == Dim.auto then AtEnd
+    else Own
+
+  /** 始めの側か終わりの側の指定によるずれ。始めの側が優先。 */
   private def shift(start: Dim, end: Dim, base: Float): Float =
     def px(d: Dim) = if d.unit == Dim.UnitPercent then d.value * base / 100f else d.value
     if start != Dim.auto then px(start) else if end != Dim.auto then -px(end) else 0f

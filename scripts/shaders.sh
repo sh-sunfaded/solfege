@@ -6,18 +6,24 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-src=solfege-gfx/native/src/main/shaders/slf_ui.glsl
-dst=solfege-gfx/native/src/main/resources/scala-native/slf_ui.glsl.h
+# 元のシェーダと、変換したヘッダ
+shaders=(
+  solfege-gfx/native/src/main/shaders/slf_ui.glsl solfege-gfx/native/src/main/resources/scala-native/slf_ui.glsl.h
+  examples/i6/game/src/main/shaders/world.glsl examples/i6/game/src/main/resources/scala-native/world.glsl.h
+)
 
 python3 -I deps/fetch.py sokol-shdc
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-deps/vendor/sokol-shdc/sokol-shdc --input "$src" --output "$tmp/out.h" --slang glsl430:hlsl5:metal_macos \
-  --format sokol --ifdef --no-log-cmdline --tmpdir "$tmp"
 
-if [ "${1:-}" = "--check" ]; then
-  diff -u "$dst" "$tmp/out.h" && echo "シェーダは最新"
-else
-  cp "$tmp/out.h" "$dst"
-  echo "$dst"
-fi
+for ((i = 0; i < ${#shaders[@]}; i += 2)); do
+  src=${shaders[i]} dst=${shaders[i + 1]}
+  deps/vendor/sokol-shdc/sokol-shdc --input "$src" --output "$tmp/out.h" --slang glsl430:hlsl5:metal_macos \
+    --format sokol --ifdef --no-log-cmdline --tmpdir "$tmp"
+  if [ "${1:-}" = "--check" ]; then
+    diff -u "$dst" "$tmp/out.h" && echo "最新: $dst"
+  else
+    cp "$tmp/out.h" "$dst"
+    echo "$dst"
+  fi
+done

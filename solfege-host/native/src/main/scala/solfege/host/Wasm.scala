@@ -66,9 +66,11 @@ object WasmEngine:
 
 object Sha256:
   /** 16 進 64 文字 (小文字)。`portable` は CPU の SHA 命令を使わない経路の試験用。 */
-  def hex(data: Array[Byte], portable: Boolean = false): String =
+  def hex(data: Array[Byte], portable: Boolean = false): String = withBytes(data)((p, n) => hex(p, n, portable))
+
+  private[host] def hex(data: Ptr[Byte], len: CSize, portable: Boolean): String =
     val out = stackalloc[Byte](32)
-    withBytes(data)((p, n) => slf_sha256(p, n, out, if portable then 1 else 0)): Unit
+    slf_sha256(data, len, out, if portable then 1 else 0): Unit
     val sb = new StringBuilder(64)
     var i = 0
     while i < 32 do
@@ -84,20 +86,11 @@ object WasmFeatures:
     val m = withBytes(wasm)((p, n) => slf_feature_probe(p, n))
     WasmFeatures((m & 1) != 0, (m & 2) != 0, (m & 4) != 0, (m & 8) != 0, m >= 0)
 
-/** モジュールをどう用意したか。 */
-enum LoadPath derives CanEqual:
-  /** 事前コンパイル済みの .cwasm をそのまま読んだ。 */
-  case Precompiled
-  /** .wasm をその場でコンパイルした。 */
-  case Compiled
-  /** .cwasm が使えなかったので、その場でコンパイルした (SPEC §9 N6)。 */
-  case Fallback(reason: String)
-
 /** 事前コンパイル済みのコードと、その SHA-256。 */
 final case class Precompiled(cwasm: Array[Byte], sha256: String)
 
 /** wasmtime で動く UI モジュール。 */
-final class WasmModule private (ptr: WasmtimeShim.Module, engine: WasmEngine, val loadedBy: LoadPath) extends UiModule:
+final class WasmModule private (ptr: WasmtimeShim.Module, engine: WasmEngine, override val loadedBy: LoadPath) extends UiModule:
   private var closed = false
   def close(): Unit =
     if !closed then
@@ -139,24 +132,42 @@ object WasmModule:
   def fromWat(wat: Array[Byte]): Result[SolfegeError, Array[Byte]] =
     takeBytes("wat")((out, len, buf) => withBytes(wat)((p, n) => slf_wat2wasm(p, n, out, len, buf, ErrCap)))
 
-  def compile(engine: WasmEngine, wasm: Array[Byte], by: LoadPath = LoadPath.Compiled): Result[SolfegeError, WasmModule] =
-    val (m, err) = withErr(buf => withBytes(wasm)((p, n) => slf_module_compile(engine.ptr, p, n, buf, ErrCap)))
+  def compile(engine: WasmEngine, wasm: Array[Byte]): Result[SolfegeError, WasmModule] =
+    withBytes(wasm)((p, n) => compile(engine, p, n, LoadPath.Compiled))
+
+  private def compile(engine: WasmEngine, wasm: Ptr[Byte], len: CSize, by: LoadPath): Result[SolfegeError, WasmModule] =
+    val (m, err) = withErr(buf => slf_module_compile(engine.ptr, wasm, len, buf, ErrCap))
     if m == null then Left(SolfegeError.InitFailed(s"compile: $err")) else Right(WasmModule(m, engine, by))
 
   /** wasmtime は .cwasm の中身を信用して実行する。出どころの確かなものだけを渡すこと。 */
   def deserialize(engine: WasmEngine, cwasm: Array[Byte]): Result[SolfegeError, WasmModule] =
-    val (m, err) = withErr(buf => withBytes(cwasm)((p, n) => slf_module_deserialize(engine.ptr, p, n, buf, ErrCap)))
+    withBytes(cwasm)((p, n) => deserialize(engine, p, n))
+
+  private def deserialize(engine: WasmEngine, cwasm: Ptr[Byte], len: CSize): Result[SolfegeError, WasmModule] =
+    val (m, err) = withErr(buf => slf_module_deserialize(engine.ptr, cwasm, len, buf, ErrCap))
     if m == null then Left(SolfegeError.InitFailed(s"deserialize: $err")) else Right(WasmModule(m, engine, LoadPath.Precompiled))
 
   /** .cwasm を SHA-256 で確かめてから読む。合わない・読めないときは .wasm をその場でコンパイルする (SPEC §9 N6)。 */
   def load(engine: WasmEngine, pre: Option[Precompiled], wasm: Array[Byte]): Result[SolfegeError, WasmModule] = pre match
     case None => compile(engine, wasm)
-    case Some(p) =>
-      if Sha256.hex(p.cwasm) != p.sha256.toLowerCase then compile(engine, wasm, LoadPath.Fallback("SHA-256 が一致しません"))
-      else
-        deserialize(engine, p.cwasm) match
-          case Left(e) => compile(engine, wasm, LoadPath.Fallback(e.message))
-          case ok      => ok
+    case Some(c) => withBytes(c.cwasm)((p, n) => withBytes(wasm)((q, m) => verified(engine, p, n, c.sha256, q, m)))
+
+  /** 実行ファイルに入れたもの (`solfege-precompile` の出力) を、`load` と同じ手順で読む。
+    *
+    * 入れずに呼ぶと、`slf_embedded_…` が見つからないというリンクのエラーになる。
+    */
+  def embedded(engine: WasmEngine): Result[SolfegeError, WasmModule] =
+    val n, m = stackalloc[CSize]()
+    val cwasm = EmbeddedShim.slf_embedded_cwasm(n)
+    val wasm  = EmbeddedShim.slf_embedded_wasm(m)
+    verified(engine, cwasm, !n, fromCString(EmbeddedShim.slf_embedded_sha256()), wasm, !m)
+
+  private def verified(engine: WasmEngine, cwasm: Ptr[Byte], len: CSize, sha256: String, wasm: Ptr[Byte], wasmLen: CSize): Result[SolfegeError, WasmModule] =
+    if Sha256.hex(cwasm, len, portable = false) != sha256.toLowerCase then compile(engine, wasm, wasmLen, LoadPath.Fallback("SHA-256 が一致しません"))
+    else
+      deserialize(engine, cwasm, len) match
+        case Left(e) => compile(engine, wasm, wasmLen, LoadPath.Fallback(e.message))
+        case ok      => ok
 
 /** C のバッファ (op, id, a, b の 4 語ずつ) をその場で読む。 */
 private final class RawRecords extends PatchSource:

@@ -30,6 +30,7 @@ scripts/run-i5.sh golden   # いまの出力をゴールデン画像として保
 i5 layout examples/i5/answers/*.txt       # 答案と照らし合わせる
 i5 same   [--from 0] [--worlds 400]       # でたらめな木をでたらめに変え、差分の計算と全体の計算を比べる
 i5 faults                                 # 計算できない指定から立ち直る
+i5 moves                                  # 位置だけの変化では、Yoga も文字の計測も呼ばない (I6 で追加)
 i5 verify main.wasm [--golden examples/i5/golden] [--out out/i5] [--fonts deps/vendor] [--update] [--frames N] [--seed N] [--deadline ミリ秒] [--hardware]
 i5 bench  main.wasm [--frames N] [--hardware]
 ```
@@ -40,9 +41,9 @@ i5 bench  main.wasm [--frames N] [--hardware]
 
 | ファイル | 例の数 | 答え |
 |---|---|---|
-| `flex.txt` | 105 | Chromium に測らせたもの。例は手で書いた |
+| `flex.txt` | 110 | Chromium に測らせたもの。例は手で書いた |
 | `random.txt` | 216 | 同じ。例はでたらめに作ったもので、CSS との違いに当たるものは除いてある |
-| `differs.txt` | 28 | CSS と違う結果になる例。Yoga の答えを固定してある |
+| `differs.txt` | 29 | CSS と違う結果になる例。Yoga の答えを固定してある |
 | `images.txt` | 10 | 画像の大きさ。決まりが CSS と違うので、手で計算した |
 
 答えは、レイアウトの実装とは別に作られたブラウザーから取る。例を足したら、答えを埋めて確かめる (Node.js と Playwright が要る)。

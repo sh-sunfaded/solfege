@@ -69,6 +69,27 @@ object Ticker:
     framesBus.foreach(b => if Rx.hasDownstream(b.id) then b.emit(dt))
     elapsedVar.foreach(v => Rx.setNum(v.id, Bits.double.to(Source.read(v) + dt)))
 
+/** wasm の GC を、ごみがたまりすぎる前に始めさせる (SPEC §15.3)。
+  *
+  * wasmtime の GC は、前の GC の後に触れたものが 1024 個を超えると始まる。ただし、超えたかどうかを確かめるのは「前の GC の
+  * 後でまだ触れていないもの」を読んだときだけで、割り当てでは確かめない。毎フレーム同じものだけを触る画面では、捨てたものが
+  * 何万個もたまってから一度に片付けられ、10 ms 前後止まる。そこで、ほかでは使わないものを少しずつ読んで、確かめる機会を作る。
+  */
+private object GcNudge:
+  /** 1 つも GC のないまま一周することはない (読んだものだけで 1024 個になる)。 */
+  private inline val Beads = 1024
+  /** 何フレームに 1 つ読むか。 */
+  private inline val Every = 8
+
+  private final class Bead(val next: Int)
+  private val ring = Array.tabulate(Beads)(i => Bead((i + 1) % Beads))
+  private var at = 0
+  private var frames = 0
+
+  def step(): Unit =
+    frames += 1
+    if frames % Every == 0 then at = ring(at).next // 読んだ値を次に使うので、最適化で消えない
+
 /** ABI の export の実体 (SPEC §17)。引数も戻り値も数値だけ。JS 側の薄いアダプタとテストの両方から呼ぶ。 */
 object UiRuntime:
   private var app: Option[SolfegeApp] = None
@@ -164,6 +185,7 @@ object UiRuntime:
 
   def beginFrame(dtUs: Long, flags: Int): Int =
     full = (flags & Abi.FrameFlag.FullSnapshot) != 0
+    GcNudge.step()
     UiErrors.beginFrame()
     Tree.beginFrame(full)
     if dtUs > 0L then Ticker.tick(dtUs) // 時間が進んでいないフレーム (host の描き直しなど) では発火しない

@@ -30,7 +30,7 @@ final class Stage private (val width: Int, val height: Int):
   val renderer: String = fromCString(stage_renderer())
 
   /** 描画命令を出した時点で CPU が頂点の計算までするドライバか。描画命令の時間に GPU の仕事が混ざる。 */
-  val cpuDriver: Boolean = Seq("llvmpipe", "softpipe", "Basic Render").exists(renderer.contains(_))
+  val cpuDriver: Boolean = Stage.isCpu(renderer)
 
   /** 背景色 (0xRRGGBBAA) で塗り、レンダーパスの中で body を行う。 */
   def pass(clear: Int = Stage.Background)(body: => Unit): Unit =
@@ -57,6 +57,9 @@ final class Stage private (val width: Int, val height: Int):
 
 object Stage:
   val Background = 0x20242cff
+
+  /** CPU で描くドライバの名前か。 */
+  def isCpu(renderer: String): Boolean = Seq("llvmpipe", "softpipe", "Basic Render").exists(renderer.contains(_))
 
   /** hardware = false なら CPU 描画 (llvmpipe / WARP)。validate = false なら sokol の検査を切る。 */
   def open(width: Int, height: Int, hardware: Boolean = false, validate: Boolean = true): Either[String, Stage] =

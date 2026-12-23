@@ -91,8 +91,9 @@ object EventProp:
 
   /** クリック、または フォーカス中の Enter / Space。 */
   val onClick: EventProp[Event.Action]  = consuming(K.Action) { case e @ Event.Action(_, ActionKind.Activate, _, _) => e }
-  /** Esc。 */
-  val onCancel: EventProp[Event.Action] = consuming(K.Action) { case e @ Event.Action(_, ActionKind.Cancel, _, _) => e }
+  /** Esc。いちばん内側で受けたものだけに届くので、窓の中で開いたものは内側から 1 つずつ閉じる。 */
+  val onCancel: EventProp[Event.Action] =
+    consuming(K.Action) { case e @ Event.Action(_, ActionKind.Cancel, _, _) => e }.stopPropagation
   val onPointerDown: EventProp[Event.PointerDown]     = consuming(K.PointerDown) { case e: Event.PointerDown => e }
   val onPointerUp: EventProp[Event.PointerUp]         = consuming(K.PointerUp) { case e: Event.PointerUp => e }
   val onPointerMove: EventProp[Event.PointerMove]     = consuming(K.PointerMove) { case e: Event.PointerMove => e }

@@ -1,0 +1,57 @@
+# I6 の変更を入れた後の、I1〜I5 の検査一式 (scripts/run-iN.sh check を順に)
+I1 exit 1 60 秒: 合格 75 不合格 1
+CHECK FAIL .cwasm の読み込み ≤20ms (起動時の p50、SHA-256 照合込み)
+I2 exit 0 31 秒: 合格 51 不合格 0
+I3 exit 1 32 秒: 合格 60 不合格 2
+CHECK FAIL どのフレームも、1 字ぶんの SDF を作る時間の数倍に収まる (最初 ≤10ms、差し替え ≤5ms)
+CHECK FAIL レイアウト ≤0.2ms (p99 0.2374 ms)
+I4 exit 0 32 秒: 合格 82 不合格 0
+I5 exit 1 60 秒: 合格 101 不合格 1
+CHECK FAIL HUD のレイアウト ≤0.2ms (p99 0.2569 ms)
+
+# I1 の .cwasm の読み込み (抜き書き。6.9 MB)
+## .cwasm (事前コンパイル)
+load (起動時。照合込み)              p50 22.6102  p90 23.5698  p99 29.3370  p99.9 29.3370  最大 29.3370 ms  (n=20)
+load (同じ Engine で 2 回目)      p50 14.2343  p90 15.3184  p99 16.3934  p99.9 16.3934  最大 16.3934 ms  (n=20)
+CHECK FAIL .cwasm の読み込み ≤20ms (起動時の p50、SHA-256 照合込み)
+  1 ビット化けた .cwasm → SHA-256 が一致しません
+CHECK PASS 1 ビット化けた .cwasm なら .wasm から作り直して動く
+  Engine の設定が違う .cwasm → 初期化に失敗しました: deserialize: Module was compiled without fuel support but it is enabled for the host
+CHECK PASS Engine の設定が違う .cwasm なら .wasm から作り直して動く
+
+# 時間の検査が落ちた所を、I5 の時点の実行ファイル (old) と今のもの (new) で交互に
+i3 verify old 1: 代用の絵を描いた最初のフレーム 1.680 ms、届いた絵に差し替えるフレーム 最大 3.678 ms
+i3 verify new 1: 代用の絵を描いた最初のフレーム 1.761 ms、届いた絵に差し替えるフレーム 最大 1.818 ms
+i3 verify old 2: 代用の絵を描いた最初のフレーム 1.680 ms、届いた絵に差し替えるフレーム 最大 2.164 ms
+i3 verify new 2: 代用の絵を描いた最初のフレーム 3.066 ms、届いた絵に差し替えるフレーム 最大 3.054 ms
+i3 verify old 3: 代用の絵を描いた最初のフレーム 1.649 ms、届いた絵に差し替えるフレーム 最大 2.151 ms
+i3 verify new 3: 代用の絵を描いた最初のフレーム 1.626 ms、届いた絵に差し替えるフレーム 最大 1.763 ms
+i3 verify old 4: 代用の絵を描いた最初のフレーム 1.585 ms、届いた絵に差し替えるフレーム 最大 1.722 ms
+i3 verify new 4: 代用の絵を描いた最初のフレーム 1.829 ms、届いた絵に差し替えるフレーム 最大 2.100 ms
+i3 bench llvmpipe old 1: レイアウト ≤0.2ms (p99 0.2387 ms)
+i5 bench llvmpipe old 1: HUD のレイアウト ≤0.2ms (p99 0.5055 ms)
+i5 bench noop old 1: HUD のレイアウト ≤0.2ms (p99 0.2000 ms)
+i3 bench llvmpipe new 1: レイアウト ≤0.2ms (p99 0.2349 ms)
+i5 bench llvmpipe new 1: HUD のレイアウト ≤0.2ms (p99 0.3187 ms)
+i5 bench noop new 1: HUD のレイアウト ≤0.2ms (p99 0.2963 ms)
+i3 bench llvmpipe old 2: レイアウト ≤0.2ms (p99 0.2805 ms)
+i5 bench llvmpipe old 2: HUD のレイアウト ≤0.2ms (p99 0.2852 ms)
+i5 bench noop old 2: HUD のレイアウト ≤0.2ms (p99 0.3458 ms)
+i3 bench llvmpipe new 2: レイアウト ≤0.2ms (p99 0.2825 ms)
+i5 bench llvmpipe new 2: HUD のレイアウト ≤0.2ms (p99 0.3345 ms)
+i5 bench noop new 2: HUD のレイアウト ≤0.2ms (p99 0.2994 ms)
+i3 bench llvmpipe old 3: レイアウト ≤0.2ms (p99 0.3328 ms)
+i5 bench llvmpipe old 3: HUD のレイアウト ≤0.2ms (p99 0.3391 ms)
+i5 bench noop old 3: HUD のレイアウト ≤0.2ms (p99 0.2687 ms)
+i3 bench llvmpipe new 3: レイアウト ≤0.2ms (p99 0.2385 ms)
+i5 bench llvmpipe new 3: HUD のレイアウト ≤0.2ms (p99 0.3993 ms)
+i5 bench noop new 3: HUD のレイアウト ≤0.2ms (p99 0.2610 ms)
+
+# I5 の HUD 100 ノードすべてが変わるフレームの合計 (命令を捨てるドライバ、3000 フレーム)
+記録時 beginFrame〜draw              p50 0.1421  p90 0.1691  p99 0.1814  p99.9 1.1435  最大 1.5640 ms  (n=5000)
+old 1 beginFrame〜draw              p50 0.1855  p90 0.2237  p99 0.4048  p99.9 1.5358  最大 1.7806 ms  (n=3000)
+old 2 beginFrame〜draw              p50 0.2080  p90 0.3431  p99 0.6257  p99.9 1.9148  最大 2.4862 ms  (n=3000)
+old 3 beginFrame〜draw              p50 0.2847  p90 0.3970  p99 0.6003  p99.9 2.2189  最大 4.5608 ms  (n=3000)
+new 1 beginFrame〜draw              p50 0.2868  p90 0.3479  p99 0.6114  p99.9 2.0742  最大 2.2132 ms  (n=3000)
+new 2 beginFrame〜draw              p50 0.2759  p90 0.4001  p99 0.5664  p99.9 1.8044  最大 2.2256 ms  (n=3000)
+new 3 beginFrame〜draw              p50 0.1879  p90 0.3355  p99 0.5208  p99.9 2.4311  最大 4.8711 ms  (n=3000)
