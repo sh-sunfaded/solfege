@@ -1,0 +1,7 @@
+# 依存の版と取得元の正本 (SPEC §18)。deps/fetch.py が読む。
+# 種類 archive: 配布物。ハッシュは SHA-256。先頭のフォルダを 1 段はがして deps/vendor/<名前> に置く。
+# 種類 git:     ソース。ハッシュは commit。deps/vendor/<名前> に置く。
+# 対象は linux-x64 / windows-x64 / all。
+# 名前            対象         種類     ハッシュ                                                          取得元
+wasmtime          linux-x64    archive  515694e57d8b376f536280a7343a69b976e83d1ce6fb57bdb87c658b18b356d3  https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.0/wasmtime-v51.0.0-x86_64-linux-c-api.tar.xz
+wasmtime          windows-x64  archive  223aa083396c4501783e0013237620bc62afb37e0c695f7deea727123d649e2c  https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.0/wasmtime-v51.0.0-x86_64-windows-c-api.zip

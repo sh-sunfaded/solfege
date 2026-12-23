@@ -1,0 +1,350 @@
+package solfege.host
+
+import scala.collection.mutable
+
+import solfege.ir.*
+
+/** フレームのどこにいるか (SPEC §5.3)。 */
+enum Phase derives CanEqual:
+  case Uninit, Idle, InFrame, Delivering, Shutdown
+
+/** UI (wasm) の状態。SPEC §5.3 の Faulted(Restarting) に当たる。
+  *
+  * UI が止まってもゲームのフレームは続くので、`Phase` とは別に持つ。
+  */
+enum UiHealth derives CanEqual:
+  case Running
+  /** 待ち時間が過ぎたら作り直す。 */
+  case Restarting
+  /** 諦めた。以後は host 内蔵のフォールバック表示だけになる。 */
+  case Stopped
+
+/** 1 フレームの結果。 */
+final case class FrameInfo(
+    /** 入力がなくても次のフレームで UI を動かす必要がある。 */
+    needsNextFrame: Boolean,
+    /** このフレームで wasm を呼んだか (idle なら呼ばない)。 */
+    uiRan: Boolean,
+    patches: Int,
+    snapshot: Boolean,
+    events: Int,
+    /** 差分を捨てた (上限超過・停止)。次のフレームで full snapshot から描き直す。 */
+    discarded: Boolean
+)
+
+/** 開発者への知らせ。どれも UI は動き続けている。 */
+enum UiReport derives CanEqual:
+  /** UI コードの例外 (SPEC §16 F9)。例外のクラス名はリリースビルドでは hash だけが届く。 */
+  case CodeError(node: Id, site: UiErrorSite, count: Int, classHash: Long)
+  /** 登録していない種類のイベントを UI が送ってきた (SPEC §9 の allowlist)。 */
+  case UnknownEvent(kind: Int)
+  /** 開発ビルドの UI のログ。 */
+  case Log(line: String)
+
+/** wasm の UI とのやりとり全体: インスタンスの寿命、フレームの調停、状態の配布、停止からの復旧 (SPEC §5.3 / §15.3)。
+  *
+  * 1 フレームの流れは `beginFrame` → `event` / `push` → `endFrame`。入力も状態の変化もなく、UI も
+  * 次のフレームを求めていないなら、wasm は 1 度も呼ばない (SPEC §6 A4)。
+  */
+final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long):
+  /** UI の保持型ツリー。`endFrame` が成功するたびに最新になる。
+    * 変更のあったノードの一覧 (`dirtyNode`) は直近のフレームのぶんだけで、次の `beginFrame` で空になる。
+    */
+  val tree: RetainedTree = RetainedTree(cfg.limits)
+  val topics: Topics = Topics(cfg.limits.maxStateBytes)
+
+  private var ui: Option[UiInstance] = None
+  private var phaseNow = Phase.Uninit
+  private var healthNow = UiHealth.Running
+  private var gen = 0
+  private var frameNo = 0L      // 今のインスタンスの begin_frame の回数 (UI 側と同じ数え方)
+  private var needFull = true
+  private var wantsNext = false
+  private var opened = false    // このフレームで solfege_begin_frame を呼んだか
+  private var broken = false    // このフレームの途中で UI が止まった
+  private var dtUs = 0L         // 前回の solfege_begin_frame からの経過
+  private var virtualUs = 0L
+  private var recycleAsked = false
+  private var restarts: List[Long] = Nil
+  private var retryAt = 0L
+
+  /** UI が止まるたびに呼ぶ (エラー, この後さらに何回まで再起動できるか)。 */
+  var onUiFault: (SolfegeError, Int) => Unit = (_, _) => ()
+  var onReport: UiReport => Unit = _ => ()
+
+  private val appEvents = mutable.LongMap.empty[(Long, Long, Long) => Unit]
+  /** UI からのイベントを受け取る。登録した種類だけが届く (これが §9 の allowlist になる)。 */
+  def on[A](e: AppEvent[A])(f: A => Unit): Unit =
+    appEvents(e.kind.toLong) = (id, a, b) => f(e.payload.make(id, a, b))
+
+  // ---- 計測用 ----
+  /** このフレームで wasm の呼び出しにかかった時間。 */
+  var wasmNs = 0L
+  /** このフレームで差分の検証と適用にかかった時間。 */
+  var applyNs = 0L
+  /** 直近の復旧にかかった時間 (停止の検出から新しいインスタンスの init 完了まで)。 */
+  var lastRecoveryNs = 0L
+  var lastFuelUsed = 0L
+  var totalPatches = 0L
+
+  def phase: Phase = phaseNow
+  def health: UiHealth = healthNow
+  def instanceGen: Int = gen
+
+  // ---- 起動と終了 ----
+  def init(): Result[SolfegeError, Unit] =
+    if phaseNow != Phase.Uninit then Left(SolfegeError.InvalidState("Uninit", phaseNow.toString))
+    else
+      cfg.problem match
+        case Some(e) => Left(e)
+        case None =>
+          create() match
+            case Left(e) if e.restartable =>
+              // UI コードの不具合。再起動の回数に数え、待ってから作り直す (SPEC §15.3)
+              phaseNow = Phase.Idle
+              stopped(e, nowNs())
+              if healthNow == UiHealth.Stopped then Left(SolfegeError.UiGivenUp(e)) else Right(())
+            case r =>
+              if r.isRight then phaseNow = Phase.Idle
+              r
+
+  /** 新しいインスタンスを作って solfege_init まで進める。 */
+  private def create(): Result[SolfegeError, Unit] =
+    // 世代は 16bit。使い切ったら 1 に戻る (0 は使わない)
+    gen = if gen >= 0xffff then 1 else gen + 1
+    module.instantiate(cfg).flatMap { u =>
+      u.setClock(virtualUs / 1000L)
+      def reject(e: SolfegeError): Result[SolfegeError, Unit] =
+        logs(u)
+        u.close()
+        Left(e)
+      val bad = cfg.entries(gen).iterator.flatMap { (k, v) =>
+        if !u.setConfig(k, v) then Some(u.fault)
+        // 知らない key は UI が古いだけなので構わない
+        else if u.value == Abi.ConfigResult.Ok || u.value == Abi.ConfigResult.UnknownKey then None
+        else Some(SolfegeError.InitFailed(s"solfege_set_config($k) が ${u.value} を返しました"))
+      }.nextOption()
+      bad match
+        case Some(e) => reject(e)
+        case None =>
+          if !u.init() then reject(u.fault)
+          else if u.value != 0 then reject(SolfegeError.InitFailed(s"solfege_init が ${u.value} を返しました"))
+          else
+            logs(u)
+            ui = Some(u)
+            healthNow = UiHealth.Running
+            frameNo = 0L
+            needFull = true
+            wantsNext = false
+            opened = false
+            dtUs = 0L
+            tree.expectInstance(gen)
+            topics.repushAll()
+            Right(())
+    }
+
+  def shutdown(): Result[SolfegeError, Unit] = phaseNow match
+    case Phase.Shutdown => Left(SolfegeError.Shutdown)
+    case Phase.InFrame | Phase.Delivering => Left(SolfegeError.InvalidState("Idle", phaseNow.toString))
+    case _ =>
+      ui.foreach { u =>
+        u.arm()
+        u.shutdown()
+        u.close()
+      }
+      ui = None
+      tree.clear()
+      phaseNow = Phase.Shutdown
+      Right(())
+
+  /** UI を計画的に作り直す (SPEC §15.3 A16)。画面の切り替わりで呼ぶ。
+    *
+    * 状態は topic から復元し、安定キーの一致するノードのスクロール位置やフォーカスは引き継ぐ。
+    * フレームの途中で呼んだ場合は、次の `beginFrame` で行う。再起動の回数には数えない。
+    */
+  def recycleUi(): Result[SolfegeError, Unit] = phaseNow match
+    case Phase.Uninit   => Left(SolfegeError.InvalidState("Idle", phaseNow.toString))
+    case Phase.Shutdown => Left(SolfegeError.Shutdown)
+    case Phase.Idle     => recycleNow()
+    case _ =>
+      recycleAsked = true
+      Right(())
+
+  private def recycleNow(): Result[SolfegeError, Unit] =
+    recycleAsked = false
+    if healthNow != UiHealth.Running then Right(()) // どのみち作り直す
+    else
+      val t0 = nowNs()
+      ui.foreach(_.close())
+      ui = None
+      create() match
+        case Right(()) =>
+          lastRecoveryNs = nowNs() - t0
+          Right(())
+        case Left(e) =>
+          stopped(e, t0)
+          Left(e)
+
+  /** 次のフレームで全量を取り直す (診断用。通常は必要になったときに自動で行う)。 */
+  def resync(): Unit = needFull = true
+
+  // ---- 停止と復旧 (SPEC §15.3) ----
+  /** UI が止まった。インスタンスを捨て、方針に従って作り直す。 */
+  private def stopped(e: SolfegeError, t0: Long): Unit =
+    ui.foreach { u =>
+      logs(u)
+      u.close()
+    }
+    ui = None
+    opened = false
+    broken = true
+    needFull = true
+    val window = cfg.restart.windowMs * 1_000_000L
+    restarts = (t0 :: restarts).filter(t => t0 - t < window)
+    val left = cfg.restart.maxRestarts - restarts.length
+    if left < 0 || !e.restartable then
+      healthNow = UiHealth.Stopped
+      tree.clear()
+      onUiFault(SolfegeError.UiGivenUp(e), 0)
+    else
+      healthNow = UiHealth.Restarting
+      val b = cfg.restart.backoffMs
+      val wait = b(math.min(restarts.length, b.length) - 1)
+      retryAt = t0 + wait * 1_000_000L
+      onUiFault(e, left)
+      if wait == 0L then restart(t0)
+
+  private def restart(t0: Long): Unit =
+    create() match
+      case Right(()) => lastRecoveryNs = nowNs() - t0
+      case Left(e)   => stopped(e, nowNs())
+
+  /** 呼び出しが失敗したときの共通処理。 */
+  private def failed[A](u: UiInstance): Result[SolfegeError, A] =
+    val e = u.fault
+    stopped(e, nowNs())
+    Left(e)
+
+  // ---- フレーム ----
+  def beginFrame(dt: Long): Result[SolfegeError, Unit] = phaseNow match
+    case Phase.Idle =>
+      phaseNow = Phase.InFrame
+      opened = false
+      broken = false
+      wasmNs = 0L
+      applyNs = 0L
+      tree.clearDirty() // 読む側がいなくても溜まり続けないように、必ずここで空にする
+      dtUs += math.max(0L, dt)
+      if cfg.virtualClock then virtualUs += math.max(0L, dt)
+      if recycleAsked then recycleNow(): Unit
+      if healthNow == UiHealth.Restarting && nowNs() >= retryAt then restart(nowNs())
+      Right(())
+    case Phase.Shutdown => Left(SolfegeError.Shutdown)
+    case p              => Left(SolfegeError.InvalidState("Idle", p.toString))
+
+  /** このフレームでまだ呼んでいなければ solfege_begin_frame を呼ぶ。 */
+  private def open(u: UiInstance): Boolean =
+    if opened then true
+    else
+      u.arm()
+      if cfg.virtualClock then u.setClock(virtualUs / 1000L)
+      frameNo += 1
+      val ok = u.beginFrame(dtUs, if needFull then Abi.FrameFlag.FullSnapshot else 0)
+      if ok then
+        opened = true
+        dtUs = 0L
+      ok
+
+  /** 宛先の決まった入力イベントを UI に渡す。戻り値は UI が消費したか。UI が止まっている間は常に false。 */
+  def event(e: Event): Result[SolfegeError, Boolean] = phaseNow match
+    case Phase.InFrame =>
+      ui match
+        case None => Right(false)
+        case Some(_) if broken => Right(false) // 作り直した直後。宛先の Id は前の世代のもの
+        case Some(u) =>
+          val w = EventCodec.encode(e)
+          val t0 = nowNs()
+          val ok = open(u) && u.event(w.kind, w.target, w.a, w.b)
+          wasmNs += nowNs() - t0
+          if ok then Right((u.value & Abi.EventResultBit.Consumed) != 0) else failed(u)
+    case Phase.Shutdown => Left(SolfegeError.Shutdown)
+    case p              => Left(SolfegeError.InvalidState("InFrame", p.toString))
+
+  /** 状態を配り、差分を受け取って木に当て、UI からのイベントをゲームへ渡す。 */
+  def endFrame(): Result[SolfegeError, FrameInfo] = phaseNow match
+    case Phase.InFrame =>
+      try
+        ui match
+          case None => Right(FrameInfo(healthNow == UiHealth.Restarting, false, 0, false, 0, broken))
+          case Some(u) =>
+            if opened || needFull || wantsNext || topics.hasPending(u.subscriptions) then run(u)
+            else Right(FrameInfo(false, false, 0, false, 0, false))
+      finally phaseNow = Phase.Idle // ゲームのコールバックが例外を投げても、次のフレームは始められる
+    case Phase.Shutdown => Left(SolfegeError.Shutdown)
+    case p              => Left(SolfegeError.InvalidState("InFrame", p.toString))
+
+  /** 状態を配って差分を受け取る。画面が変わって新しく購読された topic があれば、同じフレームのうちに
+    * 値を渡してもう一巡だけ回す (そうしないと、最初の 1 フレームだけ初期値が見えてしまう)。
+    */
+  private def run(u: UiInstance, second: Boolean = false): Result[SolfegeError, FrameInfo] =
+    val t0 = nowNs()
+    val ok = open(u) && topics.flush(u) && u.endFrame()
+    val t1 = nowNs()
+    wasmNs += t1 - t0
+    opened = false
+    if !ok then failed(u)
+    else
+      val bits = u.value
+      val n = u.patches.length
+      val full = needFull
+      lastFuelUsed = u.fuelUsed
+      if u.overflowed > 0 then
+        if full then
+          // snapshot でも入りきらない。もう一度頼んでも同じなので諦める (A6)
+          val e = SolfegeError.BridgeOverflow(n + u.overflowed)
+          stopped(e, nowNs())
+          Left(e)
+        else
+          // このフレームの差分は使わず、次のフレームで全量を取り直す。イベントは有効
+          needFull = true
+          wantsNext = true
+          val k = deliver(u)
+          Right(FrameInfo(true, true, 0, false, k, true))
+      else
+        val code = tree.apply(u.patches, frameNo)
+        applyNs += nowNs() - t1
+        if code != PatchError.Ok then
+          val e = SolfegeError.InvalidPatch(code, tree.failedOp, tree.failedId)
+          stopped(e, nowNs())
+          Left(e)
+        else
+          totalPatches += n
+          needFull = false
+          val fresh = topics.hasPending(u.subscriptions)
+          wantsNext = (bits & Abi.EndFrameBit.WantsNextFrame) != 0 || (second && fresh)
+          val k = deliver(u)
+          if fresh && !second then
+            run(u, second = true).map(f => f.copy(patches = f.patches + n, snapshot = f.snapshot || full, events = f.events + k))
+          else Right(FrameInfo(wantsNext, true, n, full, k, false))
+
+  /** Delivering 相: UI が送ったイベントをゲームへ渡す。この間の Solfege.* の呼び出しは次のフレームに回る。 */
+  private def deliver(u: UiInstance): Int =
+    phaseNow = Phase.Delivering
+    logs(u)
+    val src = u.notices
+    val n = src.length
+    var i = 0
+    while i < n do
+      val kind = src.op(i)
+      if kind >= Abi.NoticeKind.AppBase then
+        appEvents.get(kind.toLong) match
+          case Some(f) => f(src.id(i), src.a(i), src.b(i))
+          case None    => onReport(UiReport.UnknownEvent(kind))
+      else
+        NoticeCodec.decode(kind, src.id(i), src.a(i), src.b(i)) match
+          case Notice.UiError(node, site, seq, hash) => onReport(UiReport.CodeError(node, site, seq, hash))
+          case _                                     => onReport(UiReport.UnknownEvent(kind))
+      i += 1
+    n
+
+  private def logs(u: UiInstance): Unit = u.drainLogs(line => onReport(UiReport.Log(line)))
