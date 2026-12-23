@@ -86,6 +86,9 @@ final class Scene:
     clipX1 = stack(at + 2)
     clipY1 = stack(at + 3)
 
+  /** 今のクリップの左上と右下。 */
+  def clip: (Int, Int, Int, Int) = (clipX0, clipY0, clipX1, clipY1)
+
   /** 何も見えないクリップの中にいるか。 */
   def clippedOut: Boolean = clipX0 >= clipX1 || clipY0 >= clipY1
 

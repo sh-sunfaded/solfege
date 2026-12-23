@@ -52,14 +52,14 @@ class SolfegeTest extends FunSuite:
     assertEquals(r.ui.scene.batches.slice(Scene.BatchWords + 4, Scene.BatchWords + 8).toVector, Vector(15, 15, 90, 90))
   }
 
-  test("disabled の見た目は、操作を受けない子孫へ引き継ぐ") {
+  test("disabled の見た目は、操作を受ける子孫も含めて部分木に及ぶ") {
     val r = Rig.of(box(
       at(0, 0, 100, 100), solfege.ui.disabled := true, backgroundColor := Red, backgroundColor.disabled := Blue,
       box(at(0, 0, 10, 10), backgroundColor := Red, backgroundColor.disabled := Blue),
       box(at(20, 0, 10, 10), focusable := true, backgroundColor := Red, backgroundColor.disabled := Blue)
     ))
     r.frame()(): Unit
-    assertEquals(r.quads.map(_.fill), Vector(Blue.value, Blue.value, Red.value))
+    assertEquals(r.quads.map(_.fill), Vector(Blue.value, Blue.value, Blue.value))
   }
 
   test("画像は必要になったときに送り、切り出しを画素で渡す") {
