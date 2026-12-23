@@ -8,7 +8,7 @@ import solfege.kit.*
 
 /** I1 の検査と計測 (SPEC §11 I1 行)。
   *
-  * 使い方: i1 <verify|bench|soak|fuzz|precompile> <main.wasm> [--dev <fastLink の main.wasm>] [--fixtures <dir>] [--frames N] [--seed N] [--deadline ms]
+  * 使い方: i1 <verify|bench|soak|fuzz|precompile> <main.wasm> [--cwasm <事前コンパイル済み>] [--dev <fastLink の main.wasm>] [--fixtures <dir>] [--frames N] [--seed N] [--deadline ms]
   * CHECK が 1 つでも FAIL なら終了コード 1。
   */
 object Main:
@@ -28,21 +28,31 @@ object Main:
         cmd match
           case "precompile" => precompile(wasm, args)
           case "verify" => Verify.run(wasm, args)
-          case "bench"  => Bench.run(wasm, args.int("frames", 20_000))
-          case "soak"   => Soak.run(wasm, args.int("frames", 200_000), config(args))
-          case "fuzz"   => FuzzRun.run(wasm, args.int("frames", 20_000), args.int("seed", 1), config(args))
+          case "bench"  => Bench.run(load(_, wasm, args), args.int("frames", 20_000))
+          case "soak"   => Soak.run(load(_, wasm, args), args.int("frames", 200_000), config(args))
+          case "fuzz"   => FuzzRun.run(load(_, wasm, args), args.int("frames", 20_000), args.int("seed", 1), config(args))
           case other =>
             println(s"知らないコマンド: $other")
             sys.exit(2)
         Check.finish()
       case _ =>
-        println("usage: i1 <verify|bench|soak|fuzz|precompile> <main.wasm> [--dev main.wasm] [--fixtures dir] [--frames N] [--seed N] [--deadline ms]")
+        println("usage: i1 <verify|bench|soak|fuzz|precompile> <main.wasm> [--cwasm main.cwasm] [--dev main.wasm] [--fixtures dir] [--frames N] [--seed N] [--deadline ms]")
         sys.exit(2)
 
   /** `--deadline ミリ秒`: 1 フレームの制限時間。他の仕事と相乗りする環境で長く回すときに延ばす。 */
   private def config(args: Args): HostConfig =
     val c = HostConfig()
     c.copy(frameDeadlineMs = args.int("deadline", c.frameDeadlineMs))
+
+  /** UI モジュールを読む。`--cwasm` があれば、出荷時と同じく事前コンパイル済みのものを SHA-256 で確かめて読む。 */
+  private def load(engine: WasmEngine, wasm: Array[Byte], args: Args): WasmModule =
+    val pre = args.get("cwasm").map { p =>
+      val code = Io.read(p)
+      Precompiled(code, Sha256.hex(code))
+    }
+    val m = must(WasmModule.load(engine, pre, wasm), "load")
+    if pre.nonEmpty then Check(m.loadedBy == LoadPath.Precompiled, "事前コンパイル済みの .cwasm で動かす")
+    m
 
   /** .cwasm を書き出す (`--out`、`--baseline` で CPU 機能を下限に合わせる)。 */
   private def precompile(wasm: Array[Byte], args: Args): Nothing =
@@ -419,9 +429,9 @@ object Verify:
 object Bench:
   import Check.{must, section}
 
-  def run(wasm: Array[Byte], frames: Int): Unit =
+  def run(load: WasmEngine => WasmModule, frames: Int): Unit =
     val engine = must(WasmEngine.create(EngineConfig.of(HostConfig())), "engine")
-    val module = must(WasmModule.compile(engine, wasm), "compile")
+    val module = load(engine)
     val warm = math.min(2000, frames / 4)
 
     def measure(title: String, scene: Int, update: (Rig, Int) => Unit): (Samples, Samples, Samples, Long) =
@@ -471,15 +481,40 @@ object Bench:
     println(f"  1000 パッチ換算の内訳 (p50): 転送 $route%.3f ms、値の更新の検証と適用 ${per1000(set, m)}%.3f ms、木の作り直しの検証と適用 ${per1000(rebuilt, n)}%.3f ms")
     Check.perf(route <= 0.15, f"route (a) の転送 1000 パッチ ≤0.15ms (実際の op 表、p50 $route%.3f ms)")
     Check.perf(route + per1000(set, m) <= 0.15, f"値の更新なら検証と木への適用を足しても ≤0.15ms (p50 ${route + per1000(set, m)}%.3f ms)")
+    coldScreen(module)
     module.close()
     engine.close()
+
+  /** 画面を開くフレーム。要素の組み立てが 1 フレームに集中するので、制限時間 (`frameDeadlineMs`) の決め方に効く。 */
+  private def coldScreen(module: UiModule): Unit =
+    section("画面を開く (一覧の行を 1 フレームで組み立てる。1 行 3 ノード)")
+    val cfg = HostConfig(frameDeadlineMs = 5000)
+    for n <- List(10, 70, 140, 280) do
+      val first = Samples(s"$n 行 (${n * 3} ノード) 初回", 30)
+      val again = Samples(s"$n 行 (${n * 3} ノード) 2 回目", 30)
+      for _ <- 0 until 30 do
+        val r = Rig(module, cfg)
+        r.ok()(): Unit
+        r.put(Main.rows, (n.toLong +: Vector.tabulate(n)(k => ((k + 1).toLong << 32) | k))*)
+        def open(into: Samples): Unit =
+          r.scene(2)
+          val t0 = Clock.nowNs()
+          r.ok()(): Unit
+          into.add(Clock.nowNs() - t0)
+        open(first)
+        r.scene(0)
+        r.ok()(): Unit
+        open(again)
+        must(r.host.shutdown(), "shutdown")
+      println(first.line)
+      println(again.line)
 
 object Soak:
   import Check.{must, section}
 
-  def run(wasm: Array[Byte], frames: Int, cfg: HostConfig): Unit =
+  def run(load: WasmEngine => WasmModule, frames: Int, cfg: HostConfig): Unit =
     val engine = must(WasmEngine.create(EngineConfig.of(cfg)), "engine")
-    val module = must(WasmModule.compile(engine, wasm), "compile")
+    val module = load(engine)
     section(s"循環 soak: 画面の入れ替え・購読の付け外し・イベント往復 $frames フレーム (GC ヒープ上限 ${cfg.memoryLimitMiB} MiB)")
     val r = Rig(module, cfg)
     r.scene(3)
@@ -524,10 +559,10 @@ object Soak:
 object FuzzRun:
   import Check.{must, section}
 
-  def run(wasm: Array[Byte], frames: Int, seed: Int, cfg: HostConfig): Unit =
+  def run(load: WasmEngine => WasmModule, frames: Int, seed: Int, cfg: HostConfig): Unit =
     section(s"入力 fuzz: $frames フレーム (seed $seed)")
     val engine = must(WasmEngine.create(EngineConfig.of(cfg)), "engine")
-    val module = must(WasmModule.compile(engine, wasm), "compile")
+    val module = load(engine)
     val r = Rig(module, cfg)
     val rnd = Random(seed)
     var sent = 0L
