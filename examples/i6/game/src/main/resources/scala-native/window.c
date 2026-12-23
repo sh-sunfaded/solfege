@@ -61,7 +61,8 @@ double window_dt(void) { return sapp_frame_duration(); }
 void window_quit(void) { sapp_quit(); }
 int32_t window_problems(void) { return g_problems; }
 
-// 0xRRGGBBAA で塗り、ウィンドウに描くレンダーパスを始める。0 なら、このフレームは描く先がない (最小化など)
+// 0xRRGGBBAA で塗り、ウィンドウに描くレンダーパスを始める。0 なら、このフレームは描く先がない
+// (OpenGL と Direct3D 11 では起きない。最小化している間も、sokol_app は前の大きさの描く先を答える)
 int32_t window_begin(uint32_t rgba) {
   const sg_swapchain target = sglue_swapchain();
   if (target.invalid) return 0;
