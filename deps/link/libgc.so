@@ -1,0 +1,3 @@
+/* リンカー (ld) が読む指示書。共有ライブラリではない。
+   このフォルダを -L で渡すと、-lgc が静的なほうの libgc.a を選ぶ (build.sbt の windowSettings)。 */
+INPUT ( -l:libgc.a )
