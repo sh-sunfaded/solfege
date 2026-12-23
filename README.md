@@ -8,7 +8,7 @@ Scala Native 製のゲームに、WebView を使わず Scala 3 だけで UI を�
 
 仕様の正本は [SPEC.md](SPEC.md)、進み具合は [docs/stages.md](docs/stages.md)、increment ごとの結果は [docs/increments/](docs/increments/) にあります。
 
-> 開発中です。いま動くのは UI の計算層、host 側の橋渡し (I1)、四角・角丸・枠・画像の描画 (I2)、日本語の文字 (I3) までです。入力とフレックスボックスのレイアウトはこれからです。
+> 開発中です。いま動くのは UI の計算層、host 側の橋渡し (I1)、四角・角丸・枠・画像の描画 (I2)、日本語の文字 (I3)、マウス・キーボードの操作とアニメーション (I4) までです。フレックスボックスのレイアウトはこれからで、いまは位置と大きさを px か % で指定します。
 
 ## UI の書き方
 
@@ -39,7 +39,10 @@ Launcher.start(HostConfig(fonts = Vector("main"), surfaceWidth = 1280, surfaceHe
   case Right(ui) =>
     ui.setFont("main", fontFile)          // TTF / OTF の中身 (Array[Byte])。Solfege には英数字だけの字形しか入っていない
     // ここから毎フレーム
+    events.foreach(ui.injectEvent)        // OS から届いた入力。例: Input.Down(x, y)、Input.KeyDown(KeyCode.Enter)
     ui.beginFrame(dtUs)                   // 前のフレームからの時間 (マイクロ秒)
+    for Handled(input, consumed) <- ui.takeConsumed() do
+      if !consumed then play(input)       // UI が使わなかった入力だけをゲームで使う
     ui.topics.put(hp, Array(80L, 100L))   // ゲームの状態を渡す
     ui.endFrame()                         // UI の計算からアップロードまで。レンダーパスの外で呼ぶ
     // sg_begin_pass とゲームの描画
@@ -48,6 +51,8 @@ Launcher.start(HostConfig(fonts = Vector("main"), surfaceWidth = 1280, surfaceHe
 ```
 
 どの呼び出しも失敗を `Result` で返し (上の例では受け取っていません)、例外は投げません。UI が止まったフレームでも `draw()` は最後の画面を描きます。
+
+どの要素に届けるか、UI とゲームのどちらの入力かは Solfege が決めます。ボタンや板の上の操作は UI のもの、何もない所の操作はゲームのもので、押したのを受け取った側が離したのも受け取ります。UI の要素に `focusable := true` を付ければ、Tab・方向キー・Enter でも操作できます。載せたとき・押したときの見た目は `hover(...)` や `active(...)` に値を書くだけで変わり、その計算はゲーム側で済むので UI の wasm は動きません。決まりの全体は [SPEC.md](SPEC.md) の §8 にあります。
 
 ## 必要環境
 
@@ -67,6 +72,7 @@ python3 deps/fetch.py      # C ライブラリの取得 (初回だけ)
 scripts/run-i1.sh          # UI の計算層と host: ビルド、単体テスト、ABI 検証、検査・計測・soak・fuzz
 scripts/run-i2.sh          # 描画: ゴールデン画像との比較、参照実装との比較、計測 (GPU も画面も要りません)
 scripts/run-i3.sh          # 文字: 整形の既知答案、輪郭との比較、ゴールデン画像、計測
+scripts/run-i4.sh          # 操作: マウス・キーボードから画面の変化まで、ゴールデン画像、計測
 ```
 
 個別に動かす場合:
@@ -89,7 +95,7 @@ CI は同じ検査を Linux x64 と Windows x64 で回します。
 | `solfege-layout/` | 要素の位置と大きさの計算 |
 | `solfege-gfx/` | 図形をまとめて GPU で描く部分 (sokol_gfx) と画像の管理 |
 | `solfege-text/` | 文字: 整形 (HarfBuzz)、行分割と禁則、字形の絵 (FreeType) |
-| `solfege-game/` | ゲームに組み込む入口 (`Launcher` と `Solfege`)。上の 4 つを束ねる |
+| `solfege-game/` | ゲームに組み込む入口 (`Launcher` と `Solfege`)。上の 4 つを束ね、入力の振り分け・スクロール・アニメーションを受け持つ |
 | `examples/` | increment ごとの検査とサンプル。`examples/i0a/` は最初の実証の記録 |
 
 ## 制限 (v1)

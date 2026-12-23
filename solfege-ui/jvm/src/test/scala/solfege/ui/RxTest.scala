@@ -58,6 +58,27 @@ class RxTest extends munit.FunSuite:
     }
   }
 
+  test("不透明型の値は、companion の定数もその場の式も、そのまま渡せる") {
+    graph {
+      val Red = Color.rgb(0xff0000)
+      val a   = Var(1)
+      val ink = a.map(x => if x > 0 then Red else Color.Transparent)
+      assertEquals(ink.now(), Red)
+      a.set(0)
+      assertEquals(ink.now(), Color.Transparent)
+      val mix = a.combineWith(ink)((x, c) => if x > 0 then c else if x < 0 then Color.White else Red)
+      assertEquals(mix.now(), Red)
+      val v = Var(Color.White)
+      v.set(if a.now() > 0 then Red else Color.Black)
+      v.update(c => if c == Red then c else Color.Transparent)
+      assertEquals(v.now(), Color.Transparent)
+      assertEquals(a.map(x => if x > 0 then Dim.auto else Dim.px(4f)).now(), Dim.px(4f))
+      assertEquals(a.map(x => if x > 0 then Vec2.of(1f, 2f) else Vec2.zero).now(), Vec2.zero)
+      val fixed = List(backgroundColor := Color.White, backgroundColor.hover := (if a.now() > 0 then Color.Black else Color.Transparent))
+      assertEquals(fixed.length, 2)
+    }
+  }
+
   test("ダイヤモンド依存で中間状態を見せず、1 回だけ計算する") {
     graph {
       val a = Var(1)

@@ -94,7 +94,7 @@ object AbiTables:
     ("PointerEnter", E.PointerEnter, "入ったノード", xy, "同上"),
     ("PointerLeave", E.PointerLeave, "出たノード", xy, "同上"),
     ("Wheel", E.Wheel, "ヒットしたノード", "移動量 xy (論理ピクセル)", "位置 xy"),
-    ("KeyDown", E.KeyDown, "フォーカス中のノード (無ければ 0)", "`keycode \\| repeat<<32`", "mods"),
+    ("KeyDown", E.KeyDown, "フォーカス中のノード (無ければ開いているモーダル。どちらも無ければ送らない)", "`keycode \\| repeat<<32`", "mods"),
     ("KeyUp", E.KeyUp, "同上", "keycode", "mods"),
     ("Char", E.Char, "同上", "codepoint", "0。**予約 (A20)。v1 の host は送らない**"),
     ("Focus", E.Focus, "得たノード", "理由 (FocusReason)", "0"),

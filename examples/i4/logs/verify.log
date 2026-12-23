@@ -1,0 +1,78 @@
+描画: gl / llvmpipe (LLVM 20.1.2, 256 bits) (OpenGL 4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5)
+ゴールデン画像 examples/i4/golden/gl、許容: 成分の差 2、画素の 0.05%
+
+## マウス: 入力 → イベント → 差分 → 描画
+CHECK PASS start: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS ボタンの地の色
+CHECK PASS 載せただけでは wasm を呼ばない
+CHECK PASS 載せたフレームから色が変わり始める (45597f)
+CHECK PASS 途中の色は計算どおり (60 ms で 516fa7)
+CHECK PASS hover: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS あと 4 フレームで載せた色になって止まる
+CHECK PASS 止まったら、UI も場面の組み立ても動かない
+CHECK PASS pressed: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS 押している間の色
+CHECK PASS 離すとクリックが wasm に届き、差分が 6 個戻る
+CHECK PASS 同じフレームで、個数と合計の字が描き変わる
+CHECK PASS 関係のない所は 1 画素も変わらない
+
+## マウス: 確認の窓とゲームへの注文
+CHECK PASS 「買う」を押したフレームのうちに窓が開き、後ろが暗くなる
+CHECK PASS 窓が開いている間は、どこを触ってもゲームには渡らない
+CHECK PASS 窓の後ろのボタンは動かない
+CHECK PASS 「はい」を押したフレームのうちに、注文がゲームに届く ((0,5)、所持金 460)
+CHECK PASS 窓は同じフレームで閉じる
+CHECK PASS 次のフレームで、減った所持金が画面に出る
+CHECK PASS thanks: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+
+## マウス: ゲームに渡る入力
+CHECK PASS UI のない所の入力はすべてゲームのもの
+CHECK PASS 板の上は、ボタンがなくても渡さない
+CHECK PASS 使えないボタンは反応せず、ゲームにも渡さない
+CHECK PASS ゲームが始めたドラッグは、ボタンの上を通ってもゲームのもの
+CHECK PASS その間、ボタンの色は変わらない
+CHECK PASS 離すのもゲームが受け取る
+CHECK PASS マウス: sokol の検査と GPU のエラーが 0 件
+
+## キーボード
+CHECK PASS bought: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS マウスで押しただけのフォーカスは、Enter をゲームから奪わない
+CHECK PASS Tab では wasm を呼ばない
+CHECK PASS focus: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS 枠を動かしただけでは選ばない
+CHECK PASS Enter で選ぶ
+CHECK PASS Esc で枠を消すと、Enter はゲームのものに戻る
+CHECK PASS dialog: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS Shift+Tab で「買う」へ移り、Enter で窓が開く
+CHECK PASS 方向キーで「いいえ」へ移って Enter を押すと、枠も含めて元の画面に戻る
+CHECK PASS Esc でも閉じる
+CHECK PASS キーボードだけで買える ((0,5)(3,1)、所持金 445)
+CHECK PASS キーボード: sokol の検査と GPU のエラーが 0 件
+
+## ホイール
+CHECK PASS スクロールでは wasm を呼ばない
+CHECK PASS scrolled: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS 回したフレームから動き始め、あと 25 フレームかけて止まる
+CHECK PASS ポインタを動かさなくても、下に来た行の色が変わる
+CHECK PASS その行を押すと選べる
+CHECK PASS 端まで来ても、板の上のホイールはゲームに渡さない
+CHECK PASS 端より先へは動かない
+CHECK PASS ホイール: sokol の検査と GPU のエラーが 0 件
+CHECK PASS 店: sokol の検査と GPU のエラーが 0 件
+
+## 押したら無限ループに入るボタン
+CHECK PASS 制限時間で止まる (UI が停止しました (INTERRUPT): error while executing at wasm backtrace:)
+CHECK PASS 押したのと離したのは UI、その後の入力はゲームのもの
+CHECK PASS ゲームのフレームは続く (このフレームは 20.0 ms、制限時間は 20 ms)
+CHECK PASS 止まっている間も、最後の画面が残る
+CHECK PASS 待ち時間の後、新しい UI になる
+CHECK PASS ボタンがまた効く
+
+## でたらめな操作 1500 フレームを 2 回
+CHECK PASS UI は一度も止まらない (注文 25 件)
+CHECK PASS UI は一度も止まらない (注文 25 件)
+CHECK PASS でたらめでも買い物は成立する
+CHECK PASS 同じ操作なら、どのフレームも同じ場面になる (0eace758ac64588f)
+CHECK PASS 全体: sokol の検査と GPU のエラーが 0 件
+
+結果: 合格 60 / 不合格 0
