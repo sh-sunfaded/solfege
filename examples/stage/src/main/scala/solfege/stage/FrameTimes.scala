@@ -12,6 +12,8 @@ import solfege.kit.Check.must
   */
 final class FrameTimes private (n: Int):
   val all    = Samples("beginFrame〜draw", n)
+  /** `beginFrame` の時間。入力で wasm を呼んだなら、その分は「wasm の計算」にも入る。 */
+  val input  = Samples("  入力の処理", n)
   val wasm   = Samples("  wasm の計算", n)
   val apply  = Samples("  検証と適用", n)
   val layout = Samples("  レイアウト", n)
@@ -29,6 +31,7 @@ object FrameTimes:
       update(f)
       val t0 = Clock.nowNs()
       must(ui.beginFrame(16_667L), "beginFrame")
+      val begun = Clock.nowNs() - t0
       must(ui.endFrame(), "endFrame"): Unit
       val frame = Clock.nowNs() - t0
       s.stage.pass()(must(ui.draw(), "draw"))
@@ -36,6 +39,7 @@ object FrameTimes:
       s.stage.finish() // 裏で続くラスタライズを次のフレームの計測に混ぜない
       if f > warm then
         t.all.add(frame + ui.drawNs)
+        t.input.add(begun)
         t.wasm.add(ui.host.wasmNs)
         t.apply.add(ui.host.applyNs)
         t.layout.add(ui.layoutNs)
@@ -44,7 +48,7 @@ object FrameTimes:
         t.draw.add(ui.drawNs)
       f += 1
     Check.section(s"$title (ノード ${ui.host.tree.nodeCount}、図形 ${ui.scene.count}、描画命令 ${ui.drawCalls})")
-    Seq(t.all, t.wasm, t.apply, t.layout, t.scene, t.upload, t.draw).foreach(x => println(x.line))
+    Seq(t.all, t.input, t.wasm, t.apply, t.layout, t.scene, t.upload, t.draw).foreach(x => println(x.line))
     t
 
   /** p99 が ms ミリ秒以下か。 */
