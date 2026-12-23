@@ -17,7 +17,8 @@ private object ProbeShim:
   def probe_key(code: CInt, down: CInt): Unit = extern
   def probe_focus(on: CInt): Unit = extern
   def probe_resize(width: CInt, height: CInt): Unit = extern
-  def probe_minimize(on: CInt): CInt = extern
+  def probe_minimize(on: CInt): Unit = extern
+  def probe_minimized(): CInt = extern
   def probe_close(): Unit = extern
 
 /** 開いているウィンドウを、OS の側からのぞき、操作する。操作の結果は、次かその次のフレームに届く。 */
@@ -43,8 +44,9 @@ object Probe:
   def key(k: KeyCode, down: Boolean): Unit = probe_key(k.code, bit(down))
   def focus(on: Boolean): Unit           = probe_focus(bit(on))
   def resize(w: Int, h: Int): Unit       = probe_resize(w, h)
-  /** 最小化する・戻す。できない環境では false。 */
-  def minimize(on: Boolean): Boolean     = probe_minimize(bit(on)) != 0
+  /** 最小化する・戻す。Windows だけ。 */
+  def minimize(on: Boolean): Unit        = probe_minimize(bit(on))
+  def minimized: Boolean                 = probe_minimized() != 0
   /** ウィンドウの「閉じる」を押す。 */
   def close(): Unit                      = probe_close()
 

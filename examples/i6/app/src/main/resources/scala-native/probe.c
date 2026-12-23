@@ -94,7 +94,11 @@ void probe_resize(int32_t w, int32_t h) {
   SetWindowPos(window(), NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 // タイトルバーのボタンと同じ
-int32_t probe_minimize(int32_t on) { return PostMessageW(window(), WM_SYSCOMMAND, on ? SC_MINIMIZE : SC_RESTORE, 0) != 0; }
+void probe_minimize(int32_t on) {
+  if (on) SetFocus(window()); // ボタンを押すときは、ウィンドウが前に出ている
+  PostMessageW(window(), WM_SYSCOMMAND, on ? SC_MINIMIZE : SC_RESTORE, 0);
+}
+int32_t probe_minimized(void) { return IsIconic(window()) != 0; }
 void probe_close(void) { PostMessageW(window(), WM_CLOSE, 0, 0); }
 
 #else
@@ -158,7 +162,8 @@ void probe_resize(int32_t w, int32_t h) {
   XFlush(display());
 }
 // 最小化はウィンドウマネージャの仕事で、Xvfb にはいない
-int32_t probe_minimize(int32_t on) { (void)on; return 0; }
+void probe_minimize(int32_t on) { (void)on; }
+int32_t probe_minimized(void) { return 0; }
 void probe_close(void) {
   XEvent e;
   memset(&e, 0, sizeof e);

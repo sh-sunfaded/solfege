@@ -61,11 +61,16 @@ object Real:
             gaveUp = true
             Window.close()
         else if script(at).over() || waited >= Real.Patience then
-          if script(at).what.nonEmpty || waited >= Real.Patience then Check(waited < Real.Patience, s"${script(at).what} ($waited フレーム)")
+          val late = waited >= Real.Patience
+          if script(at).what.nonEmpty || late then Check(!late, s"${script(at).what} ($waited フレーム)${if late then state(g) else ""}")
           at += 1
           waited = 0
           inputs.clear()
           if at < script.length then script(at).begin() else Probe.close()
+
+    /** 落ちたときに調べる手がかり。 */
+    private def state(g: Game): String =
+      s" ウィンドウ ${Window.width} × ${Window.height}、UI ${g.ui.host.surfaceWidth} × ${g.ui.host.surfaceHeight}、最小化 ${Probe.minimized}、場面 ${g.mode}、届いた入力 ${inputs.takeRight(8).mkString(" ")}"
 
     private def write(g: Game): Vector[Step] =
       val ui = g.ui
@@ -113,10 +118,11 @@ object Real:
         Step("ウィンドウが後ろへ回ると、ひとりでに休む")(Probe.focus(false))(shown(Mode.Paused)),
         Step("前に戻っても、選ぶまでは休んだまま")(Probe.focus(true))(waited > 5 && inputs.contains(Input.AppFocus(true)) && shown(Mode.Paused)),
         Step("「続ける」で戻る")(click(480, 220))(shown(Mode.Playing)),
-        Step("ウィンドウの大きさを変えると、UI の大きさも変わる")(Probe.resize(1200, 700))(sized(1200, 700)),
+        // GitHub の Windows の画面は 1024 × 768 で、ウィンドウは画面より大きくできない
+        Step("ウィンドウの大きさを変えると、UI の大きさも変わる")(Probe.resize(980, 660))(sized(980, 660)),
         Step("右下のボタンは、右下に付いてくる") {
           g.sim.hp = 40
-          click(985, 647)
+          click(765, 607)
         }(g.sim.potions == 1 && Hand.texts(ui).contains("× 1")),
         Step("Esc で休む")(Probe.key(KeyCode.Escape, true))(shown(Mode.Paused)),
         Step("もう一度 Esc で戻る") {
@@ -128,8 +134,9 @@ object Real:
         if Probe.backend != "d3d11" then Vector.empty // Xvfb にはウィンドウマネージャがいないので、最小化できない
         else
           Vector(
-            Step("最小化すると休む")(Probe.minimize(true): Unit)(waited > 10 && Window.width == 1 && g.mode == Mode.Paused),
-            Step("元に戻すと、元の大きさで続けられる")(Probe.minimize(false): Unit)(waited > 10 && sized(1200, 700) && shown(Mode.Paused))
+            // sokol_app は、最小化している間も前の大きさを答え、フレームも呼び続ける
+            Step("最小化すると休む")(Probe.minimize(true))(waited > 10 && Probe.minimized && shown(Mode.Paused)),
+            Step("元に戻すと、元の大きさで続けられる")(Probe.minimize(false))(waited > 10 && !Probe.minimized && sized(980, 660) && shown(Mode.Paused))
           )
       )
 
