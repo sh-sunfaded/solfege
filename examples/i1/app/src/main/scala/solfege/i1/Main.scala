@@ -162,16 +162,26 @@ object Verify:
     val t1 = Clock.nowNs()
     Check(Sha256.hex(code, portable = true) == sha, "2 つの経路が同じ値になる")
     val softNs = Clock.nowNs() - t1
-    val load = Samples("load (SHA-256 照合込み)", 20)
+    // 起動のときは、wasmtime の Engine もできたばかりで、GC の型の登録から始まる。同じ Engine で読み直すと、型が登録済みなので
+    // 半分ほどの時間で済んでしまう (参考に両方を測る)
+    val load  = Samples("load (起動時。照合込み)", 20)
+    val again = Samples("load (同じ Engine で 2 回目)", 20)
     for _ <- 0 until 20 do
-      val t = Clock.nowNs()
-      val m = must(WasmModule.load(engine, Some(Precompiled(code, sha)), wasm), "load")
-      load.add(Clock.nowNs() - t)
-      if m.loadedBy != LoadPath.Precompiled then Check(false, s".cwasm から読む: ${m.loadedBy}")
+      val fresh = must(WasmEngine.create(EngineConfig.of(cfg)), "engine")
+      def one(into: Samples): WasmModule =
+        val t = Clock.nowNs()
+        val m = must(WasmModule.load(fresh, Some(Precompiled(code, sha)), wasm), "load")
+        into.add(Clock.nowNs() - t)
+        if m.loadedBy != LoadPath.Precompiled then Check(false, s".cwasm から読む: ${m.loadedBy}")
+        m
+      val m = one(load)
+      one(again).close()
       m.close()
+      fresh.close()
     println(s"${code.length} バイト、SHA-256 ${ms(shaNs)} (SHA 命令なしの経路 ${ms(softNs)})")
     println(load.line)
-    Check.perf(load.pct(50) <= 20_000_000L, ".cwasm の読み込み ≤20ms (p50、SHA-256 照合込み)")
+    println(again.line)
+    Check.perf(load.pct(50) <= 20_000_000L, ".cwasm の読み込み ≤20ms (起動時の p50、SHA-256 照合込み)")
     def fallback(what: String, pre: Precompiled, e: WasmEngine = engine): Unit =
       val m = must(WasmModule.load(e, Some(pre), wasm), what)
       val good = m.loadedBy match
