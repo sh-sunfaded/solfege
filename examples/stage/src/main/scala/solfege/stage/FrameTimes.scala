@@ -1,5 +1,6 @@
 package solfege.stage
 
+import solfege.game.Solfege
 import solfege.host.Clock
 import solfege.kit.*
 import solfege.kit.Check.must
@@ -10,7 +11,7 @@ import solfege.kit.Check.must
   * 描画命令と合計のしきい値は、命令を捨てるドライバ (`GALLIUM_NOOP=1 GALLIUM_THREAD=0`) で測ったもので判定する。
   * 逆にそのドライバはデータの写しも省くので、アップロードはふつうのドライバで判定する。
   */
-final class FrameTimes private (n: Int):
+final class FrameTimes(n: Int):
   val all    = Samples("beginFrame〜draw", n)
   /** `beginFrame` の時間。入力で wasm を呼んだなら、その分は「wasm の計算」にも入る。 */
   val input  = Samples("  入力の処理", n)
@@ -20,6 +21,21 @@ final class FrameTimes private (n: Int):
   val scene  = Samples("  Scene", n)
   val upload = Samples("  アップロード", n)
   val draw   = Samples("  描画命令", n)
+
+  /** 描き終えたフレームを 1 つ足す。begin は `beginFrame` の時間、frame は `beginFrame` から `endFrame` まで。 */
+  def add(ui: Solfege, begin: Long, frame: Long): Unit =
+    all.add(frame + ui.drawNs)
+    input.add(begin)
+    wasm.add(ui.host.wasmNs)
+    apply.add(ui.host.applyNs)
+    layout.add(ui.layoutNs)
+    scene.add(ui.sceneNs)
+    upload.add(ui.uploadNs)
+    draw.add(ui.drawNs)
+
+  def print(title: String, ui: Solfege): Unit =
+    Check.section(s"$title (ノード ${ui.host.tree.nodeCount}、図形 ${ui.scene.count}、描画命令 ${ui.drawCalls})")
+    Seq(all, input, wasm, apply, layout, scene, upload, draw).foreach(x => println(x.line))
 
 object FrameTimes:
   /** warm フレーム回してから frames フレーム測り、結果を書き出す。update は毎フレーム、beginFrame の前に呼ぶ。 */
@@ -37,18 +53,9 @@ object FrameTimes:
       s.stage.pass()(must(ui.draw(), "draw"))
       s.stage.commit()
       s.stage.finish() // 裏で続くラスタライズを次のフレームの計測に混ぜない
-      if f > warm then
-        t.all.add(frame + ui.drawNs)
-        t.input.add(begun)
-        t.wasm.add(ui.host.wasmNs)
-        t.apply.add(ui.host.applyNs)
-        t.layout.add(ui.layoutNs)
-        t.scene.add(ui.sceneNs)
-        t.upload.add(ui.uploadNs)
-        t.draw.add(ui.drawNs)
+      if f > warm then t.add(ui, begun, frame)
       f += 1
-    Check.section(s"$title (ノード ${ui.host.tree.nodeCount}、図形 ${ui.scene.count}、描画命令 ${ui.drawCalls})")
-    Seq(t.all, t.input, t.wasm, t.apply, t.layout, t.scene, t.upload, t.draw).foreach(x => println(x.line))
+    t.print(title, ui)
     t
 
   /** p99 が ms ミリ秒以下か。 */
