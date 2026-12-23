@@ -89,6 +89,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
   var applyNs = 0L
   /** 直近の復旧にかかった時間 (停止の検出から新しいインスタンスの init 完了まで)。 */
   var lastRecoveryNs = 0L
+  /** このフレームで UI が使った命令数。`HostConfig.fuel` のときだけ数える。 */
   var lastFuelUsed = 0L
   var totalPatches = 0L
 
@@ -262,6 +263,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
       broken = false
       wasmNs = 0L
       applyNs = 0L
+      lastFuelUsed = 0L
       tree.clearDirty() // 読む側がいなくても溜まり続けないように、必ずここで空にする
       dtUs += math.max(0L, dt)
       if cfg.virtualClock then virtualUs += math.max(0L, dt)
@@ -328,13 +330,13 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
     val ok = open(u) && fitted(u) && topics.flush(u) && u.endFrame()
     val t1 = nowNs()
     wasmNs += t1 - t0
+    lastFuelUsed += u.fuelUsed
     opened = false
     if !ok then failed(u)
     else
       val bits = u.value
       val n = u.patches.length
       val full = needFull
-      lastFuelUsed = u.fuelUsed
       if u.overflowed > 0 then
         if full then
           // snapshot でも入りきらない。もう一度頼んでも同じなので諦める (A6)
