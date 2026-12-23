@@ -129,5 +129,5 @@ I2 実装結果 (`docs/increments/2026-12-23-i2.md`) の反映:
 - 呼ぶ順は `beginFrame` → `topics.put` → `endFrame` (パスの外) → パスの中で `draw` → `sg_commit` (SPEC §6)
 - 図形は `Scene` に描く順に渡せばよい。まとめ描きは `Scene` が重なりを調べて行うので、順序の規約を足さない
 - 文字は `Scene.KindText` として同じ 56 バイトの並びに載せる (パイプラインは図形・画像と文字の 2 本)
-- 描画の検査は `scripts/run-i2.sh`。ゴールデン画像はバックエンドごと (`examples/i2/golden/{gl,d3d11}/`)。Windows の分は CI の成果物 `logs-windows-2025` の `i2/d3d11/` から取り込む
+- 描画の検査は `scripts/run-i2.sh`。ゴールデン画像はバックエンドごと (`examples/i2/golden/{gl,d3d11}/`)。Windows の分は CI から取り込む。検査に落ちると描いた画像がログに書かれるので、`scripts/images.py load <ログ> <置き場所>` で戻し、目で確かめてから置く (成果物 `logs-windows-2025` の `i2/d3d11/` も同じ画像)
 - 描画を持つ increment の画面は、`position: absolute` と px だけで書けば Yoga を入れても絵が変わらない
