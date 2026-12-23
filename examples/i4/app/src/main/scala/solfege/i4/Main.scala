@@ -53,11 +53,8 @@ object Main:
     must(ui.setFont("bold", fonts.bold), "bold")
     ui
 
-/** 操作する人と、店の画面の相手をするゲーム。 */
-final class Play(val s: Screen):
-  import Check.must
-  val ui: Solfege = s.ui
-  // ---- ゲームの状態。買い物の規則はゲームが持ち、UI は頼むだけ ----
+/** 店の画面の相手をするゲーム。買い物の規則はゲームが持ち、UI は頼むだけ。 */
+final class Shop(s: Screen) extends Play(s):
   var gold = 500L
   var deals = 0L
   val owned = new Array[Long](Main.Prices.length)
@@ -71,29 +68,4 @@ final class Play(val s: Screen):
       owned(item) += n
       deals += 1
   }
-
-  /** 直近のフレームの結果。 */
-  var last = FrameInfo(false, false, 0, false, 0, false)
-  /** 溜めておいた入力とゲームの状態で 1 フレーム進める。戻り値は、それぞれを UI が使ったか。 */
-  def frame(es: Input*)(dtUs: Long = 16_667L): List[Boolean] =
-    es.foreach(e => Check.quiet(must(ui.injectEvent(e), "injectEvent"), s"$e を受け取れない"))
-    must(ui.topics.put(Main.purse, Array(gold, deals) ++ owned), "put")
-    var back = Vector.empty[Handled]
-    last = must(s.frame(dtUs) { back = ui.takeConsumed() }, "frame")
-    Check.quiet(back.map(_.input) == es.toVector, s"入力 $es の結果が $back")
-    back.map(_.consumed).toList
-  def apply(es: Input*): List[Boolean] = frame(es*)()
-
-  /** 動いているものがなくなるまで進める。戻り値は進めたフレームの数。 */
-  def rest(): Int =
-    var n = 0
-    while
-      apply(): Unit
-      n += 1
-      last.needsNextFrame && n < 1000
-    do ()
-    Check.quiet(n < 1000, "いつまでも止まらない")
-    n
-
-  def click(x: Int, y: Int): List[Boolean] = apply(Input.Move(x.toFloat, y.toFloat), Input.Down(x.toFloat, y.toFloat), Input.Up(x.toFloat, y.toFloat))
-  def press(key: KeyCode, mods: Mods = Mods.none): List[Boolean] = apply(Input.KeyDown(key, mods = mods), Input.KeyUp(key, mods))
+  override protected def feed(): Unit = Check.must(ui.topics.put(Main.purse, Array(gold, deals) ++ owned), "put")

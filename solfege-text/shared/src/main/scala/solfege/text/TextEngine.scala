@@ -51,8 +51,13 @@ final class TextEngine(engine: FontEngine):
       if n.kind == Text && (tree.dirtyBitsOf(n) & (TreeNode.DirtyText | TreeNode.DirtyNew)) != 0 then nodes(n.index) = NodeText.none
       i += 1
 
-  /** 幅 maxWidth に組んだときの大きさ (枠は含まない)。 */
+  /** 幅 maxWidth に組んだときの大きさ (枠と余白は含まない)。 */
   def measure(n: TreeNode, maxWidth: Float): Vec2 = if n.kind == Text then size(block(of(n), maxWidth)) else Vec2.zero
+
+  /** 幅 width に組んだときの、上端から 1 行目のベースラインまで。 */
+  def baseline(n: TreeNode, width: Float): Float =
+    val b = block(of(n), width)
+    if b.lines.length > 0 then b.lines(0).baseline.toFloat else 0f
 
   /** 折り返さずに組んだときの、文字列の大きさ。 */
   def measure(text: Utf8Text, style: TextStyle): Vec2 =
@@ -65,13 +70,15 @@ final class TextEngine(engine: FontEngine):
     store.begin()
     waited = false
 
-  /** ノードの文字を、左上が (x, y)、幅 w の範囲に描く。color は 0xRRGGBBAA。 */
-  def draw(scene: Scene, n: TreeNode, x: Float, y: Float, w: Float, color: Int, opacity: Float): Unit =
-    if (color & 0xff) != 0 && !n.text.isEmpty then draw(scene, block(of(n), w), x, y, w, color, opacity)
+  /** ノードの文字を、左上が (x, y) の範囲に描く。wrap は折り返す幅 (大きさを測ったときの、丸める前の値)、w は行を寄せる幅。
+    * color は 0xRRGGBBAA。
+    */
+  def draw(scene: Scene, n: TreeNode, x: Float, y: Float, w: Float, wrap: Float, color: Int, opacity: Float): Unit =
+    if (color & 0xff) != 0 && !n.text.isEmpty then draw(scene, block(of(n), wrap), x, y, w, math.max(w, wrap), color, opacity)
 
   /** ノードを介さずに 1 つの文字列を描く (host が自分で出す画面用)。 */
   def draw(scene: Scene, text: Utf8Text, style: TextStyle, x: Float, y: Float, w: Float, color: Int): Unit =
-    if (color & 0xff) != 0 then draw(scene, block(NodeText(Id.none, text, style, fonts.version), w), x, y, w, color, 1f)
+    if (color & 0xff) != 0 then draw(scene, block(NodeText(Id.none, text, style, fonts.version), w), x, y, w, w, color, 1f)
 
   def close(): Unit = engine.close()
 
@@ -107,7 +114,8 @@ final class TextEngine(engine: FontEngine):
       t.last
 
   // ---- 描く ----
-  private def draw(scene: Scene, b: TextBlock, x: Float, y: Float, w: Float, color: Int, opacity: Float): Unit =
+  /** w は行を寄せる幅。room より広い行は、w の端で切り落とす。 */
+  private def draw(scene: Scene, b: TextBlock, x: Float, y: Float, w: Float, room: Float, color: Int, opacity: Float): Unit =
     val left = rounded(x).toFloat
     val top  = rounded(y).toFloat
     val size = b.style.size
@@ -115,18 +123,18 @@ final class TextEngine(engine: FontEngine):
     while l < b.lines.length do
       val line = b.lines(l)
       val base = top + line.baseline
-      val room = w - line.width
+      val gap  = w - line.width
       // 幅に入りきらない行は、寄せ方によらず行頭から見せる
       val x0 = left + (b.style.align match
         case TextAlign.Start  => 0f
-        case TextAlign.Center => math.max(0f, math.floor(room / 2f).toFloat)
-        case TextAlign.End    => math.max(0f, math.floor(room).toFloat)
+        case TextAlign.Center => math.max(0f, math.floor(gap / 2f).toFloat)
+        case TextAlign.End    => math.max(0f, math.floor(gap).toFloat)
       )
       if line.until > line.first && scene.visible(x0 - size, base - size * 2f, x0 + line.width + size, base + size * 2f) then
         if line.evictions != store.evictions || (line.waiting && line.arrivals != store.arrivals) then resolve(b, line)
         else store.use(line.pages)
         waited |= line.waiting
-        if line.x1 > line.x0 then emit(scene, b, line, x0, base, if room < -Typesetter.Slack then left + w else Float.PositiveInfinity, color, opacity)
+        if line.x1 > line.x0 then emit(scene, b, line, x0, base, if line.width > room + Typesetter.Slack then left + w else Float.PositiveInfinity, color, opacity)
       l += 1
 
   /** 1 行ぶんの字形の絵をそろえる。 */

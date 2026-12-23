@@ -1,0 +1,144 @@
+# ブラウザー (CSS) と違う結果になる例。答えは Yoga 3.0.2 のもの (`i5 record` が書く)。
+# 違いの説明は SPEC §6.1。Yoga の版を上げるときに、何が変わるかをここで見る。
+
+= 使える幅に入らない文字は、縮む指定がなくても折り返す
+row width=100                                                | 0 0 100 20
+  text 40,40,40                                              | 0 0 80 20
+
+= 折り返す入れ物も、縮む指定がなくても、使える幅で折り返す
+row width=100 height=100 alignItems=start                    | 0 0 100 100
+  row flexWrap=wrap                                          | 0 0 100 20
+    box width=40 height=10                                   | 0 0 40 10
+    box width=40 height=10                                   | 40 0 40 10
+    box width=40 height=10                                   | 0 10 40 10
+
+= 折り返した文字の幅は、使える幅ではなく、いちばん長い行の幅
+box width=300 height=100 alignItems=start                    | 0 0 300 100
+  text 30,30,30,30,30 maxWidth=70                            | 0 0 60 30
+
+= 吹き出しも同じ
+row width=300 height=100 alignItems=start                    | 0 0 300 100
+  box maxWidth=60% padding=8 flexShrink=1                    | 0 0 176 36
+    text 40,40,40,40,40                                      | 8 8 160 20
+
+= 絶対配置の文字を折り返す幅は、位置の分を引かない (親の幅のまま)
+box width=100 height=100                                     | 0 0 100 100
+  text 30,30,30,30 position=absolute left=20 top=10          | 20 10 90 20
+
+= 割合の高さは、親の高さが決まっていなくても、使える高さに対して効く
+box width=200 alignSelf=start                                | 0 0 200 170
+  box height=50% width=30                                    | 0 0 30 85
+    box height=20                                            | 0 0 30 20
+  box height=20                                              | 0 85 200 20
+
+= だから、残りを flexGrow だけで埋める入れ物に height=100% の子を置くと、はみ出す (flexBasis=0 も付ければ起きない)
+box width=200 height=200                                     | 0 0 200 200
+  box height=50                                              | 0 0 200 50
+  box flexGrow=1                                             | 0 50 200 200
+    box height=100%                                          | 0 50 200 200
+
+= 割合の幅は、中身から幅が決まる入れ物の中でも、使える幅に対して効く
+row alignItems=start                                         | 0 0 400 10
+  row                                                        | 0 0 200 10
+    box width=50% height=10                                  | 0 0 100 10
+
+= 割合の余白も同じ
+row alignItems=start                                         | 0 0 400 16
+  box                                                        | 0 0 80 16
+    box padding=10%                                          | 0 0 80 16
+
+= 主軸の最小の大きさを割合で書くと、親ではなく、その親の大きさに対して効く
+box width=200 height=100                                     | 0 0 200 100
+  box height=5 minHeight=20%                                 | 0 0 200 60
+
+= 伸びる要素に最小の大きさがあると、残りではなく、最小の大きさに足して分ける
+box width=100 height=200                                     | 0 0 100 200
+  box height=20                                              | 0 0 100 20
+  box flexGrow=1                                             | 0 20 100 30
+  box flexGrow=1 minHeight=120                               | 0 50 100 150
+
+= 縮む要素が余白より小さくなれないと、ほかの要素も縮まないことがある
+row width=44                                                 | 0 0 44 24
+  box width=80 flexShrink=1 padding=12                       | 0 0 80 24
+  box width=80 flexShrink=1                                  | 80 0 80 24
+
+= 縮む量は、余白も含めた大きさに比例する (CSS は余白を除いた大きさ)
+row width=120 height=40                                      | 0 0 120 40
+  box width=80 flexShrink=1 padding=10                       | 0 0 60 40
+  box width=80 flexShrink=1                                  | 60 0 60 40
+
+= はみ出すときの spaceEvenly は、間を負にして重ねる
+row width=60 height=10 justifyContent=spaceEvenly            | 0 0 60 10
+  box width=40 height=10                                     | -7 0 40 10
+  box width=40 height=10                                     | 27 0 40 10
+
+= はみ出すときの spaceAround も同じ
+row width=60 height=10 justifyContent=spaceAround            | 0 0 60 10
+  box width=40 height=10                                     | -5 0 40 10
+  box width=40 height=10                                     | 25 0 40 10
+
+= はみ出すときの auto の余白も負になる
+row width=60 height=10                                       | 0 0 60 10
+  box width=40 height=10                                     | 0 0 40 10
+  box width=40 height=10 marginLeft=auto                     | 20 0 40 10
+
+= 折り返す入れ物でも、伸び縮みする要素が 1 つだけなら、折り返さずに残りを埋める
+row width=44 flexWrap=wrap                                   | 0 0 44 10
+  box width=50% height=10                                    | 0 0 22 10
+  box width=24 height=10 flexGrow=1 flexShrink=1             | 22 0 22 10
+
+= 引き伸ばした行の中では、寄せる位置が引き伸ばす前の行のものになる
+row width=100 height=60 flexWrap=wrap alignContent=stretch alignItems=center | 0 0 100 60
+  box width=60 height=10                                     | 0 0 60 10
+  box width=60 height=10                                     | 0 30 60 10
+
+= 1 行に収まった折り返す入れ物では、引き伸ばす要素があると alignContent が効かない
+row width=100 height=60 flexWrap=wrap alignContent=center    | 0 0 100 60
+  text 20                                                    | 0 0 20 10
+
+= 縦に折り返す入れ物の中では、余白が要素の高さを変えてしまう (gap は正しく働く)
+box width=100 height=100 flexWrap=wrap                       | 0 0 100 100
+  box height=60 marginBottom=12                              | 0 0 26 48
+  text 20 marginLeft=6                                       | 6 72 20 16
+
+= 折り返す入れ物の中では、交差軸の auto の余白は効かない
+row width=100 height=60 flexWrap=wrap                        | 0 0 100 60
+  box width=20 height=10 marginTop=auto                      | 0 0 20 10
+  box width=20 height=30                                     | 20 0 20 30
+
+= 中身を置く範囲のない入れ物の中では、大きさが auto の要素は 0 になる
+box height=20 padding=10                                     | 0 0 400 20
+  box                                                        | 10 10 380 0
+    text 30                                                  | 10 10 380 10
+
+= 高さが auto の絶対配置の中では、flexBasis は効かない
+box height=100                                               | 0 0 400 100
+  box position=absolute                                      | 0 0 0 0
+    box flexBasis=40                                         | 0 0 0 0
+
+= 中身から大きさが決まる入れ物は、中の要素を、中身ではなく flexBasis で数える
+row alignItems=start                                         | 0 0 400 10
+  row                                                        | 0 0 20 10
+    box flexGrow=1 flexBasis=0                               | 0 0 0 10
+      box width=60 height=10                                 | 0 0 60 10
+    box width=20 height=10                                   | 0 0 20 10
+
+= 高さのない行の中では、幅が auto の要素が、使える幅いっぱいになる
+row width=200 alignItems=center                              | 0 0 200 0
+  box                                                        | 0 0 200 0
+    box                                                      | 0 0 200 0
+
+= 最大の大きさが余白より小さい要素は、最大の大きさで計算した位置に置かれる
+row width=200 height=20 justifyContent=center                | 0 0 200 20
+  box maxWidth=40 paddingX=40                                | 80 0 80 20
+
+= はみ出すときの alignContent も、間を負にして重ねる
+row width=60 height=30 flexWrap=wrap alignItems=start alignContent=spaceAround | 0 0 60 30
+  box width=40 height=20                                     | 0 -5 40 20
+  box width=40 height=20                                     | 0 15 40 20
+
+= 高さと、それより大きい最小の高さをいっしょに指定すると、外側の入れ物は元の高さで計算される
+row alignItems=start                                         | 0 0 400 20
+  box                                                        | 0 0 0 40
+    box height=10 minHeight=30                               | 0 0 0 30
+    box height=10                                            | 0 30 0 10

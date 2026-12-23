@@ -74,6 +74,10 @@ class CodecTest extends munit.ScalaCheckSuite:
     assertEquals(set(Props.MarginLeft, F32.pack(-1f)), PatchError.Ok)
     assertEquals(set(Props.Width, 3L << 32), PatchError.BadValue)
     assertEquals(set(Props.PaddingLeft, Dim.bits.to(Dim.auto)), PatchError.BadValue)
+    // 間隔は px だけ
+    assertEquals(set(Props.RowGap, Dim.bits.to(Dim.px(8f))), PatchError.Ok)
+    assertEquals(set(Props.RowGap, Dim.bits.to(Dim.percent(8f))), PatchError.BadValue)
+    assertEquals(set(Props.ColumnGap, Dim.bits.to(Dim.auto)), PatchError.BadValue)
     assertEquals(set(Props.Opacity, F32.pack(1.5f)), PatchError.BadValue)
     assertEquals(set(Props.AlignItems, 9L), PatchError.BadValue)
     assertEquals(set(Props.AlignItems, -1L), PatchError.BadValue)

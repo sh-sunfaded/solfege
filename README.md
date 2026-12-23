@@ -8,7 +8,7 @@ Scala Native 製のゲームに、WebView を使わず Scala 3 だけで UI を�
 
 仕様の正本は [SPEC.md](SPEC.md)、進み具合は [docs/stages.md](docs/stages.md)、increment ごとの結果は [docs/increments/](docs/increments/) にあります。
 
-> 開発中です。いま動くのは UI の計算層、host 側の橋渡し (I1)、四角・角丸・枠・画像の描画 (I2)、日本語の文字 (I3)、マウス・キーボードの操作とアニメーション (I4) までです。フレックスボックスのレイアウトはこれからで、いまは位置と大きさを px か % で指定します。
+> 開発中です。UI の計算層と host 側の橋渡し (I1)、図形と画像の描画 (I2)、日本語の文字 (I3)、操作とアニメーション (I4)、フレックスボックスのレイアウトと基本ウィジェット (I5) が動きます。残りは、実際のウィンドウとゲームにつなぐところ (I6) です。
 
 ## UI の書き方
 
@@ -28,6 +28,27 @@ object Main extends SolfegeApp:
 ```
 
 `:=` は決まった値、`<--` は値が変わるたびに更新される束縛です。変わった値だけがゲーム側へ送られます。会話のような長い文章は、`Topic[Utf8Text]` で受けて `text(...)` に渡すと、UI 側の GC の負担になりません。
+
+並べ方は CSS のフレックスボックスです。`row` は横に、`column` と `box` は縦に並べ、残りの場所は `flex := 1f` で分け合います。既定値が違う所 (縮まない、など) と、CSS と結果の違う場面は [SPEC.md](SPEC.md) の §6.1 にまとめてあります。
+
+### 基本ウィジェット
+
+`panel`・`button`・`checkbox`・`slider`・`progressBar`・`tabBar`・`dialog` があります。マウスでもキーボードでも操作できます。
+
+```scala
+val page  = Var(0)                               // UI だけが使う状態
+val quiet = Var(false)
+column(
+  gap := 12.px,
+  tabBar(page, Seq("音", "画面")),
+  checkbox("後ろにあるときは鳴らさない", quiet),
+  // ゲームが持つ値は、見せる値と、変えたいことの届け先を渡す。ゲームが topic を変えると、つまみが動く
+  slider(Editable(volume.map(_.toFloat), v => setVolume.emit(v.toInt)), 0f, 100f, 5f),
+  button("決定", backgroundColor := Color.rgb(0x3c9c70), onClick --> (_ => saved.emit(())))
+)
+```
+
+中身は `box` と `text` の組み合わせなので、どの指定も付け足せ、後ろに書いたものが既定の見た目より優先します。配色と大きさは `given Theme = Theme.dark.copy(...)` でまとめて変えられます。
 
 ## ゲームへの組み込み
 
@@ -73,6 +94,7 @@ scripts/run-i1.sh          # UI の計算層と host: ビルド、単体テス�
 scripts/run-i2.sh          # 描画: ゴールデン画像との比較、参照実装との比較、計測 (GPU も画面も要りません)
 scripts/run-i3.sh          # 文字: 整形の既知答案、輪郭との比較、ゴールデン画像、計測
 scripts/run-i4.sh          # 操作: マウス・キーボードから画面の変化まで、ゴールデン画像、計測
+scripts/run-i5.sh          # レイアウトとウィジェット: ブラウザーの答えとの比較、差分 = 全体の試験、ゴールデン画像、計測
 ```
 
 個別に動かす場合:
@@ -89,10 +111,10 @@ CI は同じ検査を Linux x64 と Windows x64 で回します。
 | ディレクトリ | 内容 |
 |---|---|
 | `solfege-ir/` | UI と host の契約: ABI の数値表、差分とイベントの型、保持型ツリー |
-| `solfege-ui/` | UI の計算層: リアクティブコアと要素の書き方 |
+| `solfege-ui/` | UI の計算層: リアクティブコアと要素の書き方、基本ウィジェット |
 | `solfege-ui-abi/` | wasm の import/export の宣言だけを置く境界 (Scala 2.13。Scala 3.11 で撤去予定) |
 | `solfege-host/` | ゲーム側: wasm の実行、フレームの調停、停止からの復旧 |
-| `solfege-layout/` | 要素の位置と大きさの計算 |
+| `solfege-layout/` | 要素の位置と大きさの計算 (Yoga によるフレックスボックス) |
 | `solfege-gfx/` | 図形をまとめて GPU で描く部分 (sokol_gfx) と画像の管理 |
 | `solfege-text/` | 文字: 整形 (HarfBuzz)、行分割と禁則、字形の絵 (FreeType) |
 | `solfege-game/` | ゲームに組み込む入口 (`Launcher` と `Solfege`)。上の 4 つを束ね、入力の振り分け・スクロール・アニメーションを受け持つ |

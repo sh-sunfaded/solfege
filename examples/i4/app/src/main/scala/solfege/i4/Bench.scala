@@ -14,7 +14,7 @@ object Bench:
     val frames = args.int("frames", 5000)
     val warm   = math.min(1000, frames / 4)
     val stage  = Main.openStage(args, validate = false)
-    val p = Play(Screen(stage, Main.start(wasm, fonts)))
+    val p = Shop(Screen(stage, Main.start(wasm, fonts)))
     def send(e: Input): Unit = Check.quiet(must(p.ui.injectEvent(e), "injectEvent"), "入力を受け取れない")
     def open(scene: Int): Unit =
       p(Move(630f, 478f)): Unit
