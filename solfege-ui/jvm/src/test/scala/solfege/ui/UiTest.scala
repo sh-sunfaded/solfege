@@ -41,13 +41,13 @@ class UiTest extends munit.FunSuite:
   }
 
   test("ノードの種類と合わない指定はコンパイルが通らない") {
-    assertEquals(typeCheckErrors("box(width := 3.px); text(\"a\", fontSize := 3f)"), Nil)
+    assertEquals(typeCheckErrors("box(width := 3.px, hover(opacity) := 0.5f); text(\"a\", fontSize := 3f)"), Nil)
     for code <- List(
         typeCheckErrors("box(fontSize := 3f)"),                 // 文字の指定を Box に
         typeCheckErrors("text(\"a\", flexDirection := FlexDirection.Row)"), // 子の並べ方を Text に
         typeCheckErrors("box(width := Color.White)"),            // 型違い
         typeCheckErrors("box(width := 3f)"),                     // 単位なし
-        typeCheckErrors("box(hover(width := 3.px))"),            // レイアウト系に状態
+        typeCheckErrors("box(hover(width) := 3.px)"),            // レイアウト系に状態
         typeCheckErrors("text(\"a\", box())")                    // Text の中に要素
       )
     do assert(code.nonEmpty)
