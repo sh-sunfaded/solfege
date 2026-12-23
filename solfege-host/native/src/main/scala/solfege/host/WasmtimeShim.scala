@@ -14,7 +14,7 @@ private[host] object WasmtimeShim:
   type Limits = Ptr[CLongLong]
 
   def slf_now_ns(): CLongLong = extern
-  def slf_rss_kb(): CLongLong = extern
+  def slf_memory_kb(): CLongLong = extern
   def slf_sha256(data: Ptr[Byte], len: CSize, out: Ptr[Byte], portable: CInt): CInt = extern
 
   def slf_engine_new(fuel: CInt, epoch: CInt, intervalUs: CInt, target: CString, errbuf: CString, errcap: CInt): Engine = extern

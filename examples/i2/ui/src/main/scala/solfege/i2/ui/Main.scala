@@ -147,7 +147,10 @@ object Main extends SolfegeApp:
 
   val UnitCount = 20
 
-  /** HUD: 1 ユニット 5 ノード × 20 = 100 ノード。値が変わると見た目の変わるノードがすべて更新される。 */
+  /** HUD: 1 ユニット 5 ノード × 20 = 100 ノード。値が変わると見た目の変わるノードがすべて更新される。
+    *
+    * ここで見るのは図形だけなので、文字は透明にして描かない (文字の検査は examples/i3)。
+    */
   private def hud(): Element = box(at(0, 0, 640, 480), style((0 until UnitCount).map { i =>
     val hp  = units.int(i * 3)
     val max = units.int(i * 3 + 1)
@@ -156,8 +159,8 @@ object Main extends SolfegeApp:
     box(
       at(8 + i % 4 * 158, 8 + i / 4 * 90, 150, 82), backgroundColor := Panel, cornerRadius := 6f,
       opacity <-- ratio.map(r => 0.5f + r * 0.5f),
-      text(s"ユニット$i", at(8, 6, 134, 20), fontSize := 14f, textColor <-- tint),
-      text(fmt"HP $hp / $max", at(8, 30, 134, 18), fontSize := 12f),
+      text(s"ユニット$i", at(8, 6, 134, 20), fontSize := 14f, textColor <-- tint, opacity := 0f),
+      text(fmt"HP $hp / $max", at(8, 30, 134, 18), fontSize := 12f, opacity := 0f),
       box(
         at(8, 58, 134, 12), overflow := Overflow.Hidden, borderWidth := 1f, borderColor <-- tint, backgroundColor := Color.rgb(0x404040),
         box(

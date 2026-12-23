@@ -4,6 +4,7 @@ import solfege.gfx.{AtlasPool, Gfx, ImageData, Scene}
 import solfege.host.*
 import solfege.ir.*
 import solfege.layout.LayoutEngine
+import solfege.text.{FontEngine, TextEngine, TextStyle}
 
 /** ゲームに組み込む Solfege 一式 (SPEC §5.3 / §6 / §16)。
   *
@@ -19,19 +20,21 @@ import solfege.layout.LayoutEngine
   *
   * UI が止まっても例外は投げず、最後に描けた画面を出したまま作り直す (SPEC §15.3)。
   */
-final class Solfege(val host: SolfegeHost, layout: LayoutEngine, gfx: Gfx, nowNs: () => Long, release: () => Unit = () => ()):
+final class Solfege(
+    val host: SolfegeHost, layout: LayoutEngine, text: TextEngine, gfx: Gfx, nowNs: () => Long, release: () => Unit = () => ()
+):
   private val cfg   = host.cfg
   private val pool  = AtlasPool(gfx, cfg.atlasBudgetMiB.toLong << 20)
   private var stale = true // 木は変わっていないが描き直しが要る
 
   /** 直近に作った場面。 */
   val scene: Scene = Scene()
-  private val painter = Painter(host.tree, layout.rects, scene, Look.Plain)
+  private val painter = Painter(host.tree, layout.rects, scene, Look.Plain, text)
 
   // ---- 計測用 (直近のフレーム) ----
-  /** レイアウトにかかった時間。 */
+  /** レイアウトにかかった時間。文字の寸法を測る時間を含む。 */
   var layoutNs = 0L
-  /** Scene を作るのにかかった時間。 */
+  /** Scene を作るのにかかった時間。新しい字形の絵を描く時間を含む。 */
   var sceneNs = 0L
   /** GPU へ送るのにかかった CPU 時間。 */
   var uploadNs = 0L
@@ -46,11 +49,34 @@ final class Solfege(val host: SolfegeHost, layout: LayoutEngine, gfx: Gfx, nowNs
 
   /** 画像アトラスを登録する。name は `HostConfig.atlases` に書いた名前。画面に出るときに GPU へ送る。 */
   def setAtlas(name: String, image: ImageData): Result[SolfegeError, Unit] =
-    cfg.atlases.indexOf(name) match
-      case -1 => Left(SolfegeError.ConfigInvalid("atlases", s"$name は登録されていません"))
-      case i =>
+    registered("atlases", cfg.atlases, name).flatMap { i =>
+      stale = true
+      pool.register(i, image).left.map(SolfegeError.GfxFailed(_))
+    }
+
+  /** フォントを登録する。name は `HostConfig.fonts` に書いた名前、data は TrueType / OpenType のファイルの中身。
+    *
+    * 同じ名前でもう一度呼ぶと入れ替わる。指定のフォントにない文字は、`HostConfig.fonts` の並び順に探して代わりにする。
+    * @param weight 可変フォントの太さ (100〜900)。太さを選べないフォントでは使わない
+    */
+  def setFont(name: String, data: Array[Byte], weight: Int = 400): Result[SolfegeError, Unit] =
+    registered("fonts", cfg.fonts, name).flatMap { i =>
+      text.load(i, data, weight).left.map(SolfegeError.TextFailed(name, _)).map { _ =>
+        layout.invalidate()
         stale = true
-        pool.register(i, image).left.map(SolfegeError.GfxFailed(_))
+      }
+    }
+
+  /** 登録名の番号。 */
+  private def registered(field: String, names: Vector[String], name: String): Result[SolfegeError, Int] =
+    if host.phase == Phase.Shutdown then Left(SolfegeError.Shutdown)
+    else
+      names.indexOf(name) match
+        case -1 => Left(SolfegeError.ConfigInvalid(field, s"$name は登録されていません"))
+        case i  => Right(i)
+
+  /** 別のスレッドで作っている大きな文字の数。0 でない間は代わりの絵で描いていて、できしだい差し替わる。 */
+  def lettersPending: Int = text.pending
 
   def beginFrame(dtUs: Long): Result[SolfegeError, Unit] = host.beginFrame(dtUs)
 
@@ -72,6 +98,8 @@ final class Solfege(val host: SolfegeHost, layout: LayoutEngine, gfx: Gfx, nowNs
   private def present(): Result[SolfegeError, Unit] =
     val t0 = nowNs()
     val tree = host.tree
+    if text.collect() then stale = true
+    text.refresh(tree)
     layout.run(tree, cfg.surfaceWidth.toFloat, cfg.surfaceHeight.toFloat) match
       case Left(e) => Left(SolfegeError.LayoutFailed(e))
       case Right(moved) =>
@@ -81,15 +109,31 @@ final class Solfege(val host: SolfegeHost, layout: LayoutEngine, gfx: Gfx, nowNs
         val ready =
           if repainted then
             stale = false
-            painter.paint(cfg.surfaceWidth, cfg.surfaceHeight)
-            pool.prepare(scene)
+            host.gaveUp match
+              case Some(e) => unavailable(e)
+              case None    => painter.paint(cfg.surfaceWidth, cfg.surfaceHeight)
+            pool.prepare(scene).left.map(SolfegeError.GfxFailed(_)).flatMap { _ =>
+              if text.missing == 0 then Right(())
+              else Left(SolfegeError.LimitExceeded(s"1 画面に出せる字形の数 (${text.missing} 字を描けませんでした)"))
+            }
           else Right(())
         val t2 = nowNs()
         sceneNs = t2 - t1
-        // 画像の一部を用意できなくても、残りは描く
-        val sent = gfx.upload(scene)
+        // 画像や文字の一部を用意できなくても、残りは描く
+        val glyphs = gfx.uploadGlyphs(text.pages)
+        val sent   = gfx.upload(scene)
         uploadNs = nowNs() - t2
-        ready.flatMap(_ => sent).left.map(SolfegeError.GfxFailed(_))
+        ready.flatMap(_ => glyphs.flatMap(_ => sent).left.map(SolfegeError.GfxFailed(_)))
+
+  /** UI を諦めた後に出す画面 (SPEC §15.3)。wasm にも登録したフォントにも頼らない。 */
+  private def unavailable(e: SolfegeError): Unit =
+    scene.begin(cfg.surfaceWidth, cfg.surfaceHeight)
+    text.begin()
+    val label = Utf8Text.of(s"UI unavailable (code ${e.displayCode})")
+    val size  = text.measure(label, Solfege.notice)
+    val _     = scene.box(16f, 16f, size.x + 24f, size.y + 16f, 0x000000cc, 0xffffff66, 6f, 1f, 1f)
+    text.draw(scene, label, Solfege.notice, 28f, 24f, size.x, 0xffffffff)
+    scene.finish()
 
   /** 直近の画面を、今のレンダーパスの width × height (px) に描く。`endFrame` の後、`sg_commit` の前に呼ぶ。 */
   def draw(width: Int = cfg.surfaceWidth, height: Int = cfg.surfaceHeight): Result[SolfegeError, Unit] =
@@ -110,6 +154,11 @@ final class Solfege(val host: SolfegeHost, layout: LayoutEngine, gfx: Gfx, nowNs
   def shutdown(): Result[SolfegeError, Unit] =
     host.shutdown().map { _ =>
       layout.close()
+      text.close()
       gfx.close()
       release()
     }
+
+object Solfege:
+  /** 内蔵フォント (ASCII だけ) で書くお知らせの文字。 */
+  private val notice = TextStyle(font = FontEngine.Builtin, size = 16f)

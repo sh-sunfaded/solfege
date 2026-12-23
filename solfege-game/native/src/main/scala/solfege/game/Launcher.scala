@@ -3,6 +3,7 @@ package solfege.game
 import solfege.gfx.{PassFormat, SokolGfx}
 import solfege.host.*
 import solfege.layout.AbsoluteLayout
+import solfege.text.{NativeFontEngine, TextEngine}
 
 /** ゲームへの組み込みの入口。wasm の UI と sokol の描画で Solfege を組み立てる。 */
 object Launcher:
@@ -24,8 +25,12 @@ object Launcher:
       close = () =>
         module.close()
         engine.close()
-      gfx <- SokolGfx.create(pass).left.map(e => closing(close())(SolfegeError.GfxFailed(e)))
-      ui = Solfege(SolfegeHost(module, cfg, () => Clock.nowNs()), AbsoluteLayout(), gfx, () => Clock.nowNs(), close)
+      fonts <- NativeFontEngine.create().left.map(e => closing(close())(SolfegeError.InitFailed(e)))
+      gfx <- SokolGfx.create(pass).left.map(e => closing { fonts.close(); close() }(SolfegeError.GfxFailed(e)))
+      text = TextEngine(fonts)
+      ui = Solfege(
+        SolfegeHost(module, cfg, () => Clock.nowNs()), AbsoluteLayout((n, w) => text.measure(n, w)), text, gfx, () => Clock.nowNs(), close
+      )
       _ <- ui.init().left.map { e =>
         ui.shutdown(): Unit
         e

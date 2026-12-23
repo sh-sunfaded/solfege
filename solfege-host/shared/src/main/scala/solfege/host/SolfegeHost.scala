@@ -56,6 +56,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
   private var ui: Option[UiInstance] = None
   private var phaseNow = Phase.Uninit
   private var healthNow = UiHealth.Running
+  private var gaveUpFor: Option[SolfegeError] = None
   private var gen = 0
   private var frameNo = 0L      // 今のインスタンスの begin_frame の回数 (UI 側と同じ数え方)
   private var needFull = true
@@ -90,6 +91,8 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
 
   def phase: Phase = phaseNow
   def health: UiHealth = healthNow
+  /** UI を諦めた原因。`health` が `Stopped` のときだけある。 */
+  def gaveUp: Option[SolfegeError] = gaveUpFor
   def instanceGen: Int = gen
 
   // ---- 起動と終了 ----
@@ -206,6 +209,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
     val left = cfg.restart.maxRestarts - restarts.length
     if left < 0 || !e.restartable then
       healthNow = UiHealth.Stopped
+      gaveUpFor = Some(e)
       tree.clear()
       onUiFault(SolfegeError.UiGivenUp(e), 0)
     else

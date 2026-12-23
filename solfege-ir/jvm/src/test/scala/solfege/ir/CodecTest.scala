@@ -179,7 +179,7 @@ class Utf8Test extends munit.ScalaCheckSuite:
 
 class StateCodecTest extends munit.ScalaCheckSuite:
   final case class Item(id: Int, name: String, color: Color) derives StateCodec
-  final case class Hud(hp: Int, ratio: Double, alive: Boolean, items: Vector[Item], note: Option[String]) derives StateCodec
+  final case class Hud(hp: Int, ratio: Double, alive: Boolean, items: Vector[Item], note: Option[String], line: Utf8Text) derives StateCodec
 
   private def words(w: StateWriter): Array[Long] = Array.tabulate((w.byteLength + 7) / 8)(w.word)
 
@@ -191,7 +191,8 @@ class StateCodecTest extends munit.ScalaCheckSuite:
       a <- Gen.oneOf(true, false)
       is <- Gen.choose(0, 5).flatMap(Gen.listOfN(_, item))
       n <- Gen.option(Gens.string)
-    yield Hud(hp, r, a, is.toVector, n)
+      l <- Gens.string
+    yield Hud(hp, r, a, is.toVector, n, Utf8Text.of(l))
     forAll(hud) { h =>
       val w = StateWriter()
       val c = summon[StateCodec[Hud]]
@@ -212,6 +213,26 @@ class StateCodecTest extends munit.ScalaCheckSuite:
       summon[StateCodec[Hud]].read(r): Unit
       Law.passed
     }
+  }
+
+  test("Utf8Text は String と同じ並びで、不正な UTF-8 を断る") {
+    val r = StateReader()
+    // 短いもの → 長いもの → 短いものの順に、同じ読み手で読む
+    for s <- Vector("会話の文章 🍣\n2 行目", "長い文章。" * 200, "") do
+      val a = StateWriter()
+      val b = StateWriter()
+      summon[StateCodec[String]].write(a, s)
+      summon[StateCodec[Utf8Text]].write(b, Utf8Text.of(s))
+      assertEquals(words(b).toVector, words(a).toVector)
+      r.reset(words(a), a.byteLength)
+      assertEquals(summon[StateCodec[Utf8Text]].read(r), Utf8Text.of(s))
+      val again = StateReader()
+      again.reset(words(a), a.byteLength)
+      assertEquals(summon[StateCodec[String]].read(again), s)
+    // 3 バイトの長さ + 途中で終わる文字
+    r.reset(Array(3L | 0xe3L << 32 | 0x81L << 40 | 0x41L << 48), 7)
+    assertEquals(summon[StateCodec[Utf8Text]].read(r), Utf8Text.empty)
+    assert(r.failed)
   }
 
   test("上限を超えた書き込みは overflowed になる") {

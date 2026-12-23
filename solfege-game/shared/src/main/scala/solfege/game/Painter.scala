@@ -3,6 +3,7 @@ package solfege.game
 import solfege.gfx.Scene
 import solfege.ir.*
 import solfege.layout.Rects
+import solfege.text.TextEngine
 
 /** ノードの見た目を決める値。ポインタやフォーカスの状態と、進行中のアニメーションを重ねる側が実装する。 */
 trait Look:
@@ -27,10 +28,11 @@ object Look:
   *
   * 下の層から順に、親 → 子の順で描く。不透明度は部分木へ掛け合わせる (重なった子どうしは透けて見える)。
   */
-final class Painter(tree: RetainedTree, rects: Rects, scene: Scene, look: Look):
+final class Painter(tree: RetainedTree, rects: Rects, scene: Scene, look: Look, letters: TextEngine):
   /** 画面全体を作り直す。 */
   def paint(width: Int, height: Int): Unit =
     scene.begin(width, height)
+    letters.begin()
     var l = 0
     while l < Layer.Count do
       node(tree.root(Painter.layers(l)), 0f, 0f, 1f, 0)
@@ -51,6 +53,7 @@ final class Painter(tree: RetainedTree, rects: Rects, scene: Scene, look: Look):
       n.kind match
         case Painter.Box   => shape(n, x, y, w, h, opacity, state)
         case Painter.Image => image(n, x, y, w, h, opacity, state)
+        case Painter.Text  => text(n, x, y, w, h, opacity, state)
         case _             => ()
       if n.childCount > 0 then
         val clip = n.get(Props.Overflow) == Overflow.Hidden
@@ -88,7 +91,16 @@ final class Painter(tree: RetainedTree, rects: Rects, scene: Scene, look: Look):
         n.get(Props.ImageAtlas).id, pos.x, pos.y, pos.x + size.x, pos.y + size.y
       )
 
+  private def text(n: TreeNode, x: Float, y: Float, w: Float, h: Float, opacity: Float, state: Int): Unit =
+    val border = n.f32(Props.BorderWidth)
+    if border > 0f then
+      val _ = scene.box(
+        x, y, w, h, 0, look.value(n, Props.BorderColor, state).toInt, F32.unpack(look.value(n, Props.CornerRadius, state)), border, opacity
+      )
+    letters.draw(scene, n, x + border, y + border, math.max(0f, w - border * 2f), look.value(n, Props.TextColor, state).toInt, opacity)
+
 object Painter:
   private val layers: Array[Layer] = Layer.values
   private inline val Box   = 1
+  private inline val Text  = 2
   private inline val Image = 3

@@ -17,10 +17,13 @@ Solfege 本体は LGPL-3.0-only (LICENSE参照)。以下の依存はすべてper
 | Yoga | v3.0.2 | MIT | https://github.com/facebook/yoga |
 | HarfBuzz | 15.1.0 | Old MIT | https://github.com/harfbuzz/harfbuzz |
 | FreeType | 2.15.0 | FTL | https://gitlab.freedesktop.org/freetype/freetype |
-| Noto Sans JP | 最新 (OFL同梱版) | OFL-1.1 | https://github.com/notofonts/noto-cjk |
-| M PLUS 1p | 最新 (OFL同梱版) | OFL-1.1 | https://github.com/coz-m/MPLUS_FONTS |
+| M PLUS 1p Regular の一部 (内蔵フォント、ASCII と「…」) | google/fonts @ ba5b6e5 | OFL-1.1 (`solfege-text/OFL.txt`) | https://github.com/coz-m/MPLUS_FONTS |
 
-Yoga 以降は I3〜I5 で組み込む (版は先に決めてある)。
+Yoga は I5 で組み込む (版は先に決めてある)。
+
+FreeType のライセンス (FTL) は、配布物の説明書に次の表示を求めている。Solfege を組み込んだゲームにも同じ表示を付けること:
+
+> Portions of this software are copyright © 2026 The FreeType Project (www.freetype.org). All rights reserved.
 
 ## ビルドとテストだけで使うもの
 
@@ -32,6 +35,10 @@ Yoga 以降は I3〜I5 で組み込む (版は先に決めてある)。
 | ScalaCheck | munit-scalacheck が指定する版 | BSD-3-Clause | https://github.com/typelevel/scalacheck |
 | sokol-shdc (シェーダの変換) | sokol-tools-bin @ 4f5b279 | MIT | https://github.com/floooh/sokol-tools |
 | stb_image_write (検査ランナーの PNG 出力) | v1.19 (stb @ 2186693) | MIT または public domain | https://github.com/nothings/stb |
+| stb_truetype (I3 の検査で、描いた文字の比較相手) | v1.28 (stb @ 2186693) | MIT または public domain | https://github.com/nothings/stb |
+| M PLUS 1p Regular / Bold、Noto Sans JP (検査と見本に使うフォント。repo には入れない) | google/fonts @ ba5b6e5 | OFL-1.1 | https://github.com/google/fonts |
+| fontTools (内蔵フォントの切り出しと、整形の答案づくり) | 4.69.1 | MIT | https://github.com/fonttools/fonttools |
+| uharfbuzz (整形の答案づくり) | 0.57.0 | Apache-2.0 | https://github.com/harfbuzz/uharfbuzz |
 
 `solfege-ui` のリアクティブコアは自前の実装で、設計の参考に Airstream (MIT、https://github.com/raquo/Airstream) を読んでいる。コードは取り込んでいない。
 

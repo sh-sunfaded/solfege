@@ -64,6 +64,8 @@ trait LayoutEngine:
     */
   def run(tree: RetainedTree, width: Float, height: Float): Either[String, Boolean]
   def rects: Rects
+  /** 文字の寸法が変わった (フォントを読み込んだ)。次の `run` ですべて計算し直す。 */
+  def invalidate(): Unit
   def close(): Unit
 
 /** 位置と大きさをそのまま読むだけのレイアウト。フレックスボックス (Yoga) を使わない単体テストと、内蔵のフォールバック画面で使う。
@@ -97,6 +99,7 @@ final class AbsoluteLayout(measure: Measure = Measure.none) extends LayoutEngine
         l += 1
       Right(changed)
 
+  def invalidate(): Unit = lastW = -1f
   def close(): Unit = ()
 
   /** n の子を並べる。(ax, ay) は n の画面上の位置、w × h は大きさで、どちらも丸める前の値。 */
@@ -127,9 +130,10 @@ final class AbsoluteLayout(measure: Measure = Measure.none) extends LayoutEngine
       if w.isNaN && !l.isNaN && !r.isNaN then w = iw - l - r
       if h.isNaN && !t.isNaN && !b.isNaN then h = ih - t - b
       if w.isNaN || h.isNaN then
-        val size = measure(c, if w.isNaN then Measure.Unbounded else w)
-        if w.isNaN then w = size.x
-        if h.isNaN then h = size.y
+        val edge = c.f32(Props.BorderWidth) * 2f
+        val size = measure(c, if w.isNaN then Measure.Unbounded else math.max(0f, w - edge))
+        if w.isNaN then w = size.x + edge
+        if h.isNaN then h = size.y + edge
       w = math.max(0f, w)
       h = math.max(0f, h)
       val x  = ax + border + (if !l.isNaN then l else if !r.isNaN then iw - r - w else 0f)
@@ -172,7 +176,7 @@ object AbsoluteLayout:
 
 /** 中身から大きさが決まるノード (テキスト) の測り方。 */
 trait Measure:
-  /** 幅 maxWidth (`Unbounded` なら制限なし) に収めたときの大きさ。 */
+  /** 幅 maxWidth (`Unbounded` なら制限なし) に収めたときの大きさ。どちらも枠は含まない。 */
   def apply(n: TreeNode, maxWidth: Float): Vec2
 
 object Measure:

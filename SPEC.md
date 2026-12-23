@@ -1,6 +1,6 @@
 # Solfege 仕様書 (SPEC)
 
-版: v0.12 (2026-12-23)
+版: v0.13 (2026-12-23)
 
 改訂履歴:
 - v0.1 (2026-12-12): 設計書を仕様書化して初版を配置
@@ -15,6 +15,7 @@
 - v0.10 (2026-12-14): I0a 実装結果 (`docs/increments/2026-12-14-i0a.md`) の反映提案 1〜5 を推奨案どおり採用。循環参照の禁止と循環 soak の CI 化、`recycleUi()` 必須化 (§15.3/§16)、フレーム deadline の既定を 20 ms (暴走検出用) へ (§5.4)、trap 分類を 4 つへ (§15.3)、ABI 検証の方法 (§19)、set_config key / op code / event kind の暫定数値表 (§17、I1 で確定)。対応表は §20.9
 - v0.11 (2026-12-23): I1 の結果 (`docs/increments/2026-12-23-i1.md`) を反映。§17 の数値表を確定 (ABI 1.0)、§4 の IR を実物に合わせて書き直し、自前コアの実装方式と割り当ての規約 (§16)、組み立てフレームの制限時間 (§5.4)、フェーズと UI の状態の分離 (§5.3)、wasm の GC の費用の性質 (§15.3)、エラーの全列挙 (§15.2)、依存の取得方法 (§18)、実際の repo 構成と CI (§19)。macOS を v1.1 へ移す採決 (`docs/review/2026-12-15-macos-v1-decision.md`) を本文に反映し、v1 は Linux x64 / Windows x64 の 2 ターゲットに。対応表は §20.10
 - v0.12 (2026-12-23): I2 の結果 (`docs/increments/2026-12-23-i2.md`) を反映。公開 API の入口になるモジュール `solfege-game` (§3)、呼ぶ順と `draw()` (§6)、まとめ描きの方式と色・縁・不透明度の決まり (§6)、画像プール (§16)、シェーダの変換とライセンス表記 (§18)、描画の検査方法 (§12/§19)。対応表は §20.11
+- v0.13 (2026-12-23): I3 の結果 (`docs/increments/2026-12-23-i3.md`) を反映。§7 を実物に合わせて書き直し (AA / SDF の境界 32 px、SDF は別スレッドで生成、フォントの選び方、整形のキャッシュ、行分割と禁則、省略、字形の板)、画面に出すエラーの番号 (§15.2)、UI を諦めた後の画面 (§15.3)、フォントの登録 (§16)、長い文章の topic (§16)、HarfBuzz / FreeType の組み込み方と検査用の依存 (§18)。対応表は §20.12
 
 構成の狙い (v0.5): §1〜§4 が契約 (スコープ/根拠/構造/IR)、§5〜§10 が成立させる仕組み (ブリッジ/描画/テキスト/入力/セキュリティ/配布)、§11〜§16 が計測と運用 (テスト/予算/決定/best-of/スレッド・trap/描画詳細)、§17〜§19 が具体物 (ABI/依存/実装構造)、§20〜§21 が精査記録と次の精査
 
@@ -47,7 +48,7 @@
 | `solfege-ui-abi` | Scala.js (Scala 2.13.18) | **暫定 (v0.9)**: wasm の `@WasmExport`/`@WasmImport` 宣言だけを置く薄い境界モジュール。本体ロジックは持たず `solfege-ui` (Scala 3) へ数値で委譲する。Scala 3.10.x のコンパイラが wasm 注釈を出力しないための回避策で、**Scala 3.11.0 (上流 PR #27630 収録予定) で撤去**し宣言を `solfege-ui` へ戻す |
 | `solfege-host` | shared (Native/JVM) + native | shared: フレームの調停、停止からの復旧、topic の配布。native: wasmtime の埋め込み、`.cwasm` の照合と読み込み。描画には依存しない |
 | `solfege-layout` | shared + native | shared: レイアウトの部品の決まり (`LayoutEngine`) と計算済みの矩形、位置をそのまま読む絶対配置。native: Yoga C API の FFI |
-| `solfege-text` | shared + native | shared: 行分割、アトラスの配置とキャッシュ。native: HarfBuzz/FreeType の FFI |
+| `solfege-text` | shared + native | shared: 文字ごとのフォント選び、整形のキャッシュ、行分割、字形の板の配置。native: HarfBuzz と FreeType を呼ぶ C の層、内蔵フォント |
 | `solfege-gfx` | shared + native | shared: Scene の構築とまとめ描き、画像プール。native: sokol_gfx を呼ぶ C の層、sokol-shdc で変換済みのシェーダ、PNG の読み込み |
 | `solfege-game` (v0.12) | shared + native | **ゲームに組み込む入口** (公開 API の `Solfege` と `Launcher`)。host・レイアウト・テキスト・描画を束ね、保持型ツリーから Scene を作る。入力ルーティングとホスト側アニメーションもここに置く |
 | `examples/` | Scala Native | I0a〜I6 の検査・計測ランナー兼サンプル |
@@ -159,11 +160,23 @@ object Node:
 
 ## 7. テキストパイプライン
 
-- シェーピング: HarfBuzz C API。行折り返しは自前 (CJK文字単位/欧文単語単位。UAX#14・ICUはv2)
-- ラスタライズ: FreeType (FTL)。**ハイブリッド方式**: 境界未満のCJKはビットマップAA、大きい文字はSDF。境界は暫定 24px、**32px を候補として I3 のゴールデン比較で確定** (v0.9、round5 C10: 素朴な bsdf 実装では細い CJK の横画・縦画が 24〜28px で薄れる。予備観察)
-- **SDF 生成はフレーム外** (v0.9、round5 C10): FreeType の sdf/bsdf レンダラはグリフあたり 0.4〜4 ms (spread 2〜8、CPU) で、フレームの UI 予算 0.8 ms を 1 グリフで超える。事前焼き込み、別スレッド生成、または 1 フレームあたりの生成数上限のいずれかで行う (I3 で選ぶ)。AA ビットマップは 2〜9 µs/グリフで同期生成してよい
-- アトラス: グリフアトラスLRU、1024px R8ページ、シェーピング結果は文字列ハッシュでキャッシュ
-- フォント: OFLのみ (Noto Sans JP / M PLUS 1p)。サブセット化を検討し Reserved Font Name をCIで静的チェック。縦書きはv1非対応。フォールバック列 (main → 指定列 → .notdef)、シェーピングキャッシュキー、SDF パラメータ、禁則の最小セット、ellipsis の方式を明記 (A11: v0.3 §17.5 から復元)
+v0.13: I3 で確定した形に書き直した。実装は `solfege-text`。
+
+- **整形**: HarfBuzz C API、横書きのみ。文字列を「同じフォントで同じ用字系」の区間に分けて渡す。漢字・ひらがな・カタカナは 1 つにまとめ (境目の字詰めが効くように)、記号と数字は隣の区間に合わせる。言語は日本語に固定。結果は 1em を 1 とする長さで持つので、文字の大きさや幅が変わっても作り直さない。文字列とフォントの組でキャッシュする (2 世代。1 世代は 1,024 文字列か 65,536 字形まで)。`letterSpacing` が 0 でないときは合字にしない
+- **フォントの選び方**: 文字ごとに「指定のフォント → `HostConfig.fonts` の順 → 内蔵フォント」で、字形を持つものを使う。どれにもなければ指定のフォントの .notdef (□ など)。結合文字と異体字セレクタは、前の文字と同じフォントで扱う。まだ読み込んでいない番号を指定されたら、読み込んである先頭のフォントで代用する
+- **行分割**: 和文は文字ごと、欧文は空白ごとの貪欲法。1 行に入らない単語は途中で切る。行末の空白は幅に数えない。禁則は最小の組を追い出しだけで行う: 行頭に置かない (閉じ括弧、句読点、中点、長音、小書きの仮名、繰り返し記号、％ や ℃)、行末に置かない (開き括弧)、「……」「――」は分けない。表は `Chars.scala`。UAX#14・ICU は v2
+- **省略**: `textOverflow = Ellipsis` では、`maxLines` で切れた最後の行と、折り返さない設定で幅を超えた行の終わりを「…」に替える。`Clip` は幅で切り落とす
+- **縦の位置**: 行の高さは `lineHeight` (px)、0 ならフォントの ascent + descent + 行間。ベースラインは整数の px に載せる (横線がにじまない)。行に入りきらない文字列は、寄せ方によらず行頭から見せる
+- **絵の作り方 (境界は 32 px で確定、C10)**:
+  - **32 px 未満は濃さの絵**。FreeType の light ヒントで線を画素の格子に合わせ、大きさごと・横の端数 1/4 px ごとに 1 枚作る。その場で作る (1 字 約 0.03 ms)
+  - **32 px 以上は距離の絵 (SDF)**。FreeType の `bsdf`、基準 48 px、線の縁から 2 px まで。どの大きさにも同じ 1 枚を使う
+  - 24 px でなく 32 px にした理由: 14〜28 px ではヒント付きの濃さの絵のほうが線が締まって見える。距離の絵と輪郭どおりの塗りとの差も、24 px で 3.0〜3.7%、32 px で 2.4〜2.5% と、32 px あたりで頭打ちになる。32 px では見分けがほぼつかない
+- **SDF はフレームの外で作る**: 専用のスレッド 1 本が作り (1 字 約 0.7〜1 ms)、できたものを次のフレームの始めに受け取る (1 フレーム 64 字まで)。頼むのは、その字が初めて画面に出たとき。届くまでは同じ大きさの濃さの絵で描くので、字が欠けて見えることはない
+- **SDF にすると痩せる字**: 作ったときに等倍で描き直し、濃さの合計がもとの 0.95 に満たない字は、大きくても濃さの絵で描く。48 px で線が 1 画素に満たない字がこれにあたる (Noto Sans JP の太さ 100 ではほぼ全部、400 では数 %)
+- **字形の板**: 1024 px の R8 を最大 16 枚 (配列テクスチャ。最初は 4 枚)。2 種類の絵を同じ板に混ぜて詰める。足りなくなったら、いちばん長く使っていない板を 1 枚まるごと空にする。描いている画面が使う板は空にしない。1 画面で 16 枚を超えたときは、入らない字を描かずに `LimitExceeded` で知らせる
+- **フォントの登録**: 名前は `HostConfig.fonts` で先に決め、中身は `Solfege.setFont(名前, データ, 太さ)` で渡す。TTF / OTF と、太さの軸を持つ可変フォント。壊れたファイルは `TextFailed` で断り、前のフォントを使い続ける。ASCII と「…」だけの内蔵フォント (M PLUS 1p から抜き出した 21 KB) は常にあり、§15.3 の表示に使う
+- **ライセンス**: 同梱してよいのは OFL のフォントだけ。内蔵フォントの元に Reserved Font Name が無いことと、元のファイルから作り直して同じバイト列になることを CI で確かめる
+- 縦書きは v1 非対応
 
 ## 8. 入力ルーティング
 
@@ -211,7 +224,7 @@ object Node:
 | I0b | Airstream 17.2.0 のbare WasmModuleリンク試験 | **確認のみ** (A9/B4: 自前コアが本線、予測は失敗)。二値で記録し、失敗箇所一覧は docs/increments/ へ。**round4 で先行実施済み: リンク不可** (C5) |
 | I1 | 最小IR契約 + route (a) の実測確定 | ラウンドトリップ、コンパイル時契約違反デモ、デコーダfuzz開始、route (a) を実際の op 表で再計測。あわせて §17 の数値表の確定、循環 soak の CI 化、`recycleUi()` (v0.10) **v0.11: 完了、全項目合格** (`docs/increments/2026-12-23-i1.md`、Linux x64 / Windows x64) |
 | I2 | 最小描画 (sokol四角) | ピクセルスモーク、バックエンドごとのゴールデン画像+許容閾値 **v0.12: 完了、全項目合格** (`docs/increments/2026-12-23-i2.md`、Linux x64 = OpenGL / Windows x64 = Direct3D 11) |
-| I3 | 日本語テキスト | CJKシェーピング既知答案 + ハイブリッド方式ゴールデン |
+| I3 | 日本語テキスト | CJKシェーピング既知答案 + ハイブリッド方式ゴールデン **v0.13: 完了、全項目合格** (`docs/increments/2026-12-23-i3.md`、境界は 32 px) |
 | I4 | M0 ボタン往復 | 入力→イベント→差分→描画スモーク |
 | I5 | M1 Yoga統合 | 回帰テスト一式、冪等性プロパティテスト (差分適用=全置換) |
 | I0c (v1.1) | 公証・配布環境の検証 (B1/B2)。v0.11: macOS とともに v1.1 の入口へ | 公証済み macOS バイナリで wasmtime 起動・.cwasm ロード・JIT が動くこと、entitlement 最小構成の確定、Scala Native の Windows ARM64 実状況、Steam 配信での公証要否 (C8) |
@@ -229,9 +242,11 @@ object Node:
 - 予算表暫定値 (A14、C13で確定): idle 0ms、hover ≤0.2ms、HUD 100ノード更新 ≤0.8ms (内訳: wasm 0.2 / パッチ適用 0.1 / レイアウト 0.2 / Scene 0.2 / アップロード+描画 0.1)、transition 中 ≤0.3ms (host のみ)。p99 で評価
 - bench ハーネス (A11: v0.3 §17.11 から復元): clock_gettime MONOTONIC、p50/p99、フェーズ分離、固定シーン。GPU-less CI は Linux のソフトウェア GL (llvmpipe 等) を golden 正本とし、Windows は閾値つきスモークのみ。ロジックテストは sokol dummy backend (A18)。**v0.12**: 描画の検査は 4 段にした。(1) 位置ごとの期待色 (スモーク)、(2) バックエンドごとのゴールデン画像 (成分の差 2 まで、違ってよい画素 0.05%)。Windows も WARP の画像を持ち、互いの画像とも見比べる、(3) 図形を 1 つずつ CPU で塗る参照実装と、でたらめな場面の比較、(4) sokol 自身の検査と GL のエラーが 0 件。ロジックのテストは dummy backend の代わりに JVM の偽の GPU (`Gfx` の実装) で行う
 - **部品ごとの先行実測 (v0.9、round5、Linux x86_64 の CPU のみ。予算表は I6 まで変えない)**: HUD 100 ノード相当で、wasm (自前コアの素朴実装) 全行更新 p50 0.9 ms / p99 1.3 ms (予算 0.2 の 4〜6 倍)、数値のみの束縛なら p50 0.10 ms。Yoga (211 ノード) は 1 テキストだけ dirty で p50 0.065 ms、全体再計算 p50 0.46 ms (予算 0.2)。HarfBuzz で 100 行シェーピング p50 0.115 ms。sokol GL の CPU 送出 (2000 クワッド、アトラス更新 10 グリフ) p50 0.22 ms。予算を守るには下の設計規約が要る
-- **予算のための設計規約 (v0.9)**: (1) 自前コアは数値の束縛を基本とし、文字列はフレームごとに作らない (書式化はキャッシュ、配列なし UTF-8)、(2) Yoga は増分レイアウト前提 (全体再計算は画面遷移時のみ)、(3) シェーピング結果は文字列キャッシュ必須 (§7)、(4) SDF 生成はフレーム外 (§7)、(5) 全行が同時に変わる HUD は予算外として I6 で別シナリオ扱いにするかを決める
+- **予算のための設計規約 (v0.9)**: (1) 自前コアは数値の束縛を基本とし、文字列はフレームごとに作らない (書式化はキャッシュ、配列なし UTF-8)、(2) Yoga は増分レイアウト前提 (全体再計算は画面遷移時のみ)、(3) シェーピング結果は文字列キャッシュ必須 (§7)、(4) SDF 生成はフレーム外 (§7)、(5) 全行が同時に変わる HUD は予算外として I6 で別シナリオ扱いにするかを決める、(6) 画面に出すだけの長い文章は `Topic[Utf8Text]` で配る (v0.13、§16)
 - **I1 の実測 (v0.11、`docs/increments/2026-12-23-i1.md`)**: HUD 100 ノードがすべて変わるフレーム (121 パッチ) で wasm p99 0.096 ms (予算 0.2)、検証と適用 p99 0.017 ms (予算 0.1)。全行が同時に変わっても予算内なので、(5) の別シナリオ扱いは不要になった。大きな画面を 1 フレームで開く時間は 1 ノード約 6 µs で、840 ノードなら p50 5.4 ms / 最大 8.4 ms (フレーム deadline 20 ms の内)。これを 0.8 ms の予算に収めることは求めない (画面遷移の 1 フレームだけの費用)
 - **I2 の実測 (v0.12、`docs/increments/2026-12-23-i2.md`)**: HUD 100 ノードがすべて変わるフレームで、絶対配置 p99 0.037 ms、Scene p99 0.041 ms、アップロードと描画命令を合わせて p99 0.02 ms 未満、`beginFrame` から `draw` までの合計 p99 0.130 ms (文字・Yoga・入力はまだ無い)。描画命令は、CPU で描くドライバだと頂点の計算が混ざるので、命令を捨てるドライバ (`GALLIUM_NOOP=1 GALLIUM_THREAD=0`) で測る
+- **I3 の実測 (v0.13、`docs/increments/2026-12-23-i3.md`)**: HUD 100 ノードがすべて変わるフレーム (文字 40 個のうち 20 個は文字列、20 個は色) で、`beginFrame` から `draw` までの合計 p50 0.14 / p99 0.34 ms。p99 の内訳は wasm 0.16 / 適用 0.03 / レイアウト 0.10 / Scene 0.11 ms (命令を捨てるドライバ)。CPU で描くドライバと同じ CPU を取り合うと、レイアウト 0.17・Scene 0.18 ms は予算内に残るが、wasm は 0.29 ms で予算 0.2 を超える (I6 で実際のゲームと一緒に測って判断する)。初めて出る字の濃さの絵は 1 字 約 0.03 ms、整形は 1 字 約 0.1 µs
+- **文字の検査 (v0.13)**: 描画の 4 段に加えて、(1) 整形の答案 (別の版の HarfBuzz とフォントの表から作り、repo に置く)、(2) 描いた画素と、別の実装 (stb_truetype) が輪郭の面積どおりに塗ったものとの比較、の 2 つを行う
 
 ## 13. 机上決定事項
 
@@ -257,25 +272,27 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 - 公開APIは全て `Result[SolfegeError, A]`。C FFI境界にpanicを伝播させない
 - **SolfegeError の全列挙 (A11、v0.11 で確定)**:
 
-| エラー | いつ | UI を作り直すか |
-|---|---|---|
-| InitFailed(reason) | エンジンやモジュールの用意、export の型の照合、`set_config` / `init` の失敗 | しない (何度やっても同じ) |
-| AbiMismatch(host, wasm) | `solfege_abi_version` が合わない | しない |
-| ConfigInvalid(field, reason) | `HostConfig` の値が範囲外 | しない |
-| UiFault(kind, detail) | wasm の呼び出しが失敗した。kind は §15.3 の 4 分類 | する |
-| InvalidPatch(code, op, id) | 差分が §9 の不変条件に反した | する |
-| BridgeOverflow(patches) | full snapshot 自体が上限を超えた (A6) | しない |
-| UiGivenUp(last) | 60 秒以内に規定回数を超えて止まった | しない (フォールバック表示) |
-| LimitExceeded(what) | host 側の上限 (topic の大きさなど) | — |
-| LayoutFailed / TextFailed / GfxFailed | レイアウト・テキスト・描画の失敗 | — |
-| InvalidState(expected, actual) | 呼ぶ順序の誤り | — |
-| Shutdown | 終了後の呼び出し | — |
+| エラー | 番号 (v0.13) | いつ | UI を作り直すか |
+|---|---|---|---|
+| InitFailed(reason) | 1 | エンジンやモジュールの用意、export の型の照合、`set_config` / `init` の失敗 | しない (何度やっても同じ) |
+| AbiMismatch(host, wasm) | 2 | `solfege_abi_version` が合わない | しない |
+| ConfigInvalid(field, reason) | 3 | `HostConfig` の値が範囲外 | しない |
+| BridgeOverflow(patches) | 4 | full snapshot 自体が上限を超えた (A6) | しない |
+| InvalidPatch(code, op, id) | 5 | 差分が §9 の不変条件に反した | する |
+| LimitExceeded(what) | 6 | host 側の上限 (topic の大きさ、1 画面に出せる字形の数など) | — |
+| LayoutFailed / TextFailed(font, reason) / GfxFailed | 7 / 8 / 9 | レイアウト・テキスト・描画の失敗 | — |
+| InvalidState(expected, actual) | 10 | 呼ぶ順序の誤り | — |
+| Shutdown | 11 | 終了後の呼び出し | — |
+| UiFault(kind, detail) | 20 / 21 / 22 / 100 + trap code | wasm の呼び出しが失敗した。kind は §15.3 の 4 分類で、番号は順に Scala 例外 / wasmtime_error / host 側上限 / wasm trap | する |
+| UiGivenUp(last) | 原因の番号 | 60 秒以内に規定回数を超えて止まった | しない (フォールバック表示) |
+
+番号は「UI unavailable (code N)」に出すもの (`displayCode`)。利用者の報告から原因を引けるように、後から変えない
 
 - 旧 TrapRecovered は廃止 (v0.11)。UI の停止と復旧は公開 API の戻り値ではなく `onUiFault(error, restartsLeft)` で知らせ、`endFrame()` はそのフレームの失敗を返す。UI の中で捕まえた例外は `onReport` に届き、UI は動き続ける
 
 ### 15.3 trap復旧
 - Moduleは再利用、Store/Instanceは作り直す。trap 検出時は状態機械を Idle へ強制遷移し、未配信の出力バッファと入力イベントキューを破棄する (F2)。host 側の Id キー状態 (スクロール位置・フォーカス・ポインタキャプチャ・hover・進行中 transition) は明示的に破棄する (N2)
-- **復旧の数値と手順 (A8)**: 再起動は 60 秒の窓で最大 3 回、待ち 0 / 1 / 5 秒 (壁時計)。超えたら恒久フォールバック (host 内蔵の静的 Scene で「UI unavailable (code N)」を表示、wasm 非依存。内蔵フォントも OFL の最小フォントを同梱、W6)。init 時の trap も回数に数える。`onUiFault(SolfegeError, restartsLeft)` をゲームへ通知し、UI 不在中の入力は全てゲームへ素通し (consumed=false)。復旧後の初回フレームは full snapshot + 全 topic 再 push + 購読再確立
+- **復旧の数値と手順 (A8)**: 再起動は 60 秒の窓で最大 3 回、待ち 0 / 1 / 5 秒 (壁時計)。超えたら恒久フォールバック (host 内蔵の静的 Scene で「UI unavailable (code N)」を表示、wasm 非依存。内蔵フォントも OFL の最小フォントを同梱、W6。v0.13: 実装済み。N は §15.2 の番号で、無限ループなら 110)。init 時の trap も回数に数える。`onUiFault(SolfegeError, restartsLeft)` をゲームへ通知し、UI 不在中の入力は全てゲームへ素通し (consumed=false)。復旧後の初回フレームは full snapshot + 全 topic 再 push + 購読再確立
 - **エラー分類 (v0.10、round4 C4 + I0a 所見 3)**: host は呼び出し失敗を 4 つに分類する。(1) trap code あり = wasm trap (epoch の INTERRUPT / fuel の OUT_OF_FUEL / STACK_OVERFLOW / ARRAY_OUT_OF_BOUNDS / NULL_REFERENCE など)、(2) code なしの trap = Scala 例外 ("thrown Wasm exception")、(3) wasmtime_error = trap 以外の失敗 (GC ヒープ枯渇 "GC heap out of memory" はここに来る)、(4) host 側上限 (コールバック数・emit_event 数。host 関数が返した trap は error 側で届くことがあるため、host が自分でフラグを立てて判別する)。どれも復旧手順は同じ
 - **snapshot の保証 (A6)**: wasm は保持型ツリー (ノード表) を持ち、バインディングは表とパッチの両方を更新する。snapshot は表の走査で生成。staging が上限超過ならそのフレームを破棄して次 begin_frame に full 要求を立てる。snapshot 自体が上限を超えたら BridgeOverflow (致命、Faulted 扱い) で再要求しない
 - **GC 循環リーク対策 (A16、v0.10 で I0a 実測により確定)**: wasmtime の collector は C API から固定できず、既定の collector は**循環参照を回収しない** (I0a 所見 1: 互いを参照する 2 オブジェクトを 10 組/フレーム作ると 6,383 フレーム、約 106 秒で StoreLimiter 32MiB を使い切る。片方向参照なら 20 万フレームでも溢れない。枯渇の直前は GC が重くなり deadline の trap が先に来る)。対策は 3 つとも必須: (i) 自前コアと wasm 側コードは**循環参照を作らない** (双方向が要る箇所は片方を数値 Id の表引きにする。dispose で参照を切るだけでは不十分とみなす)、(ii) **循環 soak を CI に入れる** (I0a の循環ペア soak と同じ形、StoreLimiter 32MiB 下で 20 万フレーム trap なし)、(iii) 計画的なインスタンス再生成 **`Solfege.recycleUi()` を必須化**する (画面遷移時。状態は topic から復元。I0a の復旧は 0.2〜1.7 ms。v0.11: 実装済み、本物の UI 層で描き直しまで p99 3.0 ms)
@@ -292,9 +309,9 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 - **ツリー差分との書き分け (F6)**: ノードの生成・破棄・親子関係の変更はツリー差分、既存ノードのプロパティ変更は細粒度バインディング。入れ替えは「破棄+生成」としてツリー差分側に倒す (§19 の記述もこちらに合わせる)
 - **スクロールの所有権 (F3)**: オフセットは host が所有し wasm は購読のみ、慣性も host 側で完結、wasm には確定オフセットのみ渡す。wasm→host に `SetScroll(id, x, y, animated)` を追加し (N5)、host→wasm の Scroll は絶対オフセットとする。ビューポート/コンテンツサイズは Layout イベントで購読ノードのみに通知
 - バッチング: ~~「描画島」をツリー構築時に記録~~ → v0.12: Scene を作るときに重なりを調べ、さかのぼってまとめる (§6)。木の作り方や書く順序に規約を足さずに、同じ効果が得られる
-- アトラスVRAM: スプライトアトラスはLRUプール (最終使用フレーム番号管理、既定64MB)。v0.12: 画素は CPU 側に持ち続け、その画像が画面に出るフレームで GPU へ送る。上限を超えたら使っていないものから降ろし、今の画面が使うものは降ろさない。1 画面だけで上限を超えるときは、入らない画像を描かずに `GfxFailed` で知らせる
+- アトラスVRAM: スプライトアトラスはLRUプール (最終使用フレーム番号管理、既定64MB)。v0.12: 画素は CPU 側に持ち続け、その画像が画面に出るフレームで GPU へ送る。上限を超えたら使っていないものから降ろし、今の画面が使うものは降ろさない。1 画面だけで上限を超えるときは、入らない画像を描かずに `GfxFailed` で知らせる。字形の板はこれと別枠で、最大 16 MiB (§7)
 - ゴールデン画像テスト (閾値以下で合格)、冪等性プロパティテスト
-- 公開API: `Launcher.start` で作り、`Solfege.beginFrame/topics/endFrame/draw/setAtlas/recycleUi/shutdown` (v0.12)。`injectEvent` / `handleInput` / `takeConsumed` は I4。状態の受け渡しは `pushState` ではなく `topics.put(topic, 値)` (最新の値だけが残り、次の `endFrame` で届く)。sbtプラグイン `sbt-solfege` は v1.0 同時公開から外し、v1 は手動ビルド手順で足りる (N14)
+- 公開API: `Launcher.start` で作り、`Solfege.beginFrame/topics/endFrame/draw/setAtlas/setFont/recycleUi/shutdown` (v0.12。`setFont` は v0.13)。`injectEvent` / `handleInput` / `takeConsumed` は I4。状態の受け渡しは `pushState` ではなく `topics.put(topic, 値)` (最新の値だけが残り、次の `endFrame` で届く)。sbtプラグイン `sbt-solfege` は v1.0 同時公開から外し、v1 は手動ビルド手順で足りる (N14)
 - 自前リアクティブコア (I0b失敗時の本線, Q5/F9): Signal/Var/Observer/split に Owner (購読の寿命スコープ。ノード Remove で自動解除しリーク防止)、グリッチフリーな伝播順序 (ダイヤモンド依存で中間状態を見せない)、キー付き split (キーごとに子 Owner)、時間源として begin_frame の `dt` を Ticker で公開 (JSタイマー不可)、ユーザーコールバックの例外で伝播が壊れないこと、を要件に追加する
 - **自前コアの実測 (v0.9、round5 C6)**: グリッチフリー伝播は素朴実装で成立 (ダイヤモンドで中間状態 0 件)。ただし 1 ノードあたり約 1 µs (ジェネリクスと boxing) と文字列生成の GC 停止で HUD 100 ノード予算 0.2 ms を満たさない。数値特化の Var/Signal (Long/Double 専用、boxing なし)、書式化文字列のキャッシュ、配列なし UTF-8 emit を I1 の設計に含める
 - **循環参照の禁止 (v0.10、§15.3 A16)**: 自前コアは Signal→Observer と Observer→Signal の双方向参照を作りがちなので、依存グラフを「上流が下流を数値 Id で引く表」で持つ等で、オブジェクト参照の循環を作らない設計にする。I1 の受け入れ条件に循環 soak を含める
@@ -304,6 +321,7 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
   - 1 回の更新は「シグナル (深さ順、各 1 回) → 構造の変更 (外側のスコープから) → 束縛と購読」の順。同じフレームで同じ値へ書くエフェクトが何個あっても、下流の計算は 1 回で済む
   - 木の写し・文字列の写しも並列配列。束縛は写しと比べ、変わったものだけを送る
   - 文字列は `fmt"HP $hp / $max"` で組み立てる。固定部分はコンパイル時に UTF-8 の i64 定数へ展開し、数値は桁を直接書く
+  - 文章の topic は `String` でも `Utf8Text` でも配れる (並びは同じ)。wasm の `String` は 1 文字ごとに 3 個のオブジェクトを作るので、300 字の文章が毎フレーム変わると GC の停止が 7 ms 前後になる。`Utf8Text` はバイト列のまま画面へ送り、長さによらず数個で済む (停止は最大 0.7 ms)。中身を UI 側で調べたり切ったりするときだけ `String` を使う (v0.13)
   - 結果: 数値と文字列の束縛が変わるだけのフレームは wasm の割り当てが **0 回** (I1 で計数して確認)、画面の組み立ては 1 要素あたり約 10 オブジェクト
 
 ## 17. ABI詳細 (v0.8: シグネチャ正本、A2)
@@ -595,19 +613,19 @@ class `0x80` 以上は知らなければ読み飛ばす。それ以外の未知 
 | Scala (境界のみ) | 2.13.18 | `solfege-ui-abi` 専用 (§3)。**Scala 3.11.0 で撤去** (上流 scala/scala3 PR #27630 で Scala.js 1.23 の wasm 注釈に対応済み、`needs-minor-release`) |
 | Scala Native | 0.5.13 | GC=boehm/none |
 | Scala.js | 1.23.x (1.23.0) | bare WasmModule。wasmでのtestはexperimentalなので単体テストはJVM/JS、統合テストはhost経由 |
-| テスト専用 | munit 1.3.7、munit-scalacheck 1.3.1、ScalaCheck | v0.11。JVM の単体・プロパティテストだけで使い、配布物には入らない (NOTICE 参照) |
+| テスト専用 | munit 1.3.7、munit-scalacheck 1.3.1、ScalaCheck。v0.13: fontTools 4.69.1 と uharfbuzz 0.57.0 (整形の答案と内蔵フォントを作るスクリプト)、stb_truetype v1.28 (描いた文字の比較相手) | 配布物には入らない (NOTICE 参照) |
 | GC (host) | bdwgc | Scala Native の GC (boehm) が使う。Linux は配布パッケージ libgc-dev、Windows は vcpkg の x64-windows-static-md |
 | UIリアクティブ | 自前最小コア (§16) | Airstream 17.2.0 は**不採用** (round4 C5 で bare WasmModule にリンク不可を確認)。設計は MIT 帰属のうえ参照可 |
 | wasmホスト | wasmtime v51.0.0 C API静的lib | **フルビルド (JIT可)** で確定 (N6)。C API で GC collector は選べない (A16)。Pulley ターゲットも同梱 (§10) |
 | 描画 | sokol @2d763a0 (2026-12-07) + sokol-shdc (sokol-tools-bin @4f5b279)、stb_image v2.34 (stb @2186693) | **v0.12**: シェーダは `scripts/shaders.sh` (Linux) が GLSL 430 / HLSL 5 / MSL へ変換し、できたヘッダを repo に入れる (ふだんのビルドに変換器は要らない。CI が元と一致するか確かめる)。Linux で変換した HLSL はソースのまま入り、Windows では起動時に OS 付属の d3dcompiler_47.dll がコンパイルする。stb_image は PNG だけを有効にする。書き出しの stb_image_write v1.19 は検査ランナーだけで使う。VulkanはexperimentalのためGLフォールバック維持。**v0.9: この版では `sg_update_image` / `sg_update_buffer` / `sg_append_buffer` と dynamic/stream usage が削除済み** (2026-10-04 の変更)。動的アトラスは staging buffer (`.usage = {.staging_buffer, .write_transient, .copy_src}`) へ `sg_write_buffer_transient` し、パスの外で `sg_copy_buffer_to_image` (dst.x/y + size で部分領域) を何回でも呼ぶ。同じ staging buffer への書き込みは、そのフレームで最初の copy より前に済ませる。D3D11 は copy 元が staging buffer に限られる。毎フレームの頂点は `.write_transient` バッファ。旧「1画像1フレーム1回」の制約は該当しなくなった |
-| レイアウト/テキスト | Yoga v3.0.2、HarfBuzz 15.1.0、FreeType 2.15.0 | 3 つとも実在・静的ビルド可を確認 (round5)。Yoga は `yoga/` サブディレクトリを直接 CMake する (最上位は googletest を取りに行く)。C++ ランタイムのため `-lstdc++` でリンク。measure は C shim 経由で Scala `CFuncPtr` を呼んでも C と同等 (round5 C11)。新版あり: Yoga v3.2.2、HarfBuzz 15.2.0 (四半期評価で検討) |
-| フォント | Noto Sans JP + M PLUS 1p (OFL-1.1) | サブセット化、RFNをCIで静的チェック |
+| レイアウト/テキスト | Yoga v3.0.2、HarfBuzz 15.1.0、FreeType 2.15.0 | 3 つとも実在・静的ビルド可を確認 (round5)。Yoga は `yoga/` サブディレクトリを直接 CMake する (最上位は googletest を取りに行く)。C++ ランタイムのため `-lstdc++` でリンク。measure は C shim 経由で Scala `CFuncPtr` を呼んでも C と同等 (round5 C11)。新版あり: Yoga v3.2.2、HarfBuzz 15.2.0 (四半期評価で検討)。**v0.13**: HarfBuzz と FreeType は CMake を使わず、要る部分だけを Scala Native のネイティブソースとして一緒にコンパイルする。HarfBuzz は `HB_LEAN` に可変フォントを戻した設定 (`slf_harfbuzz.h`)、FreeType は読み込み・自動ヒント・描画・SDF の 10 モジュールだけを登録する (`slf_freetype.h`)。どちらも zlib・libpng・C++ ランタイムに依存しない |
+| フォント | M PLUS 1p、Noto Sans JP (google/fonts @ba5b6e5、OFL-1.1) | v0.13: 配布物に入るのは内蔵フォント (M PLUS 1p Regular の ASCII と「…」、21 KB) だけ。検査と見本のフォントは `deps/fetch.py` が取得する。ゲームは好きな OFL フォントを `setFont` で渡す。RFN を CI で確かめる (§7) |
 
 **取得方法 (v0.11)**: `deps/lock` に名前・対象 OS・ハッシュ・取得元を 1 行ずつ書き、`deps/fetch.py` が照合しながら `deps/vendor/` に置く (配布物は SHA-256、ソースは commit)。`deps/vendor/` は repo に入れない。更新は四半期評価。
 
 ## 19. 実装構造
 
-- repoツリー (v0.12): `solfege-ir` / `solfege-ui` / `solfege-ui-abi` / `solfege-host` / `solfege-layout` / `solfege-gfx` / (I3) `solfege-text` / `solfege-game`、`examples/iN` (increment ごとの UI とランナー)、`examples/kit` (計測・検査の共通部品)、`examples/stage` (画面のない環境で sokol を動かす舞台と画素の比較)、`deps` (lock と取得スクリプト)、`scripts` (検査一式と ABI 検証)、`docs`、`prompts`、`.github/workflows`。`examples/i0a` は当時の構成のまま残した記録で、ルートのビルドには含めない
+- repoツリー (v0.13): `solfege-ir` / `solfege-ui` / `solfege-ui-abi` / `solfege-host` / `solfege-layout` / `solfege-gfx` / `solfege-text` / `solfege-game`、`examples/iN` (increment ごとの UI とランナー)、`examples/kit` (計測・検査の共通部品)、`examples/stage` (画面のない環境で sokol を動かす舞台、ゴールデン画像との比較、フレーム時間の計測)、`deps` (lock と取得スクリプト)、`scripts` (検査一式と ABI 検証)、`docs`、`prompts`、`.github/workflows`。`examples/i0a` は当時の構成のまま残した記録で、ルートのビルドには含めない
 - build.sbt骨格: ルート 1 つ。crossProject (JS / Native / JVM のうち要るもの)、WasmModule 設定。`solfege-ui-abi` (Scala 2.13) は Scala 3 側へ成果物として載せる。負例 (`irNegative / checkNegative`) は狙った理由で落ちることを検査する
 - FFI規約: C関数は @extern object に1ライブラリ1ファイル、Result変換は薄いラッパ
 - host初期化: Engine → Store+limiter → Module (.cwasm優先+SHA-256検証) → Linker (capability importのみ) → Instance → solfege_init
@@ -772,13 +790,30 @@ topicのu32 enum化、consumedビット、setConfig、reentrancy禁止+状態機
 | 描画の検査 | スモーク・ゴールデン・参照実装・検査の 4 段。JVM の偽の GPU | §12 |
 | シェーダと画像 | 変換済みのヘッダを repo に入れる。HLSL は実行時コンパイル。sokol-shdc は MIT (NOTICE の誤りを訂正) | §18 |
 
-## 21. 未決一覧 (v0.12時点)
+### 20.12 I3 の結果の対応表 (v0.13反映)
+
+- 結果: `docs/increments/2026-12-23-i3.md`、実装: `solfege-text`、`solfege-gfx` の文字用パイプライン、`examples/i3/`。SPEC §11 の I3 行はすべて合格
+
+| 項目 | 内容 | 反映先 |
+|---|---|---|
+| AA / SDF の境界 | 32 px で確定。基準 48 px・縁から 2 px の `bsdf`。痩せる字は 1 字ずつ判定して AA のまま使う | §7 |
+| SDF の生成 | 専用スレッド 1 本。届くまでは同じ大きさの AA で描く | §7 |
+| 整形・行分割・省略 | 用字系の分け方、フォントの選び方、キャッシュの単位、禁則の最小の組 | §7 |
+| 字形の板 | 1024 px の R8 を 16 枚まで。板 1 枚ずつ入れ替える | §7, §16 |
+| 諦めた後の画面 | 内蔵フォントで「UI unavailable (code N)」。番号の表 | §15.2, §15.3 |
+| フォントの登録 | `setFont`。壊れたファイルは断って前のものを使う | §7, §16 |
+| 組み込み方 | HarfBuzz と FreeType は要る部分だけを一緒にコンパイルする | §18 |
+| 文字の検査 | 既知答案・別実装 (stb_truetype) との比較・ゴールデン画像 | §12 |
+| 長い文章の topic | `Utf8Text` のまま配ると wasm の GC の停止が出ない | §12, §16 |
+
+## 21. 未決一覧 (v0.13時点)
 
 第3回精査 (v0.7対象) も完了 (返答: `docs/review/2026-12-13-claude-review-response-v0.7.md`、内部精査 round3: `docs/review/2026-12-13-vibe-review-round3.md`)。v0.8 で A1〜A20 と B決定を反映済み (§20.7)。v0.9 で第4回精査と第5回実測を反映 (§20.8)。残る未決:
 - **v0.9 で残る実測**: C8 (公証済み macOS での wasmtime 実行と entitlement、I0c)、C9 の GPU 実機 (Metal/D3D11/実 GPU の GL。round5 は Linux llvmpipe の CPU 側のみ)、C10 (正式な SDF 実装でのゴールデン、I3)、C13/C14 (実ゲームでのフレーム予算と Delivering の制約、I6)、Scala 3.11.0 公開後の境界モジュール撤去の確認
 - **v0.9 で残る設計判断**: 自前コアを予算内に収める数値特化 API の形 (v0.11 で確定、§16)、SDF 生成の方式 (I3)。epoch deadline の既定値は v0.10 で 20 ms に確定 (I0a)
 - **v0.10 で残る実測**: I0a は Linux x86_64 のみ。Windows x86_64 / macOS arm64 での I0a と、埋め込み .cwasm の SHA-256 検証、入力キューの coalesce、文字列転送は I1 以降
 - **v0.11 (I1) で閉じたもの**: Windows x86_64 での実行、文字列転送、.cwasm の SHA-256 照合と fallback、数値特化コアの形、循環 soak の CI、`recycleUi()`。**残るもの**: 入力キューの coalesce (I4 の入力ルーティングと一緒に作る)、.cwasm の exe への埋め込み (I6)、C9/C10/C13/C14、C8 (v1.1)、Scala 3.11.0 公開後の境界モジュール撤去
+- **v0.13 (I3) で閉じたもの**: C10 (AA / SDF の境界は 32 px)、SDF 生成の方式 (専用スレッド)。**残るもの**: 実物の GPU での文字の見え方 (CPU で動くドライバでしか確かめていない)
 - **v0.12 (I2) で残るもの**: C9 のうち実物の GPU での計測 (I2 は両 OS とも CPU で動くドライバ。ランナーの `--hardware` で実物を使える)、sRGB 形式のフレームバッファ、角丸のクリップと部分木単位の不透明度 (どちらも v2)
 - **B 群**: B1〜B6 すべて決定済み (docs/review/2026-12-13-b-items-decision.md)
 - **C 群**: C1〜C14。C1/C2/C4/C5/C12 は round4、C6/C11 と C9/C10 の一部は round5 で先行計測済み。残りは I0c (C8) → I2〜I6 で計測し `docs/increments/` へ
