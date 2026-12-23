@@ -1,0 +1,13 @@
+target/
+project/project/
+.bsp/
+.metals/
+.bloop/
+.vscode/
+.idea/
+# 依存の取得物とビルド成果物 (版とハッシュは deps/lock が正本)
+deps/vendor/
+# ランナーの一時出力
+out/
+__pycache__/
+*.pyc

@@ -271,7 +271,7 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 | `solfege_push_state` | (topic i32, version i32, a,b,c i64) | i32 | ≤24B のショートカット (begin+chunk+commit と等価、W5) |
 | `solfege_end_frame` | () | i32 | bit0=wantsNextFrame、bit1=snapshotComplete (A4) |
 
-- **set_config の key 表 (A11復元+追加)**: INSTANCE_GEN / SURFACE_W / SURFACE_H / SCALE_F32BITS / SEED / memoryLimitMiB / fuelPerFrame / epochIntervalMs / atlasBudgetBytes / fonts / locale / 各 §9 の上限
+- **set_config の key 表 (A11復元+追加)**: §17.2
 - **import (wasm→host、モジュール名 `solfege`) の正本**:
 
 | 名前 | 引数 | 戻り | 備考 |
@@ -286,8 +286,253 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 - 転送路 (v0.9 で確定): **(a) のみ**。(b)/(c) は削除 (§5.2)。host 実装は unchecked の C shim + バッファ。リアクティブ層は自前コア本線 (A9)、I0b (Airstream) は round4 C5 でリンク不可を確認済み
 - バッファ: フレーム単位、毎フレームreset、ドロップ禁止、溢れたらfullフラグ+全量スナップショット
 - ワイヤフォーマット (magic "SLFG" 等) は廃止 (v0.9)。(a) の正本はこの節の op 表
-- **数値の暫定表 (v0.10、I0a で割り当て、I1 で確定)**: ABI 版 0.1 (`0x00000001`)。set_config key: INSTANCE_GEN=1 / SURFACE_W=2 / SURFACE_H=3 / SCALE_F32BITS=4 / SEED=5 / memoryLimitMiB=6 / fuelPerFrame=7 / epochIntervalMs=8 (残りの key は I1 で追加)。op code: ADD=`0x01000001` / REMOVE=`0x01000002` / MOVE=`0x01000003`、SET_PROP=`0x02<<24 | state<<16 | propId`、SNAPSHOT_BEGIN=`0x7F000001` / SNAPSHOT_END=`0x7F000002`。入力 event kind: POINTER_DOWN=1 / POINTER_UP=2 / POINTER_MOVE=3 (残りは I1 で追加)。begin_frame flags bit0 = full snapshot 要求、end_frame 戻り bit0 = wantsNextFrame / bit1 = snapshotComplete
-- I0a/I0b の結果を受けて微調整する (構造は変えない)
+- **数値表 (v0.11、I1 で確定)**: 下の表が正本。コード側は `solfege-ir` の `Abi.scala` / `Props.scala` / `Values.scala` / `Event.scala` で、`AbiTableTest` が表とコードの一字一句の一致を検査する (書き直しは `sbt "irJVM/Test/runMain solfege.ir.updateSpecTables"`)
+- **版の規則 (v0.11)**: op・key・kind・propId・列挙値の**追加**は minor、意味の変更・削除・番号の再利用は major を上げる。host は自分より新しい minor の wasm を拒否する (N4)
+
+<!-- abi:version -->
+ABI 版 **1.0** (`solfege_abi_version` = `0x00010000`)。propId 62 個、topic は 0〜31
+<!-- /abi:version -->
+
+### 17.1 値の詰め方 (i64)
+
+| 型 | 詰め方 |
+|---|---|
+| Id | `instance_gen(16) \| slot_gen(16) \| index(32)` (上位から)。0 は「なし」。レイヤーのルートは index 0〜2・slot_gen 0 で、ADD なしで両側に存在する |
+| f32 | 下位 32bit に IEEE754 のビット列、上位は 0。NaN / Inf / 範囲外は拒否 |
+| f32×2 (xy, wh) | `x のビット列 \| y のビット列<<32` |
+| dim (長さ) | `f32 のビット列 \| 単位<<32`。auto は値 0 |
+| color | `0xRRGGBBAA` (下位 32bit)。premultiplied ではない |
+| NodeKey | 文字列は UTF-8 の FNV-1a64、整数はそのまま。0 は「キーなし」 |
+| topic の payload | リトルエンディアンのバイト列を 8 バイトずつ。i32/f32 = 4、i64/f64 = 8、bool = 1、文字列 = i32 のバイト数 + UTF-8、並び = i32 の件数 + 要素、直積型は宣言順 (`derives StateCodec`) |
+
+### 17.2 set_config の key
+
+<!-- abi:config -->
+| key | 値 | 内容 (i64) |
+|---|---|---|
+| INSTANCE_GEN | 1 | インスタンス世代 1〜65535 (Id の上位 16bit)。必須 |
+| SURFACE_W | 2 | UI サーフェスの幅 (論理ピクセル、整数) |
+| SURFACE_H | 3 | 同じく高さ |
+| SCALE_F32BITS | 4 | scaleFactor の f32 ビット列。v1 は常に 1.0 |
+| SEED | 5 | `rng` の種 |
+| MEMORY_LIMIT_MIB | 6 | GC ヒープの上限 (参考値。強制は StoreLimiter) |
+| FUEL_PER_FRAME | 7 | 1 フレームの命令数の上限。0 = fuel なし |
+| EPOCH_INTERVAL_MS | 8 | epoch の刻み |
+| ATLAS_BUDGET_BYTES | 9 | アトラスの VRAM 上限 |
+| LOCALE | 10 | 言語タグ (ASCII 8 文字まで) をリトルエンディアンで詰めた i64。例 `ja-JP` |
+| MAX_NODES | 16 | §9 の上限 |
+| MAX_DEPTH | 17 | 同上 |
+| MAX_PATCHES | 18 | 同上 (パッチ/フレーム) |
+| MAX_HOST_CALLS | 19 | 同上 (import 呼び出し/フレーム) |
+| MAX_EVENTS | 20 | 同上 (emit_event/フレーム) |
+| MAX_STRING_BYTES | 21 | 同上 (UTF-8 バイト) |
+| MAX_STATE_BYTES | 22 | 同上 (topic 1 件) |
+| INPUT_QUEUE_CAP | 23 | 同上 (件) |
+| FONT_BASE | `0x0100` | `0x0100 + fontId` (0〜255) に登録名の FNV-1a64 |
+| ATLAS_BASE | `0x0200` | `0x0200 + atlasId` (0〜255) に登録名の FNV-1a64 |
+<!-- /abi:config -->
+
+### 17.3 op
+
+1 フレームのバッチは空か、`DELTA_BEGIN` または `SNAPSHOT_BEGIN` で始まる。snapshot は `SNAPSHOT_BEGIN` → ADD (親が先) とその値 → `SNAPSHOT_END` の順で、1 フレームで完結する。文字列は `STR_BEGIN` の直後に必要な数の `STR_CHUNK` を続け、間に別の op を挟まない。
+
+<!-- abi:op -->
+| op | 値 | id | a | b |
+|---|---|---|---|---|
+| ADD | `0x01000001` | ノード | 親 Id | `index<<8 \| kind` |
+| REMOVE | `0x01000002` | ノード (子孫ごと消す) | 0 | 0 |
+| MOVE | `0x01000003` | ノード | 新しい親 Id | index (取り外した後の兄弟列での位置) |
+| SET_PROP | `0x02000000 \| state<<16 \| propId` | ノード | 値 (型ごとの詰め方は下) | bit0 = 既定値へ戻す (state 付きなら上書きを外す) |
+| STR_BEGIN | `0x03000001` | ノード | propId | UTF-8 のバイト数 |
+| STR_CHUNK | `0x03000002` | 続きの 8 バイト | 次の 8 バイト | 次の 8 バイト |
+| SET_SCROLL | `0x04000001` | ノード | xy (f32×2) | bit0 = なめらかに動かす |
+| SET_FOCUS | `0x04000002` | ノード (0 ならフォーカスを外す) | 0 | 0 |
+| CAPTURE | `0x04000003` | ノード | 1 = 捕捉 / 0 = 解放 | 0 |
+| SET_TRANSITION | `0x04000004` | ノード | propId (見た目系のみ) | `duration_ms<<8 \| easing`。0 で解除 |
+| SUBSCRIBE_LAYOUT | `0x04000005` | ノード | 1 = 購読 / 0 = 解除 | 0 |
+| SNAPSHOT_BEGIN | `0x7F000001` | 0 | フレーム番号 | ノード数 (レイヤーのルートを除く) |
+| SNAPSHOT_END | `0x7F000002` | 0 | フレーム番号 | 0 |
+| DELTA_BEGIN | `0x7F000003` | 0 | フレーム番号 | 0 |
+<!-- /abi:op -->
+
+class `0x80` 以上は知らなければ読み飛ばす。それ以外の未知 op・範囲外の値・不変条件違反は `InvalidPatch` で、host はそのインスタンスを作り直す (§15.3)。
+
+### 17.4 propId
+
+「見た目」は状態 (state) ごとの上書きと transition が使える。0〜255 のうち表に無い番号は未使用。
+
+<!-- abi:props -->
+| propId | 名前 | 値 | 付けられるノード | 分類 | 既定値 |
+|---|---|---|---|---|---|
+| 1 | Display | enum Display | すべて | レイアウト | Flex |
+| 2 | PositionType | enum Position | すべて | レイアウト | Relative |
+| 3 | FlexDirection | enum FlexDirection | Box | レイアウト | Column |
+| 4 | JustifyContent | enum Justify | Box | レイアウト | Start |
+| 5 | AlignItems | enum Align | Box | レイアウト | Stretch |
+| 6 | AlignSelf | enum Align | すべて | レイアウト | Auto |
+| 7 | AlignContent | enum Align | Box | レイアウト | Start |
+| 8 | FlexWrap | enum Wrap | Box | レイアウト | NoWrap |
+| 9 | FlexGrow | f32 0〜1000000 | すべて | レイアウト | 0 |
+| 10 | FlexShrink | f32 0〜1000000 | すべて | レイアウト | 0 |
+| 11 | FlexBasis | dim 0〜1000000、auto 可 | すべて | レイアウト | auto |
+| 12 | Width | dim 0〜1000000、auto 可 | すべて | レイアウト | auto |
+| 13 | Height | dim 0〜1000000、auto 可 | すべて | レイアウト | auto |
+| 14 | MinWidth | dim 0〜1000000、auto 可 | すべて | レイアウト | auto |
+| 15 | MinHeight | dim 0〜1000000、auto 可 | すべて | レイアウト | auto |
+| 16 | MaxWidth | dim 0〜1000000、auto 可 | すべて | レイアウト | auto |
+| 17 | MaxHeight | dim 0〜1000000、auto 可 | すべて | レイアウト | auto |
+| 18 | AspectRatio | f32 0〜10000 | すべて | レイアウト | 0 |
+| 19 | RowGap | dim 0〜1000000 | Box | レイアウト | 0 |
+| 20 | ColumnGap | dim 0〜1000000 | Box | レイアウト | 0 |
+| 21 | PaddingLeft | dim 0〜1000000 | すべて | レイアウト | 0 |
+| 22 | PaddingTop | dim 0〜1000000 | すべて | レイアウト | 0 |
+| 23 | PaddingRight | dim 0〜1000000 | すべて | レイアウト | 0 |
+| 24 | PaddingBottom | dim 0〜1000000 | すべて | レイアウト | 0 |
+| 25 | MarginLeft | dim ±1000000、auto 可 | すべて | レイアウト | 0 |
+| 26 | MarginTop | dim ±1000000、auto 可 | すべて | レイアウト | 0 |
+| 27 | MarginRight | dim ±1000000、auto 可 | すべて | レイアウト | 0 |
+| 28 | MarginBottom | dim ±1000000、auto 可 | すべて | レイアウト | 0 |
+| 29 | Left | dim ±1000000、auto 可 | すべて | レイアウト | auto |
+| 30 | Top | dim ±1000000、auto 可 | すべて | レイアウト | auto |
+| 31 | Right | dim ±1000000、auto 可 | すべて | レイアウト | auto |
+| 32 | Bottom | dim ±1000000、auto 可 | すべて | レイアウト | auto |
+| 33 | BorderWidth | f32 0〜1000 | すべて | レイアウト | 0 |
+| 34 | Overflow | enum Overflow | Box | レイアウト | Visible |
+| 40 | FontSize | f32 1〜512 | Text | テキスト | 16 |
+| 41 | FontId | int 0〜255 | Text | テキスト | 0 |
+| 42 | LineHeight | f32 0〜2048 | Text | テキスト | 0 |
+| 43 | TextAlign | enum TextAlign | Text | テキスト | Start |
+| 44 | TextWrap | enum TextWrap | Text | テキスト | Wrap |
+| 45 | MaxLines | int 0〜10000 | Text | テキスト | 0 |
+| 46 | TextOverflow | enum TextOverflow | Text | テキスト | Clip |
+| 47 | LetterSpacing | f32 -256〜256 | Text | テキスト | 0 |
+| 64 | BackgroundColor | color | Box | 見た目 (state 可) | `0x00000000` |
+| 65 | BorderColor | color | すべて | 見た目 (state 可) | `0x00000000` |
+| 66 | CornerRadius | f32 0〜4096 | すべて | 見た目 (state 可) | 0 |
+| 67 | Opacity | f32 0〜1 | すべて | 見た目 (state 可) | 1 |
+| 68 | TextColor | color | Text | 見た目 (state 可) | `0xFFFFFFFF` |
+| 69 | ImageTint | color | Image | 見た目 (state 可) | `0xFFFFFFFF` |
+| 72 | ImageAtlas | int 0〜255 | Image | レイアウト | 0 |
+| 73 | ImageSrcPos | vec2 0〜16384 | Image | レイアウト | (0, 0) |
+| 74 | ImageSrcSize | vec2 0〜16384 | Image | レイアウト | (0, 0) |
+| 128 | Focusable | bool | すべて | 操作 | false |
+| 129 | Disabled | bool | すべて | 操作 | false |
+| 130 | PointerEvents | enum PointerEvents | すべて | 操作 | Auto |
+| 131 | Modal | bool | Box | 操作 | false |
+| 132 | Key | i64 | すべて | 操作 | 0 |
+| 133 | Role | enum Role | すべて | 操作 | None |
+| 134 | AcceptsText | bool | すべて | 操作 | false |
+| 135 | ScrollAxis | enum ScrollAxis | Box | 操作 | None |
+| 136 | EventMask | int 0〜1048575 | すべて | 操作 | 0 |
+| 200 | TextContent | 文字列 (STR_BEGIN) | Text | テキスト | 空 |
+| 201 | Label | 文字列 (STR_BEGIN) | すべて | テキスト | 空 |
+<!-- /abi:props -->
+
+### 17.5 列挙と番号
+
+<!-- abi:enum -->
+| 型 | 値 |
+|---|---|
+| Display | Flex=0 / None=1 |
+| Position | Relative=0 / Absolute=1 |
+| FlexDirection | Column=0 / ColumnReverse=1 / Row=2 / RowReverse=3 |
+| Justify | Start=0 / Center=1 / End=2 / SpaceBetween=3 / SpaceAround=4 / SpaceEvenly=5 |
+| Align | Auto=0 / Start=1 / Center=2 / End=3 / Stretch=4 / Baseline=5 / SpaceBetween=6 / SpaceAround=7 / SpaceEvenly=8 |
+| Wrap | NoWrap=0 / Wrap=1 / WrapReverse=2 |
+| Overflow | Visible=0 / Hidden=1 |
+| ScrollAxis | None=0 / Vertical=1 / Horizontal=2 / Both=3 |
+| TextAlign | Start=0 / Center=1 / End=2 |
+| TextWrap | Wrap=0 / NoWrap=1 |
+| TextOverflow | Clip=0 / Ellipsis=1 |
+| PointerEvents | Auto=0 / None=1 |
+| Role | None=0 / Button=1 / Label=2 / Image=3 / List=4 / ListItem=5 / Dialog=6 / Checkbox=7 / Slider=8 / ProgressBar=9 / Tab=10 |
+| Easing | Linear=0 / EaseIn=1 / EaseOut=2 / EaseInOut=3 |
+| Layer | Base=0 / Popup=1 / Tooltip=2 |
+| NodeKind | Box=1 / Text=2 / Image=3 |
+| StyleState (state) | Normal=0 / Hover=1 / Active=2 / Focus=4 / Disabled=8 |
+| Dim の単位 | px=0 / percent=1 / auto=2 |
+| FocusReason | Pointer=0 / Tab=1 / Direction=2 / Program=3 |
+| ActionKind | Activate=1 / Cancel=2 |
+| InputSource | Pointer=0 / Keyboard=1 |
+| UiErrorSite | Signal=1 / Effect=2 / Handler=3 / View=4 / Runaway=5 / TextTooLong=6 / DuplicateKey=7 / StateDecode=8 |
+| Mods (ビット) | Shift=1 / Ctrl=2 / Alt=4 / Super=8 |
+<!-- /abi:enum -->
+
+キーコードは sokol_app / GLFW と同じ番号 (英数字は ASCII の大文字)。
+
+### 17.6 入力 event (`solfege_event`)
+
+<!-- abi:event -->
+| kind | 値 | target | a | b |
+|---|---|---|---|---|
+| POINTER_DOWN | 1 | ヒットしたノード | xy (f32×2) | `button \| buttons<<8 \| mods<<16 \| pointerId<<24 \| clickCount<<32` |
+| POINTER_UP | 2 | 同上 | xy (f32×2) | 同上 |
+| POINTER_MOVE | 3 | 同上 | xy (f32×2) | 同上 |
+| POINTER_ENTER | 4 | 入ったノード | xy (f32×2) | 同上 |
+| POINTER_LEAVE | 5 | 出たノード | xy (f32×2) | 同上 |
+| WHEEL | 6 | ヒットしたノード | 移動量 xy (論理ピクセル) | 位置 xy |
+| KEY_DOWN | 7 | フォーカス中のノード (無ければ 0) | `keycode \| repeat<<32` | mods |
+| KEY_UP | 8 | 同上 | keycode | mods |
+| CHAR | 9 | 同上 | codepoint | 0。**予約 (A20)。v1 の host は送らない** |
+| FOCUS | 10 | 得たノード | 理由 (FocusReason) | 0 |
+| BLUR | 11 | 失ったノード | 理由 (FocusReason) | 0 |
+| ACTION | 12 | 対象のノード | `action \| source<<8` | 位置 xy |
+| SCROLL | 13 | スクロールしたノード | オフセット xy (絶対値) | 端の位置 xy |
+| LAYOUT | 14 | 購読したノード | 矩形の左上 xy (サーフェス座標) | 矩形の大きさ wh |
+| RESIZE | 15 | 0 | サーフェスの大きさ wh | scaleFactor の f32 ビット列 |
+| APP_FOCUS | 16 | 0 | 1 = 得た / 0 = 失った | 0 |
+| QUEUE_OVERFLOW | 17 | 0 | 畳んだ件数 | 0 |
+| POINTER_CANCEL | 18 | 捕捉・押下中だったノード | xy (f32×2) | PointerDown と同じ |
+| LAYOUT_CONTENT | 19 | 購読したスクロール要素 | 中身の大きさ wh | 見えている範囲の大きさ wh |
+<!-- /abi:event -->
+
+`0x1000` 以上は将来のアプリ定義の入力用に空けてある (v1 の host は送らない)。UI は知らない kind を無視して 0 を返す。
+
+### 17.7 通知 (`emit_event`)
+
+<!-- abi:notice -->
+| kind | 値 | 内容 |
+|---|---|---|
+| UI_ERROR | `0x0001` | UI コードの例外や規約違反。id = ノード (無ければ 0)、a = `場所<<32 \| 通し番号` (場所は UiErrorSite)、b = 例外クラス名の FNV-1a64 |
+| FRAMEWORK_LAST | `0x0FFF` | ここまでフレームワーク予約 |
+| APP_BASE | `0x1000` | アプリ定義の通知はここから `0xFFFF` まで。id/a/b はアプリが決める |
+<!-- /abi:notice -->
+
+### 17.8 フラグと戻り値
+
+<!-- abi:flags -->
+| 場所 | 名前 | 値 | 意味 |
+|---|---|---|---|
+| solfege_set_config の戻り | OK | 0 | 受理 |
+| 同上 | UNKNOWN_KEY | 1 | 知らない key。host は無視して続ける (key の追加は minor) |
+| 同上 | INVALID_VALUE | 2 | 値が範囲外。host は InitFailed にする |
+| 同上 | AFTER_INIT | 3 | `solfege_init` の後 |
+| solfege_begin_frame の flags | FULL_SNAPSHOT | 1 | 全量 (snapshot) を要求 |
+| solfege_end_frame の戻り | WANTS_NEXT_FRAME | 1 | 次のフレームも呼んでほしい (Ticker など) |
+| 同上 | SNAPSHOT_COMPLETE | 2 | このフレームで全量を出し終えた |
+| solfege_event の戻り | CONSUMED | 1 | UI が使った |
+| solfege_state_* / push_state の戻り | OK | 0 | 受理 |
+| 同上 | INVALID | 1 | topic・長さ・手順が不正 |
+| 同上 | STALE_VERSION | 2 | 受理済みの版以前なので捨てた |
+| 同上 | NOT_SUBSCRIBED | 3 | 購読者がいないので捨てた |
+<!-- /abi:flags -->
+
+`solfege_init` は 0 が成功。`subscribe_state` は購読中の topic のビットマスクを返す (topic が範囲外なら変化なし)。`log_i64` は開発ビルドだけの import で、1 行を `0x534C4F47<<32 | バイト数` に続く 8 バイトずつの UTF-8 で送る。
+
+### 17.9 上限の既定値 (§9)
+
+<!-- abi:limits -->
+| 上限 | 既定値 | set_config key |
+|---|---|---|
+| MAX_NODES | 10000 | 16 |
+| MAX_DEPTH | 64 | 17 |
+| MAX_PATCHES | 20000 | 18 |
+| MAX_HOST_CALLS | 50000 | 19 |
+| MAX_EVENTS | 256 | 20 |
+| MAX_STRING_BYTES | 4096 | 21 |
+| MAX_STATE_BYTES | 4096 | 22 |
+| INPUT_QUEUE_CAP | 1024 | 23 |
+<!-- /abi:limits -->
 
 ## 18. 依存ライブラリ (ピン留め、2026-12-13、v0.9 で改訂)
 
