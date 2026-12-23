@@ -35,7 +35,8 @@ def entries():
 
 
 def download(url: str, digest: str, into: Path) -> Path:
-    path = into / url.rsplit("/", 1)[1]
+    url, _, name = url.partition("#")
+    path = into / (name or url.rsplit("/", 1)[1])
     sha = hashlib.sha256()
     with urllib.request.urlopen(url, timeout=120) as src, open(path, "wb") as dst:
         while block := src.read(1 << 20):
