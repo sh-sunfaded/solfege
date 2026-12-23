@@ -10,6 +10,7 @@
 #include "sokol_app.h"
 #include "sokol_glue.h"
 #include <stdio.h>
+#include <string.h>
 
 // SappInput.scala と同じ番号
 _Static_assert(SAPP_EVENTTYPE_KEY_DOWN == 1 && SAPP_EVENTTYPE_KEY_UP == 2 && SAPP_EVENTTYPE_MOUSE_DOWN == 4 &&
@@ -27,6 +28,9 @@ static int32_t g_problems;
 static void window_log(const char* tag, uint32_t level, uint32_t item, const char* msg, uint32_t line, const char* file, void* user) {
   (void)file; (void)user;
   if (level > 2) return; // 3 = info
+#if defined(__linux__)
+  if (item == SAPP_LOGITEM_LINUX_X11_QUERY_SYSTEM_DPI_FAILED && strcmp(tag, "sapp") == 0) return; // Xvfb など。96 dpi とみなされるだけ
+#endif
   g_problems++;
   fprintf(stderr, "[%s] level %u item %u line %u: %s\n", tag, level, item, line, msg ? msg : "");
 }
@@ -43,8 +47,10 @@ void window_run(const char* title, int32_t width, int32_t height, window_fn init
     .width = width, .height = height, .window_title = title, .logger.func = window_log});
 }
 
-// init の中で呼ぶ
-void window_open_gfx(void) { sg_setup(&(sg_desc){.environment = sglue_environment(), .logger.func = window_log}); }
+// init の中で呼ぶ。validate = 0 なら sokol の検査を切る (GPU の状態の問い合わせも減るので、遊ぶときは切る)
+void window_open_gfx(int32_t validate) {
+  sg_setup(&(sg_desc){.environment = sglue_environment(), .logger.func = window_log, .disable_validation = !validate});
+}
 // cleanup の中で呼ぶ
 void window_close_gfx(void) { if (sg_isvalid()) sg_shutdown(); }
 
