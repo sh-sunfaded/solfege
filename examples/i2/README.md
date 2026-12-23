@@ -26,7 +26,7 @@ scripts/run-i2.sh golden   # いまの出力をゴールデン画像として保
 Windows のゴールデン画像は CI で作る。検査に落ちると描いた画像がログに書かれるので、そこから取り込む (目で確かめてからコミットする):
 
 ```sh
-python3 -I scripts/images.py load <Windows の job のログ> examples/i2/golden
+python3 -I scripts/images.py load <Windows の job のログ> i2 examples/i2/golden
 ```
 
 ランナーを直接呼ぶ場合:

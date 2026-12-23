@@ -15,8 +15,7 @@ import solfege.stage.*
   *  - `--update` はいまの出力をゴールデン画像として保存する
   */
 object Main:
-  // ---- UI との約束 (examples/i2/ui の Main と同じ番号) ----
-  val scene = NumTopic(0, 2)
+  /** UI との約束 (examples/i2/ui の Main と同じ番号)。topic 0 は `Screen` が使う。 */
   val units = NumTopic(1, 60)
 
   val Width  = 640
@@ -78,23 +77,3 @@ object Pictures:
     val a = math.round(math.max(0.0, math.min(1.0, (31.0 - r) / 8.0)) * 255).toInt
     if a == 0 then 0x00ff0000 else 0xffffff00 | a
   }
-
-/** UI 1 つと、それを描く舞台。 */
-final class Screen(val stage: Stage, val ui: Solfege):
-  import Check.must
-  private val head = new Array[Long](2)
-
-  def show(scene: Int, stop: Boolean = false): Unit =
-    head(0) = scene.toLong
-    head(1) = if stop then 1L else 0L
-    must(ui.topics.put(Main.scene, head), "put")
-
-  /** 1 フレーム進めて描く。UI の計算の結果を返す (止まっていても、描くところまでは必ず行う)。 */
-  def frame(dtUs: Long = 16_667L)(body: => Unit = ()): Result[SolfegeError, FrameInfo] =
-    must(ui.beginFrame(dtUs), "beginFrame")
-    body
-    val r = ui.endFrame()
-    stage.pass()(must(ui.draw(stage.width, stage.height), "draw"))
-    stage.commit()
-    r
-  def ok(body: => Unit = ()): FrameInfo = must(frame()(body), "frame")
