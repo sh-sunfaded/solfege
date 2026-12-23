@@ -1,0 +1,64 @@
+描画: gl / llvmpipe (LLVM 20.1.2, 256 bits) (OpenGL 4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5)
+ゴールデン画像 examples/i5/golden/gl、許容: 成分の差 2、画素の 0.05%
+
+## フレックスボックスで並べた画面
+CHECK PASS flex: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS hud: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS talk: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS talk-end: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS 止まったら、UI も場面の組み立ても動かない
+
+## ウィジェット: マウス
+CHECK PASS settings: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS つまみは、ゲームが持つ音量 60 の所にある
+CHECK PASS 引くと、刻みに乗った値がゲームに届く (40)
+CHECK PASS 次のフレームで、つまみがゲームの値の所へ動く
+CHECK PASS 溝の外へ出ても、離すまで追いかける
+CHECK PASS 離した後は動かない
+CHECK PASS ゲームが値を変えると、つまみも動く
+CHECK PASS ゲームが認めなければ、つまみは動かない
+CHECK PASS チェックボックスは、文字を押しても入る
+CHECK PASS 既定と違うと「元に戻す」が押せるようになる
+CHECK PASS 「元に戻す」で、入る前の画面に戻る
+CHECK PASS settings-video: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS 全画面にしたいことがゲームに届く
+CHECK PASS settings-keys: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS dialog: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS 窓の外を押しても閉じない
+CHECK PASS 「はい」で、決めたことがゲームに届いて閉じる
+CHECK PASS マウス: sokol の検査と GPU のエラーが 0 件
+
+## ウィジェット: キーボード
+CHECK PASS つまみに移って右を 2 回で、2 刻み増える (60)
+CHECK PASS slider-focus: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS End で最大になる
+CHECK PASS 下で次のつまみへ移り、左右はそちらに効く
+CHECK PASS 上で戻って、Home で最小になる
+CHECK PASS 上でいちばん近い見出し「操作」へ移り、Enter で中身が切り替わる
+CHECK PASS 左 2 回で「音」へ戻し、Shift+Tab で「決定」へ回って Enter を押すと、窓が開く
+CHECK PASS Esc で、何も決めずに閉じる
+CHECK PASS 閉じると「決定」に戻るので、Enter 2 回で決められる
+CHECK PASS キーボード: sokol の検査と GPU のエラーが 0 件
+
+## UI の面の大きさを変える
+CHECK PASS settings-narrow: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS 幅に合わせて並び直す
+CHECK PASS settings-narrow-end: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS 戻すと、元と同じ画面になる
+
+## 位置を計算できない画面
+CHECK PASS そのフレームで理由が返る (レイアウトに失敗しました: availableHeight is indefinite so heightSizingMode must be SizingMode::MaxContent)
+CHECK PASS UI もゲームのフレームも続く (変化がなければ、計算し直しも知らせもしない)
+CHECK PASS 計算できる画面に替えると、元と同じに戻る
+CHECK PASS 画面と操作: sokol の検査と GPU のエラーが 0 件
+
+## でたらめな木: 差分を当て続けた画面 = 毎フレーム全量から作り直した画面
+CHECK PASS 種 5: 600 フレームとも、木も場面も同じ (場面は 509 通り、延べ 18456 ノード、差分は合わせて 117172 個)
+CHECK PASS 場面はよく変わっている
+
+## 設定の画面をでたらめに操作する: 差分を当て続けた画面 = 毎フレーム全量から作り直した画面
+CHECK PASS 種 5: 600 フレームとも、木も場面も同じ (場面は 402 通り、延べ 26900 ノード、差分は合わせて 4825 個)
+CHECK PASS 場面はよく変わっている
+CHECK PASS 差分と全量: sokol の検査と GPU のエラーが 0 件
+
+結果: 合格 46 / 不合格 0
