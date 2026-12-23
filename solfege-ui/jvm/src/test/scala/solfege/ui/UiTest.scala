@@ -269,6 +269,26 @@ class UiTest extends munit.FunSuite:
     }
   }
 
+  test("Esc は、いちばん内側で受けた 1 つだけに届く") {
+    var log = List.empty[String]
+    def note(s: String): Observer[Any] = _ => log = s :: log
+    val h = Harness {
+      box(
+        onCancel --> note("窓"),
+        box(onCancel --> note("中の板"), onClick --> note("押した"), text("a")),
+        box(onCancel.filter(_ => false) --> note("受けない"), text("b"))
+      )
+    }
+    h.frame()()
+    def cancel(t: String): (Boolean, List[String]) =
+      log = Nil
+      var used = false
+      h.frame() { used = h.send(Event.Action(h.find(t).fold(Id.none)(_.id), ActionKind.Cancel, InputSource.Keyboard, Vec2.zero)) }
+      (used, log.reverse)
+    assertEquals(cancel("a"), (true, List("中の板")))
+    assertEquals(cancel("b"), (true, List("窓")))
+  }
+
   test("イベント: capture → target → bubble、stopPropagation、passive、消費の判定") {
     var log = List.empty[String]
     def note(s: String): Observer[Any] = _ => log = s :: log
