@@ -1,0 +1,183 @@
+# Linux x64 (ubuntu-24.04)、コミット c13a637 の CI。SOLFEGE_PERF=report、SOLFEGE_DEADLINE=500
+7c27e17b158ca3842491d04623280d6a2971262ff4c325c9b9e57b95156a2bc2  6863880 バイト
+
+## モジュールの検査
+features: WasmFeatures(true,true,true,true,true)
+CHECK PASS 全機能を有効にした wasmtime で検証が通る
+CHECK PASS GC / exceptions / tail-call / function-references がどれも必須
+CHECK PASS wasm ≤1MB (490441 バイト)
+compile: 1695.56 ms
+
+## .cwasm (事前コンパイル)
+CHECK PASS SHA-256 が例題と一致する (SHA 命令あり・なしの両方)
+CHECK PASS 2 つの経路が同じ値になる
+6863880 バイト、SHA-256 3.93 ms (SHA 命令なしの経路 20.89 ms)
+load (SHA-256 照合込み)          p50 10.1632  p90 10.6742  p99 11.4055  p99.9 11.4055  最大 11.4055 ms  (n=20)
+CHECK PASS .cwasm の読み込み ≤20ms (p50、SHA-256 照合込み)
+  1 ビット化けた .cwasm → SHA-256 が一致しません
+CHECK PASS 1 ビット化けた .cwasm なら .wasm から作り直して動く
+  別物の SHA-256 → SHA-256 が一致しません
+CHECK PASS 別物の SHA-256 なら .wasm から作り直して動く
+  Engine の設定が違う .cwasm → 初期化に失敗しました: deserialize: Module was compiled without fuel support but it is enabled for the host
+CHECK PASS Engine の設定が違う .cwasm なら .wasm から作り直して動く
+  下限 CPU 向け .cwasm 6863880 バイト → Precompiled
+CHECK PASS 下限の CPU に合わせた .cwasm も読めて動く
+
+## 受け付けないモジュール
+  solfege 以外の import: Left(初期化に失敗しました: unknown import: `env::foo` has not been defined)
+CHECK PASS solfege 以外の import は InitFailed
+  版違い: Left(ABI 版が合いません (host 1.0 / UI 2.0))
+CHECK PASS major の違いは AbiMismatch
+
+## 往復の基本
+CHECK PASS 最初のフレームは full snapshot (8 パッチ、Vector(idle))
+CHECK PASS 変化のないフレームは wasm を呼ばない
+HUD 表示: 648 パッチ、ノード 102
+CHECK PASS HUD の文字列が値どおり
+HUD 全更新: 121 パッチ、変わったノード 100
+CHECK PASS HUD の 100 ノードすべてが 1 フレームで更新される
+CHECK PASS 差分適用の結果 = 全置換の結果
+CHECK PASS 停止も報告もない
+
+## 一覧の並べ替え (キー付き)
+CHECK PASS 400 フレームの追加・削除・並べ替え・値の変更がすべて反映される (最後は 280 件)
+CHECK PASS 途中のどこで全量を取り直しても同じ木になる
+CHECK PASS 停止しない
+
+## 入力の往復
+  クリック後: Vector(tick 0 total 1, 開いた 0, 1)
+CHECK PASS クリックが UI の状態を変え、結果が差分で戻る
+CHECK PASS 知らない宛先は消費しない
+  solfege_event の往復: 421 ns/回 (1000000 回の平均、符号化と計時を含む)
+CHECK PASS スカラー往復 ≤2µs/回
+
+## 故障の分類と復旧
+  無限ループ                        検出まで 19.13 ms、復旧 2.21 ms: UI が停止しました (INTERRUPT): error while executing at wasm backtrace:
+CHECK PASS 無限ループ → WasmTrap(10)
+CHECK PASS 無限ループ: 作り直して同じ画面に戻る
+CHECK PASS 無限ループ: 復旧 ≤50ms
+  無制限の確保                       検出まで 12.44 ms、復旧 4.41 ms: UI が停止しました (EngineError): error while executing at wasm backtrace:
+CHECK PASS 無制限の確保 → EngineError
+CHECK PASS 無制限の確保: 作り直して同じ画面に戻る
+CHECK PASS 無制限の確保: 復旧 ≤50ms
+  無制限の確保 (deadline 5 秒)        検出まで 12.20 ms、復旧 4.19 ms: UI が停止しました (EngineError): error while executing at wasm backtrace:
+CHECK PASS 無制限の確保 (deadline 5 秒) → EngineError
+CHECK PASS 無制限の確保 (deadline 5 秒): 作り直して同じ画面に戻る
+CHECK PASS 無制限の確保 (deadline 5 秒): 復旧 ≤50ms
+  深い再帰                         検出まで 0.18 ms、復旧 1.50 ms: UI が停止しました (STACK_OVERFLOW): error while executing at wasm backtrace:
+CHECK PASS 深い再帰 → WasmTrap(0)
+CHECK PASS 深い再帰: 作り直して同じ画面に戻る
+CHECK PASS 深い再帰: 復旧 ≤50ms
+  emit_event 1000 件            検出まで 0.04 ms、復旧 1.42 ms: UI が停止しました (HostLimit): error while executing at wasm backtrace:
+CHECK PASS emit_event 1000 件 → HostLimit
+CHECK PASS emit_event 1000 件: 作り直して同じ画面に戻る
+CHECK PASS emit_event 1000 件: 復旧 ≤50ms
+  host 呼び出し 60,000 回           検出まで 0.37 ms、復旧 1.42 ms: UI が停止しました (HostLimit): error while executing at wasm backtrace:
+CHECK PASS host 呼び出し 60,000 回 → HostLimit
+CHECK PASS host 呼び出し 60,000 回: 作り直して同じ画面に戻る
+CHECK PASS host 呼び出し 60,000 回: 復旧 ≤50ms
+  配列の範囲外                       検出まで 0.04 ms、復旧 1.40 ms: UI が停止しました (ARRAY_OUT_OF_BOUNDS): error while executing at wasm backtrace:
+CHECK PASS 配列の範囲外 → WasmTrap(14)
+CHECK PASS 配列の範囲外: 作り直して同じ画面に戻る
+CHECK PASS 配列の範囲外: 復旧 ≤50ms
+  無限ループ (fuel だけで止める)          検出まで 0.28 ms、復旧 1.64 ms: UI が停止しました (OUT_OF_FUEL): error while executing at wasm backtrace:
+CHECK PASS 無限ループ (fuel だけで止める) → WasmTrap(11)
+CHECK PASS 無限ループ (fuel だけで止める): 作り直して同じ画面に戻る
+CHECK PASS 無限ループ (fuel だけで止める): 復旧 ≤50ms
+  effect の例外: Vector((Effect,8447052782873383539))
+CHECK PASS effect の例外は報告だけして動き続ける
+CHECK PASS emit_event は上限の 256 件まで届く
+  view の例外: UI が停止しました (ScalaException): error while executing at wasm b (残り 2) / UI が停止しました (ScalaException): error while executing at wasm b (残り 1) / UI が停止しました (ScalaException): error while executing at wasm b (残り 0) / UI を再起動できませんでした: UI が停止しました (ScalaException): error while ex (残り 0)
+CHECK PASS view の例外 → ScalaException
+CHECK PASS 0 / 1 / 5 秒の間隔で 3 回試して諦める (6.0 秒)
+CHECK PASS 諦めた後もフレームは回る
+
+## recycleUi (計画的な作り直し)
+recycleUi + 描き直し             p50 1.3839  p90 1.5268  p99 2.8026  p99.9 14.2002  最大 14.2002 ms  (n=500)
+  RSS 743 MiB (200 回目からの増分 +0.01%)
+CHECK PASS 作り直しを繰り返してもメモリが増え続けない
+CHECK PASS 500 回作り直しても同じ画面に戻り、再起動の回数には数えない
+
+## 決定性 (fuel あり、仮想時計)
+  木のハッシュ c139fc681b6d001d、命令数 最小 2299 / 最大 1779790
+CHECK PASS 同じ入力なら 300 フレームの木も消費命令数も完全に一致する
+
+## 開発ビルド (fastLink)
+  1 行のログ: [solfege] Effect: java.lang.IllegalStateException: effect の例外
+CHECK PASS 開発ビルドでは例外の文面が log_i64 で届く
+
+結果: 合格 57 / 不合格 0
+CHECK PASS 事前コンパイル済みの .cwasm で動かす
+
+## HUD: 値だけ毎フレーム変わる (81 パッチ/フレーム、ノード 102)
+合計 (begin〜end)               p50 0.0215  p90 0.0318  p99 0.0397  p99.9 0.2224  最大 0.4745 ms  (n=10000)
+  wasm の計算                   p50 0.0194  p90 0.0287  p99 0.0346  p99.9 0.0444  最大 0.2206 ms  (n=10000)
+  検証と木への適用                   p50 0.0018  p90 0.0028  p99 0.0040  p99.9 0.1939  最大 0.2645 ms  (n=10000)
+CHECK PASS HUD: 値だけ毎フレーム変わる: 停止なし
+
+## HUD: 100 ノードすべてが毎フレーム変わる (121 パッチ/フレーム、ノード 102)
+合計 (begin〜end)               p50 0.0285  p90 0.0296  p99 0.0415  p99.9 0.2368  最大 0.3659 ms  (n=10000)
+  wasm の計算                   p50 0.0259  p90 0.0266  p99 0.0377  p99.9 0.0448  最大 0.2447 ms  (n=10000)
+  検証と木への適用                   p50 0.0023  p90 0.0028  p99 0.0041  p99.9 0.2072  最大 0.3316 ms  (n=10000)
+CHECK PASS HUD: 100 ノードすべてが毎フレーム変わる: 停止なし
+CHECK PASS HUD 100 ノード更新: wasm の計算 ≤0.2ms (p99 0.038 ms)
+CHECK PASS HUD 100 ノード更新: 適用 ≤0.1ms (p99 0.004 ms)
+
+## route (a): 全量の再送 (1506 パッチ/フレーム、ノード 402)
+合計 (begin〜end)               p50 0.2770  p90 0.3279  p99 0.4148  p99.9 1.1476  最大 3.0548 ms  (n=10000)
+  wasm の計算                   p50 0.0418  p90 0.0448  p99 0.0619  p99.9 0.1472  最大 0.3159 ms  (n=10000)
+  検証と木への適用                   p50 0.2341  p90 0.2840  p99 0.3615  p99.9 1.0750  最大 2.9954 ms  (n=10000)
+CHECK PASS route (a): 全量の再送: 停止なし
+
+## 1000 個の値の更新 (計算 + 転送 + 適用) (1001 パッチ/フレーム、ノード 402)
+合計 (begin〜end)               p50 0.3479  p90 0.3677  p99 0.5858  p99.9 0.7006  最大 1.2779 ms  (n=10000)
+  wasm の計算                   p50 0.3306  p90 0.3486  p99 0.4277  p99.9 0.6124  最大 0.7255 ms  (n=10000)
+  検証と木への適用                   p50 0.0164  p90 0.0180  p99 0.2498  p99.9 0.3247  最大 0.8809 ms  (n=10000)
+CHECK PASS 1000 個の値の更新 (計算 + 転送 + 適用): 停止なし
+  1000 パッチ換算の内訳 (p50): 転送 0.028 ms、値の更新の検証と適用 0.016 ms、木の作り直しの検証と適用 0.155 ms
+CHECK PASS route (a) の転送 1000 パッチ ≤0.15ms (実際の op 表、p50 0.028 ms)
+CHECK PASS 値の更新なら検証と木への適用を足しても ≤0.15ms (p50 0.044 ms)
+
+## 画面を開く (一覧の行を 1 フレームで組み立てる。1 行 3 ノード)
+10 行 (30 ノード) 初回             p50 0.4620  p90 0.5305  p99 0.6932  p99.9 0.6932  最大 0.6932 ms  (n=30)
+10 行 (30 ノード) 2 回目           p50 0.3599  p90 0.3905  p99 0.6281  p99.9 0.6281  最大 0.6281 ms  (n=30)
+70 行 (210 ノード) 初回            p50 1.0571  p90 1.2564  p99 1.3793  p99.9 1.3793  最大 1.3793 ms  (n=30)
+70 行 (210 ノード) 2 回目          p50 1.1017  p90 1.3534  p99 1.3868  p99.9 1.3868  最大 1.3868 ms  (n=30)
+140 行 (420 ノード) 初回           p50 2.2005  p90 2.3346  p99 2.4522  p99.9 2.4522  最大 2.4522 ms  (n=30)
+140 行 (420 ノード) 2 回目         p50 2.1783  p90 2.2877  p99 2.3292  p99.9 2.3292  最大 2.3292 ms  (n=30)
+280 行 (840 ノード) 初回           p50 4.0276  p90 4.2117  p99 4.3772  p99.9 4.3772  最大 4.3772 ms  (n=30)
+280 行 (840 ノード) 2 回目         p50 3.6576  p90 3.8004  p99 3.9154  p99.9 3.9154  最大 3.9154 ms  (n=30)
+
+結果: 合格 9 / 不合格 0
+CHECK PASS 事前コンパイル済みの .cwasm で動かす
+
+## 循環 soak: 画面の入れ替え・購読の付け外し・イベント往復 200000 フレーム (GC ヒープ上限 32 MiB)
+  40000 フレーム: RSS 42060 KiB
+  80000 フレーム: RSS 42060 KiB
+  120000 フレーム: RSS 42060 KiB
+  160000 フレーム: RSS 42060 KiB
+  200000 フレーム: RSS 42060 KiB
+1 フレーム                       p50 0.0161  p90 0.0525  p99 0.5110  p99.9 2.5095  最大 5.1875 ms  (n=200000)
+  10.3 秒、33 パッチ/フレーム、消費された入力 200000、RSS 増分 (10% 時点→終了) +0.00%
+  最後の表示: tick 200000 total 200000
+CHECK PASS 200000 フレームを StoreLimiter 32 MiB の下で停止なしに回せる (循環のごみが溜まらない)
+CHECK PASS UI の例外報告なし 
+CHECK PASS RSS 増分 ±5% 以内 (+0.00%)
+CHECK PASS すべてのクリックが届く
+CHECK PASS 最後の木 = 全量の取り直し
+
+結果: 合格 6 / 不合格 0
+
+## 入力 fuzz: 20000 フレーム (seed 1)
+CHECK PASS 事前コンパイル済みの .cwasm で動かす
+  送った入力 69993、形式の正しかったもの 36786、UI の報告 1000 件以上
+CHECK PASS 停止・不正パッチ・不変条件違反なし
+
+結果: 合格 2 / 不合格 0
+
+## 入力 fuzz: 20000 フレーム (seed 2)
+CHECK PASS 事前コンパイル済みの .cwasm で動かす
+  送った入力 70203、形式の正しかったもの 36890、UI の報告 1000 件以上
+CHECK PASS 停止・不正パッチ・不変条件違反なし
+
+結果: 合格 2 / 不合格 0

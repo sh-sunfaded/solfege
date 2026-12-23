@@ -1,0 +1,250 @@
+package solfege.ir
+
+import org.scalacheck.Gen
+import org.scalacheck.Prop.forAll
+
+/** 保持型ツリーと差分のテストで使う小道具。 */
+object TreeKit:
+  /** 宣言的ツリーの full snapshot を op 列にする。 */
+  def snapshot(gen: Int, frame: Long, base: Vector[Node], out: PatchBuffer): Unit =
+    val body = TreeDiff.children(Id.layer(gen, Layer.Base), Vector.empty, base)
+    PatchCodec.encode(Patch.SnapshotBegin(frame, count(base)), out)
+    PatchCodec.encodeAll(body, out)
+    PatchCodec.encode(Patch.SnapshotEnd(frame), out)
+  def count(ns: Vector[Node]): Int = ns.map(n => 1 + count(n.children)).sum
+  def delta(gen: Int, frame: Long, old: Vector[Node], next: Vector[Node], out: PatchBuffer): Unit =
+    PatchCodec.encode(Patch.DeltaBegin(frame), out)
+    PatchCodec.encodeAll(TreeDiff.children(Id.layer(gen, Layer.Base), old, next), out)
+  def treeOf(gen: Int, base: Vector[Node]): RetainedTree =
+    val t = RetainedTree()
+    t.expectInstance(gen)
+    val b = new PatchBuffer
+    snapshot(gen, 1, base, b)
+    val e = t.apply(b, 1)
+    require(e == PatchError.Ok, PatchError.describe(e))
+    t
+
+class RetainedTreeTest extends munit.ScalaCheckSuite:
+  import TreeKit.*
+  override def scalaCheckTestParameters = super.scalaCheckTestParameters.withMinSuccessfulTests(400)
+
+  private def id(i: Int, slot: Int = 1, gen: Int = 1): Id = Id.make(gen, slot, i)
+  private val base = Id.layer(1, Layer.Base)
+
+  /** 空の木 (snapshot 済み) に差分を当てる。 */
+  private def fresh(): RetainedTree = treeOf(1, Vector.empty)
+  private def run(t: RetainedTree, frame: Long, ps: Patch*): Int =
+    val b = new PatchBuffer
+    PatchCodec.encode(Patch.DeltaBegin(frame), b)
+    PatchCodec.encodeAll(ps, b)
+    t.apply(b, frame)
+
+  property("差分適用 = 全置換 (冪等性。宣言的ツリーの差分)") {
+    val pair = for { a <- Gens.forest(1, 14); b <- Gens.forest(1, 14); c <- Gens.forest(1, 14) } yield (a, b, c)
+    forAll(pair) { (a, b, c) =>
+      val t = treeOf(1, a)
+      val buf = new PatchBuffer
+      delta(1, 2, a, b, buf)
+      assertEquals(PatchError.describe(t.apply(buf, 2)), "ok")
+      assertEquals(t.checkInvariants(), Nil)
+      assertEquals(t.dump(), treeOf(1, b).dump())
+      buf.clear()
+      delta(1, 3, b, c, buf)
+      assertEquals(PatchError.describe(t.apply(buf, 3)), "ok")
+      assertEquals(t.dump(), treeOf(1, c).dump())
+      // 同じ木どうしの差分は空
+      assertEquals(TreeDiff.children(base, c, c), Vector.empty)
+      // もう一度 full snapshot で置き換えても同じ
+      buf.clear()
+      snapshot(1, 4, c, buf)
+      assertEquals(t.apply(buf, 4), PatchError.Ok)
+      assertEquals(t.dump(), treeOf(1, c).dump())
+      assertEquals(t.checkInvariants(), Nil)
+    }
+  }
+
+  test("構造の検査: 重複・親なし・範囲外・循環・ルート・子を持てない種類") {
+    val t = fresh()
+    assertEquals(run(t, 2, Patch.Add(id(3), base, 0, NodeKind.Box), Patch.Add(id(4), id(3), 0, NodeKind.Box),
+      Patch.Add(id(5), id(4), 0, NodeKind.Text)), PatchError.Ok)
+    def expect(code: Int, ps: Patch*): Unit =
+      val u = fresh()
+      assertEquals(run(u, 2, Patch.Add(id(3), base, 0, NodeKind.Box), Patch.Add(id(4), id(3), 0, NodeKind.Box),
+        Patch.Add(id(5), id(4), 0, NodeKind.Text)), PatchError.Ok)
+      assertEquals(PatchError.describe(run(u, 3, ps*)), PatchError.describe(code))
+      assertEquals(u.checkInvariants(), Nil)
+    expect(PatchError.DuplicateId, Patch.Add(id(3), base, 0, NodeKind.Box))
+    expect(PatchError.DuplicateId, Patch.Add(id(3, slot = 2), base, 0, NodeKind.Box)) // 番号の使い回しは REMOVE の後
+    expect(PatchError.BadParent, Patch.Add(id(6), id(99), 0, NodeKind.Box))
+    expect(PatchError.BadParent, Patch.Add(id(6), id(5), 0, NodeKind.Box)) // Text は子を持てない
+    expect(PatchError.BadIndex, Patch.Add(id(6), id(3), 2, NodeKind.Box))
+    expect(PatchError.WrongInstance, Patch.Add(id(6, gen = 2), id(3), 0, NodeKind.Box))
+    expect(PatchError.WrongInstance, Patch.Remove(id(3, gen = 2)))
+    expect(PatchError.UnknownId, Patch.Remove(id(3, slot = 9)))
+    expect(PatchError.UnknownId, Patch.set(id(77), Props.Width, Dim.px(1f)))
+    expect(PatchError.Cycle, Patch.Move(id(3), id(4), 0))
+    expect(PatchError.Cycle, Patch.Move(id(3), id(3), 0))
+    expect(PatchError.BadIndex, Patch.Move(id(4), id(3), 1)) // 取り外した後の兄弟数で数える
+    expect(PatchError.FixedRoot, Patch.Remove(base))
+    expect(PatchError.FixedRoot, Patch.set(base, Props.Width, Dim.px(1f)))
+    expect(PatchError.FixedRoot, Patch.Add(id(1), base, 0, NodeKind.Box))
+    expect(PatchError.WrongKind, Patch.set(id(3), Props.FontSize, 12f))
+    expect(PatchError.WrongKind, Patch.text(id(3), Props.TextContent, "x"))
+    expect(PatchError.UnknownId, Patch.SetFocus(id(77)))
+  }
+
+  test("REMOVE は子孫ごと消え、番号は次の世代で使い回せる") {
+    val t = fresh()
+    assertEquals(run(t, 2, Patch.Add(id(3), base, 0, NodeKind.Box), Patch.Add(id(4), id(3), 0, NodeKind.Box)), 0)
+    assertEquals(run(t, 3, Patch.Remove(id(3)), Patch.Add(id(4, slot = 2), base, 0, NodeKind.Box)), 0)
+    assertEquals(t.nodeCount, 1)
+    assert(!t.contains(id(4)))
+    assert(t.contains(id(4, slot = 2)))
+    assertEquals(run(t, 4, Patch.set(id(4), Props.Width, Dim.px(1f))), PatchError.UnknownId)
+    assertEquals(t.checkInvariants(), Nil)
+  }
+
+  test("上限: ノード数と深さ") {
+    val t = RetainedTree(Limits(maxNodes = 5, maxDepth = 3))
+    t.expectInstance(1)
+    val b = new PatchBuffer
+    snapshot(1, 1, Vector.empty, b)
+    assertEquals(t.apply(b, 1), 0)
+    assertEquals(run(t, 2, Patch.Add(id(3), base, 0, NodeKind.Box), Patch.Add(id(4), id(3), 0, NodeKind.Box),
+      Patch.Add(id(5), id(4), 0, NodeKind.Box)), 0)
+    assertEquals(t.find(id(5)).depth, 3)
+    val u = t.dump()
+    assertEquals(run(t, 3, Patch.Add(id(6), id(5), 0, NodeKind.Box)), PatchError.TooDeep)
+    assertEquals(t.dump(), u)
+    val v = RetainedTree(Limits(maxNodes = 2))
+    v.expectInstance(1)
+    b.clear()
+    snapshot(1, 1, Vector.empty, b)
+    assertEquals(v.apply(b, 1), 0)
+    assertEquals(run(v, 2, Patch.Add(id(3), base, 0, NodeKind.Box), Patch.Add(id(4), base, 0, NodeKind.Box),
+      Patch.Add(id(2 + 3), base, 0, NodeKind.Box)), PatchError.TooManyNodes)
+  }
+
+  test("バッチの決まり: 先頭の制御 op・フレーム番号・snapshot の過不足") {
+    val t = RetainedTree()
+    t.expectInstance(1)
+    val b = new PatchBuffer
+    PatchCodec.encode(Patch.DeltaBegin(1), b)
+    assertEquals(t.apply(b, 1), PatchError.SnapshotOrder) // 最初は full snapshot が必要
+    b.clear()
+    snapshot(1, 1, Vector(Node.Box(id(3), Vector.empty)), b)
+    assertEquals(t.apply(b, 2), PatchError.FrameMismatch)
+    assertEquals(t.apply(b, 1), PatchError.Ok)
+    assertEquals(t.nodeCount, 1)
+    b.clear()
+    PatchCodec.encode(Patch.Remove(id(3)), b)
+    assertEquals(t.apply(b, 3), PatchError.SnapshotOrder) // 制御 op なしのバッチ
+    // 一度エラーになったら full snapshot まで差分を受け付けない
+    assertEquals(run(t, 4), PatchError.SnapshotOrder)
+    b.clear()
+    PatchCodec.encode(Patch.SnapshotBegin(5, 2), b)
+    PatchCodec.encode(Patch.Add(id(3), base, 0, NodeKind.Box), b)
+    PatchCodec.encode(Patch.SnapshotEnd(5), b)
+    assertEquals(t.apply(b, 5), PatchError.SnapshotOrder) // ノード数が宣言と違う
+    b.clear()
+    PatchCodec.encode(Patch.SnapshotBegin(6, 1), b)
+    PatchCodec.encode(Patch.Add(id(3), base, 0, NodeKind.Box), b)
+    assertEquals(t.apply(b, 6), PatchError.Truncated)
+    b.clear()
+    assertEquals(t.apply(b, 7), PatchError.Ok) // 空のバッチは何もしない
+  }
+
+  test("状態の上書きと解除、優先順 (normal < focus < hover < active < disabled)") {
+    val t = fresh()
+    val n = id(3)
+    def c(v: Int): Color = Color.rgba(v)
+    assertEquals(run(t, 2, Patch.Add(n, base, 0, NodeKind.Box), Patch.set(n, Props.BackgroundColor, c(1)),
+      Patch.setIn(n, Props.BackgroundColor, StyleState.Hover, c(2)),
+      Patch.setIn(n, Props.BackgroundColor, StyleState.Focus, c(3)),
+      Patch.setIn(n, Props.BackgroundColor, StyleState.Active, c(4))), 0)
+    val node = t.find(n)
+    val hover = 1 << StyleState.column(StyleState.Hover.code)
+    val focus = 1 << StyleState.column(StyleState.Focus.code)
+    val active = 1 << StyleState.column(StyleState.Active.code)
+    val disabled = 1 << StyleState.column(StyleState.Disabled.code)
+    assertEquals(node.resolved(Props.BackgroundColor, 0), 1L)
+    assertEquals(node.resolved(Props.BackgroundColor, focus), 3L)
+    assertEquals(node.resolved(Props.BackgroundColor, focus | hover), 2L)
+    assertEquals(node.resolved(Props.BackgroundColor, focus | hover | active), 4L)
+    assertEquals(node.resolved(Props.BackgroundColor, disabled), 1L)
+    assertEquals(run(t, 3, Patch.unsetIn(n, Props.BackgroundColor, StyleState.Hover)), 0)
+    assertEquals(node.resolved(Props.BackgroundColor, hover), 1L)
+    assertEquals(run(t, 4, Patch.unset(n, Props.BackgroundColor)), 0)
+    assertEquals(node.get(Props.BackgroundColor), Color.Transparent)
+    assert(!node.isSet(Props.BackgroundColor))
+  }
+
+  test("snapshot の引き継ぎ: 同じ Id か安定キーの一致するノードだけが状態を保つ (V7)") {
+    def tree(gen: Int, slot: Int): Vector[Node] =
+      val keyed = Style.empty.set(Props.Key, NodeKey.of("list"))
+      val row = Style.empty.set(Props.Key, NodeKey.of(1L))
+      Vector(
+        Node.Box(id(3, slot, gen), Vector(Node.Box(id(4, slot, gen), Vector.empty, row)), keyed),
+        Node.Box(id(5, slot, gen), Vector(Node.Box(id(6, slot, gen), Vector.empty, row))),
+        Node.Box(id(7, slot, gen), Vector.empty)
+      )
+    val t = treeOf(1, tree(1, 1))
+    Seq(3 -> 10f, 4 -> 20f, 6 -> 30f, 7 -> 40f).foreach((i, y) => t.find(id(i)).scrollY = y)
+    var seen = Map.empty[Int, Id]
+    t.setListener(new TreeListener:
+      def nodeAdded(n: TreeNode, index: Int): Unit = ()
+      def nodeRemoving(n: TreeNode): Unit = ()
+      def nodeMoved(n: TreeNode, from: TreeNode, index: Int): Unit = ()
+      def propChanged(n: TreeNode, propId: Int): Unit = ()
+      def textChanged(n: TreeNode): Unit = ()
+      def snapshotApplied(): Unit = seen = Seq(3, 4, 6, 7).map(i => i -> t.remap(id(i))).toMap)
+    // 別インスタンス (世代 2) の snapshot: キーのあるノードだけ対応が付く
+    t.expectInstance(2)
+    val b = new PatchBuffer
+    snapshot(2, 9, tree(2, 8), b)
+    assertEquals(t.apply(b, 9), 0)
+    assertEquals(seen, Map(3 -> id(3, 8, 2), 4 -> id(4, 8, 2), 6 -> id(6, 8, 2), 7 -> Id.none))
+    assertEquals(t.find(id(3, 8, 2)).scrollY, 10f)
+    assertEquals(t.find(id(4, 8, 2)).scrollY, 20f)
+    assertEquals(t.find(id(6, 8, 2)).scrollY, 30f)
+    assertEquals(t.find(id(7, 8, 2)).scrollY, 0f)
+    // 同じインスタンスの再同期: Id が同じなのでキーなしでも残る
+    t.find(id(7, 8, 2)).scrollY = 5f
+    b.clear()
+    snapshot(2, 10, tree(2, 8), b)
+    assertEquals(t.apply(b, 10), 0)
+    assertEquals(t.find(id(7, 8, 2)).scrollY, 5f)
+  }
+
+  test("host への要求は順番どおり取り出せ、失敗したバッチの分は残らない") {
+    val t = fresh()
+    assertEquals(run(t, 2, Patch.Add(id(3), base, 0, NodeKind.Box), Patch.SetScroll(id(3), 1f, 2f, true),
+      Patch.SetFocus(id(3)), Patch.Capture(id(3), true), Patch.SetFocus(Id.none)), 0)
+    assertEquals(t.takeRequests(), List(HostRequest.Scroll(id(3), 1f, 2f, true), HostRequest.Focus(id(3)),
+      HostRequest.Capture(id(3), true), HostRequest.Focus(Id.none)))
+    assertEquals(t.takeRequests(), Nil)
+    assertEquals(run(t, 3, Patch.SetFocus(id(3)), Patch.Remove(id(99))), PatchError.UnknownId)
+    assertEquals(t.takeRequests(), Nil)
+  }
+
+class LongMapTest extends munit.ScalaCheckSuite:
+  property("標準の Map と同じ振る舞い") {
+    val op = for { k <- Gen.choose(-20L, 20L); v <- Gen.choose(0, 1000); r <- Gen.choose(0, 3) } yield (k, v, r)
+    forAll(Gen.listOf(op)) { ops =>
+      val m = LongMap(4)
+      var want = Map.empty[Long, Int]
+      ops.foreach { (k, v, r) =>
+        if r == 0 then
+          m.remove(k)
+          want -= k
+        else
+          m.put(k, v)
+          want += k -> v
+        assertEquals(m.size, want.size)
+        (-20L to 20L).foreach(x => assertEquals(m.get(x), want.getOrElse(x, -1)))
+      }
+      m.clear()
+      assertEquals(m.size, 0)
+      assertEquals(m.get(1L), -1)
+    }
+  }

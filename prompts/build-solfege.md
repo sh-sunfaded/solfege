@@ -1,37 +1,38 @@
-# Solfege 実装プロンプト v0.10 (2026-12-14)
+# Solfege 実装プロンプト v0.11 (2026-12-23)
 
 このファイルは、別セッションのAIエージェントに Solfege の実装を依頼するときに貼るプロンプトです。repo: https://github.com/sh-sunfaded/solfege
 
-対応する仕様: **SPEC.md v0.10**。§1〜§5 が現行の指示で、§6 以降は版ごとの差分記録。古い版の記述と食い違うときは新しい版 (§9 > §8 > §7 > §6) が優先する。
+対応する仕様: **SPEC.md v0.11**。§1〜§5 が現行の指示で、§6 以降は版ごとの差分記録。古い版の記述と食い違うときは新しい版 (§10 > §9 > §8 > §7 > §6) が優先する。
 
 ## 1. 最初にやること
 
 1. repo を clone し、`SPEC.md` を **§1から§21まで順にすべて読む** こと (§20は精査記録、§21は次回精査の論点)
 2. `docs/review/2026-12-13-claude-review-response.md` (Claude精査の返答24件) と、最新の精査 `docs/review/2026-12-14-review-round4.md` (§2 所見、§7 Scala 3 ルート、§8 第5回実測) を読むこと
 3. `README.md`、`NOTICE` を読むこと (`AGENTS.md` / `SECURITY.md` はまだ無い。作る場合は SPEC と矛盾させない)
-4. `spikes/2026-12-14-round4/` と `spikes/2026-12-14-round5/` は使い捨ての実験コード。設計の根拠として読んでよいが、そのまま本実装へ移さない
-5. 不明点があれば作業前に質問すること (勝手に仕様を変えない)
+4. `docs/stages.md` (今どこまで進んだか) と、直近の `docs/increments/` の記録を読むこと
+5. `spikes/2026-12-14-round4/` と `spikes/2026-12-14-round5/` は使い捨ての実験コード。設計の根拠として読んでよいが、そのまま本実装へ移さない
+6. 不明点があれば作業前に質問すること (勝手に仕様を変えない)
 
 ## 2. 絶対に守ること
 
 - **wasmのABIは数値型と数値配列のみ** (@WasmExport/@WasmImportの制約)。文字列・構造体・線形メモリポインタ・リングバッファは使わない (旧線形メモリ案は廃案、SPEC §20.4)
 - **言語版**: 本体 (host・IR・`solfege-ui`) は **Scala 3.10.1 以上**。wasm の `@WasmExport`/`@WasmImport` 宣言だけを Scala 2.13.18 の薄い境界モジュール `solfege-ui-abi` に置く (Scala 3.10.x はこれらの注釈を出力しないため)。Scala 3.11.0 で境界モジュールを撤去する (SPEC §3/§18)。3.9.x は wasm 側に使えない
-- **リアクティブ層は自前最小コアが本線** (SPEC §16)。Airstream は bare WasmModule にリンクできないことを確認済みで不採用。Zag.jsは使わない (廃案)。自前コアは数値特化の束縛を基本にし、フレームごとの文字列生成を避ける (SPEC §12/§16)
+- **リアクティブ層は自前最小コアが本線** (SPEC §16)。Airstream は bare WasmModule にリンクできないことを確認済みで不採用。Zag.jsは使わない (廃案)。自前コアは数値特化の束縛を基本にし、フレームごとの文字列生成を避ける (SPEC §12/§16)。**毎フレームの経路は wasm の割り当て 0 を保つ** (GC の費用は触れたオブジェクトの数に比例する、SPEC §15.3)
 - **転送路は route (a) `emit_patch` のみ** (SPEC §5.2)。(b)/(c) は削除済み。emit_patch の host 実装は unchecked の C shim でバッファに積み、Scala Native は end_frame 後にまとめて読む。host→wasm はスカラー引数のみ
 - パッチのドロップ禁止。バッファ溢れ時は full スナップショットで再同期
-- reentrancy 禁止。hostコールバック中にwasmを再入させない (キューに積む。状態機械 Idle→InFrame→Delivering)
+- reentrancy 禁止。hostコールバック中にwasmを再入させない (キューに積む。状態機械 Idle→InFrame→Delivering、UI が生きているかは別の状態で持つ、SPEC §5.3)
 - ライセンスは LGPL-3.0-only。依存は permissive のみ (NOTICE参照)。フォントはOFLのみ
 - 公開APIは全て `Result[SolfegeError, A]`。panic禁止、any/as/非null断言/空catch禁止
 - C FFI境界にpanicを伝播させない。@extern は1ライブラリ1ファイル
 - GC は boehm または none 固定
-- wasmtime: StoreLimiter (memoryLimitMiB) と init 用 epoch deadline は必須設定。フレーム deadline の既定は 20 ms (暴走検出用、予算監視は p99)。host 関数は unchecked 系 (SPEC §5.4/§15.1)
+- wasmtime: StoreLimiter (memoryLimitMiB) と init 用 epoch deadline は必須設定。フレーム deadline の既定は 20 ms (暴走検出用、予算監視は p99)。作ったばかりのインスタンスの組み立てフレームだけは init と同じ制限を使う (SPEC §5.4)。host 関数は unchecked 系 (SPEC §5.4/§15.1)
 - **wasm 側で循環参照を作らない** (既定の collector は循環を回収しない、SPEC §15.3 A16)。循環 soak を CI に入れ、`recycleUi()` を実装する
 - sokol は @2d763a0。`sg_update_image` 等は存在しない。動的アトラスは staging buffer + `sg_copy_buffer_to_image` (SPEC §18)
 - コミットは conventional commits。SHA-256 object format の repo なので push 前に `git status` で確認
 
 ## 3. 作業の進め方 (リスク順)
 
-SPEC §11 の順に進めること。**I0a は完了** (`docs/increments/2026-12-14-i0a.md`、実装 `examples/i0a/`)。次は I0c / I1。以下は I0a 時点の指示 (記録): まず **I0a** (数値のみのHello wasm を wasmtime C API で往復)。計画は `docs/increments/2026-12-13-i0a-plan.md`、最小形は `spikes/2026-12-14-round4/glue213/`。I0b (Airstream リンク試験) は round4 で実施済み (リンク不可) なので記録の転記だけでよい。
+SPEC §11 の順に進めること。**I0a と I1 は完了** (`docs/increments/`)。次は I2。I0c は macOS とともに v1.1 へ延期した (`docs/review/2026-12-15-macos-v1-decision.md`)。S1〜S4 の進め方の採決は `docs/review/2026-12-23-large-impl-decision.md` (increment ごとに自己検証と別 PR)。以下は I0a 時点の指示 (記録): まず **I0a** (数値のみのHello wasm を wasmtime C API で往復)。計画は `docs/increments/2026-12-13-i0a-plan.md`、最小形は `spikes/2026-12-14-round4/glue213/`。I0b (Airstream リンク試験) は round4 で実施済み (リンク不可) なので記録の転記だけでよい。
 
 - I0a の合格条件: SPEC §11 の I0a 行。ビルド成立 = wasm 側 Scala 3.10.1+ (境界のみ 2.13.18) + Scala.js 1.23.x + sbt 2.1.x、host 側 Scala 3.10.1 + Scala Native 0.5.13。往復が決定どおり動く、StoreLimiter/epoch/fuel 下で制限どおりに trap する、呼び出しコスト実測を記録、wasm-objdump で export/import/wasm-features をダンプ、epoch deadline の既定値を校正 (GC 停止が deadline に入るため)
 - 各Incrementの結果は `docs/increments/` に実測値つきで記録すること
@@ -40,7 +41,9 @@ SPEC §11 の順に進めること。**I0a は完了** (`docs/increments/2026-12
 
 - コードのコメントは日本語でよい。README等の文書は日本語
 - テスト: 決定性テストは fuel で制御 (epochは非決定)。ゴールデン画像はバックエンドごとに許容閾値付き
-- CI: 3ターゲット (Linux x64 / Windows x64 / macOS arm64) のビルドmatrix + wasmビルド + I0a〜I6 + wasm-objdump によるABI検証
+- CI: 2ターゲット (Linux x64 / Windows x64) の matrix。wasm は Linux の job で 1 回作り、同じものを両 OS の native ランナーで検査する。ABI 検証は `scripts/abi_check.py`
+- FFI を持たない論理は shared に置き、JVM でも試験する。FFI を持つものだけ native に置く (SPEC §3/§19)
+- 時間の合否は手元の計測で決める。共有ランナーの CI では記録するだけにする (`SOLFEGE_PERF=report`)
 - 変更があったら SPEC.md とこのプロンプトの該当箇所も更新すること
 
 ## 5. 禁止事項
@@ -82,7 +85,7 @@ SPEC v0.8 (A1〜A20 + B決定反映済み) に合わせること:
 
 ---
 
-## 8. SPEC v0.9 差分 (2026-12-14) — このプロンプトは v0.9
+## 8. SPEC v0.9 差分 (2026-12-14、記録)
 
 第4回精査と第5回実測 (`docs/review/2026-12-14-review-round4.md`) を反映した SPEC v0.9 に合わせること:
 - 言語版: 本体 Scala 3.10.1 以上 (host も)。wasm の export/import 宣言だけ 2.13.18 の `solfege-ui-abi`。Scala 3.11.0 で撤去
@@ -95,7 +98,7 @@ SPEC v0.8 (A1〜A20 + B決定反映済み) に合わせること:
 
 ---
 
-## 9. SPEC v0.10 差分 (2026-12-14) — このプロンプトは v0.10
+## 9. SPEC v0.10 差分 (2026-12-14、記録)
 
 I0a 実装結果 (`docs/increments/2026-12-14-i0a.md`) の反映:
 - 循環参照の禁止: wasm の既定 collector は循環を回収しない (実測で約 106 秒で 32MiB を使い切る)。自前コアは依存グラフを数値 Id の表で持つ等で循環を作らない。循環 soak を CI と I1 の受け入れ条件に入れる。`Solfege.recycleUi()` は必須 (SPEC §15.3/§16)
@@ -103,3 +106,15 @@ I0a 実装結果 (`docs/increments/2026-12-14-i0a.md`) の反映:
 - trap 分類は 4 つ: trap code あり / code なし = Scala 例外 / wasmtime_error (GC ヒープ枯渇) / host 上限 (SPEC §15.3)
 - ABI 検証は wasm-objdump -h + 最小パーサ (import/export) + wasmtime 検証プローブ (wasm-features)。`examples/i0a/scripts/abi_check.py` を流用する (SPEC §19)
 - set_config key / op code / event kind は SPEC §17 の暫定数値表に従い、I1 で確定させる
+
+---
+
+## 10. SPEC v0.11 差分 (2026-12-23) — このプロンプトは v0.11
+
+I1 実装結果 (`docs/increments/2026-12-23-i1.md`) と 2026-12-15 の採決の反映:
+- v1 の対象は Linux x64 / Windows x64 の 2 環境。macOS arm64 (署名・公証、I0c、Metal) は v1.1
+- §17 の数値表は確定 (ABI 1.0)。表とコードの一致は `AbiTableTest` が見張る。表を変えたら `sbt "irJVM/Test/runMain solfege.ir.updateSpecTables"` で SPEC を書き直す
+- 本実装はルートの `solfege-*` モジュール。`examples/i0a/` は当時の記録として残してあり、もう変更しない
+- 依存は `deps/lock` に版・ハッシュ・取得元を書き、`deps/fetch.py` で取得する。足すときは permissive だけ、SPEC §18 と NOTICE に書いてから
+- 検査は `scripts/run-i1.sh`。後の increment でも通り続けること
+- 未実装で残っているもの: 入力キューの coalesce と `takeConsumed()` (I4)、.cwasm の exe への埋め込み (I6)
