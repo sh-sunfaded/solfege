@@ -39,7 +39,7 @@ final class Rig(module: UiModule, val cfg: HostConfig = HostConfig(surfaceWidth 
   val gpu = FakeGfx()
   val fonts = FakeEngine()
   val text = TextEngine(fonts)
-  val layout = AbsoluteLayout((n, w) => text.measure(n, w))
+  val layout = AbsoluteLayout(TextMeasure(text))
   val ui = Solfege(SolfegeHost(module, cfg, () => now), layout, text, gpu, () => now)
   assertEquals(ui.init(), Right(()))
 

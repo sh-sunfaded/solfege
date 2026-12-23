@@ -35,7 +35,9 @@ final class TreeNode private[ir] (val id: Id, val kind: Int):
   def wantsLayout: Boolean = layoutSub
 
   /** 通常状態の値 (未設定なら既定値)。 */
-  def raw(prop: Prop[?, ?]): Long = values(PropTable.slotOf(prop.id))
+  def raw(prop: Prop[?, ?]): Long = valueOf(prop.id)
+  /** 番号で引く。文字列のプロパティには使えない。 */
+  def valueOf(propId: Int): Long = values(PropTable.slotOf(propId))
   def get[V](prop: Prop[?, V])(using bits: Bits[V]): V = bits.from(raw(prop))
   def f32(prop: Prop[?, Float]): Float = F32.unpack(raw(prop))
   def isSet(prop: Prop[?, ?]): Boolean = (explicitMask & (1L << PropTable.slotOf(prop.id))) != 0L
@@ -194,6 +196,8 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
     val i = n.index
     !isNil(n) && i >= 0 && i < nodes.length && (nodes(i) eq n)
   def noNode: TreeNode = nil
+  /** index の場所にいるノード。空いていれば番兵。 */
+  def nodeAt(index: Int): TreeNode = if index >= 0 && index < nodes.length then nodes(index) else nil
   /** index の上限 (並列配列の確保に使う)。 */
   def capacity: Int = nodes.length
 
