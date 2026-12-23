@@ -1,6 +1,6 @@
 package solfege.i6
 
-import solfege.game.Input
+import solfege.game.{Input, Solfege}
 import solfege.ir.*
 import solfege.kit.*
 import solfege.stage.*
@@ -28,6 +28,21 @@ object Bench:
       (if reshaped then rows else values).add(g.ui, g.beginNs, g.uiNs)
       own.add(g.gameNs)
       if reshaped then moved += 1
+
+  /** お知らせだけが、毎フレーム出たり消えたりする画面。毎フレーム同じものしか触らないので、wasm の GC を始めるきっかけを
+    * UI の実行部が作らないと、捨てたものが何万個もたまってから 10 ms 前後止まる (SPEC §15.3)。
+    */
+  private def churn(ui: Solfege, frames: Int): Samples =
+    val lines = Vector("影を払った。+10", "薬を使った。体力が 30 戻った", "かがり火に薪をくべた", "大きな影が現れた").map(Utf8Text.of)
+    val wasm  = Samples("  wasm の計算", frames)
+    var live  = Vector.empty[Message]
+    for f <- 1 to frames do
+      live = if f % 2 == 1 || live.size < 4 then live :+ Message(1_000_000 + f, lines(f % lines.size)) else live.tail
+      must(ui.beginFrame(Hand.StepUs), "beginFrame"): Unit
+      must(ui.topics.put(notices, live), "お知らせ")
+      must(ui.endFrame(), "endFrame"): Unit
+      wasm.add(ui.host.wasmNs)
+    wasm
 
   def run(args: Args): Unit =
     val frames = args.int("frames", 5000)
@@ -118,6 +133,10 @@ object Bench:
     battle.print("参考: 戦いの画面を開くフレーム", h.ui)
     println(again.line)
 
+    println(s"\n## お知らせだけが、毎フレーム出たり消えたりする (${2 * frames} フレーム)")
+    val notes = churn(h.ui, 2 * frames)
+    println(notes.line)
+
     if stage.cpuDriver then println("参考: 描画命令に頂点の計算が混ざるドライバなので、描画命令と合計のしきい値は判定しない")
     else
       within(idle.all.all, 0.05, "変化なし")
@@ -133,6 +152,7 @@ object Bench:
     within(busy.all.upload, 0.05, "戦いのアップロード")
     for (t, what) <- Seq(pause -> "休む画面", battle -> "戦いの画面") do
       Check.perf(t.all.max <= 10_000_000L, f"${what}を開くフレームは、制限時間の半分 (10 ms) 以内 (最大 ${t.all.max / 1e6}%.2f ms)")
+    Check.perf(notes.pct(99.9) <= 1_000_000L, f"お知らせが出入りし続けても、wasm の GC で長く止まらない ≤1ms (p99.9 ${notes.pct(99.9) / 1e6}%.4f ms)")
 
     g.close()
     stage.close()
