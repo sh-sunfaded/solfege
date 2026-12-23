@@ -26,10 +26,14 @@ object Color:
     def a: Int     = c & 0xff
     def withAlpha(alpha: Int): Color = (c & 0xffffff00) | clamp8(alpha)
 
+  // 不透明型の変換は、中身を見る式をここ (型の内側) に置き、インライン展開されるのは呼び出しだけにする。
+  // 展開先で `v.toLong` と書くと、`if a then Red else Blue` のような式を渡したときに型が合わなくなる
+  private[ir] def pack(v: Color): Long   = v.toLong & 0xffffffffL
+  private[ir] def unpack(b: Long): Color = b.toInt
   given bits: ColorBits = ColorBits()
   final class ColorBits extends Bits[Color]:
-    inline def to(v: Color): Long   = v.toLong & 0xffffffffL
-    inline def from(b: Long): Color = b.toInt
+    inline def to(v: Color): Long   = pack(v)
+    inline def from(b: Long): Color = unpack(b)
 
 /** 長さ。下位 32bit に f32、その上に単位 (px=0 / percent=1 / auto=2)。 */
 opaque type Dim = Long
@@ -49,10 +53,12 @@ object Dim:
     def value: Float = F32.unpack(d)
     def unit: Int    = (d >>> 32).toInt
 
+  private[ir] def pack(v: Dim): Long   = v
+  private[ir] def unpack(b: Long): Dim = b
   given bits: DimBits = DimBits()
   final class DimBits extends Bits[Dim]:
-    inline def to(v: Dim): Long   = v
-    inline def from(b: Long): Dim = b
+    inline def to(v: Dim): Long   = pack(v)
+    inline def from(b: Long): Dim = unpack(b)
 
 /** f32 の組 (画像の切り出し位置など)。 */
 opaque type Vec2 = Long
@@ -63,10 +69,12 @@ object Vec2:
   extension (v: Vec2)
     def x: Float = F32.x(v)
     def y: Float = F32.y(v)
+  private[ir] def pack(v: Vec2): Long   = v
+  private[ir] def unpack(b: Long): Vec2 = b
   given bits: Vec2Bits = Vec2Bits()
   final class Vec2Bits extends Bits[Vec2]:
-    inline def to(v: Vec2): Long   = v
-    inline def from(b: Long): Vec2 = b
+    inline def to(v: Vec2): Long   = pack(v)
+    inline def from(b: Long): Vec2 = unpack(b)
 
 /** ユーザー指定の安定キー。文字列は FNV-1a64、整数はそのまま使う (SPEC §4)。0 は「キーなし」。 */
 opaque type NodeKey = Long
@@ -77,10 +85,12 @@ object NodeKey:
   def of(n: Long): NodeKey   = nonZero(n)
   private def nonZero(n: Long): Long = if n == 0L then 1L else n
   extension (k: NodeKey) def value: Long = k
+  private[ir] def pack(v: NodeKey): Long   = v
+  private[ir] def unpack(b: Long): NodeKey = b
   given bits: KeyBits = KeyBits()
   final class KeyBits extends Bits[NodeKey]:
-    inline def to(v: NodeKey): Long   = v
-    inline def from(b: Long): NodeKey = b
+    inline def to(v: NodeKey): Long   = pack(v)
+    inline def from(b: Long): NodeKey = unpack(b)
 
 /** host に登録済みのフォント (0〜255)。wasm からパスは渡せない (SPEC §9)。 */
 opaque type FontRef = Int
@@ -90,10 +100,12 @@ object FontRef:
   val default: FontRef = 0
   def of(id: Int): FontRef = id & 0xff
   extension (f: FontRef) def id: Int = f
+  private[ir] def pack(v: FontRef): Long   = v.toLong
+  private[ir] def unpack(b: Long): FontRef = b.toInt
   given bits: FontBits = FontBits()
   final class FontBits extends Bits[FontRef]:
-    inline def to(v: FontRef): Long   = v.toLong
-    inline def from(b: Long): FontRef = b.toInt
+    inline def to(v: FontRef): Long   = pack(v)
+    inline def from(b: Long): FontRef = unpack(b)
 
 /** host に登録済みの画像アトラス (0〜255)。 */
 opaque type AtlasRef = Int
@@ -102,10 +114,12 @@ object AtlasRef:
   val none: AtlasRef = 0
   def of(id: Int): AtlasRef = id & 0xff
   extension (f: AtlasRef) def id: Int = f
+  private[ir] def pack(v: AtlasRef): Long   = v.toLong
+  private[ir] def unpack(b: Long): AtlasRef = b.toInt
   given bits: AtlasBits = AtlasBits()
   final class AtlasBits extends Bits[AtlasRef]:
-    inline def to(v: AtlasRef): Long   = v.toLong
-    inline def from(b: Long): AtlasRef = b.toInt
+    inline def to(v: AtlasRef): Long   = pack(v)
+    inline def from(b: Long): AtlasRef = unpack(b)
 
 /** ABI に載る列挙型。code は §17 の表の値で、並べ替えても変わらないよう明示する。 */
 trait Coded:

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """deps/lock に書かれた依存を取得し、ハッシュを確かめて deps/vendor/ に展開する。
 
-使い方: python3 -I deps/fetch.py [名前 ...]   (省略するとこの環境に要るものすべて)
+使い方: python3 -I deps/fetch.py [名前 ...]   (省略するとこの環境に要るものすべて。対象が tools の行は名前を指定したときだけ)
 取得済みで lock の行が変わっていなければ何もしない。
 """
 import hashlib
@@ -72,7 +72,7 @@ def checkout(url: str, commit: str, into: Path) -> Path:
 
 def main() -> None:
     here, wanted = target(), set(sys.argv[1:])
-    rows = [e for e in entries() if e[1] in (here, "all") and (not wanted or e[0] in wanted)]
+    rows = [e for e in entries() if (e[0] in wanted and e[1] in (here, "all", "tools")) or (not wanted and e[1] in (here, "all"))]
     if missing := wanted - {r[0] for r in rows}:
         sys.exit(f"deps/lock に無い名前です: {', '.join(sorted(missing))}")
     VENDOR.mkdir(exist_ok=True)
@@ -85,7 +85,13 @@ def main() -> None:
             work, out = Path(tmp) / "work", Path(tmp) / "out"
             work.mkdir()
             out.mkdir()
-            top = checkout(url, digest, out) if kind == "git" else unpack(download(url, digest, work), out)
+            if kind == "git":
+                top = checkout(url, digest, out)
+            elif kind == "file":
+                download(url, digest, out).chmod(0o755)
+                top = out
+            else:
+                top = unpack(download(url, digest, work), out)
             shutil.rmtree(dest, ignore_errors=True)
             shutil.move(str(top), str(dest))
         stamp.write_text(digest)

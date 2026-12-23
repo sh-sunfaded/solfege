@@ -8,7 +8,7 @@ Scala Native 製のゲームに、WebView を使わず Scala 3 だけで UI を�
 
 仕様の正本は [SPEC.md](SPEC.md)、進み具合は [docs/stages.md](docs/stages.md)、increment ごとの結果は [docs/increments/](docs/increments/) にあります。
 
-> 開発中です。いま動くのは UI の計算層と host 側の橋渡し (I1) までで、描画・テキスト・レイアウトはこれからです。
+> 開発中です。いま動くのは UI の計算層、host 側の橋渡し (I1)、四角・角丸・枠・画像の描画 (I2) までです。文字、フレックスボックスのレイアウト、入力はこれからです。
 
 ## UI の書き方
 
@@ -29,6 +29,25 @@ object Main extends SolfegeApp:
 
 `:=` は決まった値、`<--` は値が変わるたびに更新される束縛です。変わった値だけがゲーム側へ送られます。
 
+## ゲームへの組み込み
+
+`sg_setup` を済ませた後に起動し、毎フレームこの順に呼びます。
+
+```scala
+Launcher.start(HostConfig(surfaceWidth = 1280, surfaceHeight = 720), wasm) match
+  case Left(e) => println(e.message)      // 起動できなかった理由
+  case Right(ui) =>
+    // ここから毎フレーム
+    ui.beginFrame(dtUs)                   // 前のフレームからの時間 (マイクロ秒)
+    ui.topics.put(hp, Array(80L, 100L))   // ゲームの状態を渡す
+    ui.endFrame()                         // UI の計算からアップロードまで。レンダーパスの外で呼ぶ
+    // sg_begin_pass とゲームの描画
+    ui.draw()                             // 同じパスの中で、ゲームの絵の上に重ねる
+    // sg_end_pass と sg_commit
+```
+
+どの呼び出しも失敗を `Result` で返し (上の例では受け取っていません)、例外は投げません。UI が止まったフレームでも `draw()` は最後の画面を描きます。
+
 ## 必要環境
 
 v1 の対象は **Linux x86_64 と Windows x86_64** です (macOS は v1.1 の予定)。
@@ -36,7 +55,7 @@ v1 の対象は **Linux x86_64 と Windows x86_64** です (macOS は v1.1 の�
 | | Linux | Windows |
 |---|---|---|
 | 共通 | JDK 21、sbt 2.1 系、Python 3、clang | 同左 (LLVM の clang と Visual Studio の C++ ビルドツール) |
-| Boehm GC | `apt install libgc-dev` | `vcpkg install bdwgc --triplet x64-windows-static-md` を入れ、環境変数 `SOLFEGE_GC_HOME` で場所を渡す |
+| Boehm GC と描画 | `apt install libgc-dev libgl-dev libegl-dev` (検査には Mesa の llvmpipe も使う) | `vcpkg install bdwgc --triplet x64-windows-static-md` を入れ、環境変数 `SOLFEGE_GC_HOME` で場所を渡す |
 
 wasmtime などの C ライブラリは `deps/lock` に書かれた版とハッシュで `deps/fetch.py` が取得し、`deps/vendor/` に置きます。
 
@@ -44,13 +63,14 @@ wasmtime などの C ライブラリは `deps/lock` に書かれた版とハッ�
 
 ```sh
 python3 deps/fetch.py      # C ライブラリの取得 (初回だけ)
-scripts/run-i1.sh          # ビルド、単体テスト、ABI 検証、検査・計測・soak・fuzz
+scripts/run-i1.sh          # UI の計算層と host: ビルド、単体テスト、ABI 検証、検査・計測・soak・fuzz
+scripts/run-i2.sh          # 描画: ゴールデン画像との比較、参照実装との比較、計測 (GPU も画面も要りません)
 ```
 
 個別に動かす場合:
 
 ```sh
-sbt "irJVM/testFull; uiJVM/testFull; hostJVM/testFull"   # JVM で動く単体テスト (test は変わった所だけ)
+sbt "irJVM/testFull; uiJVM/testFull; hostJVM/testFull; layoutJVM/testFull; gfxJVM/testFull; gameJVM/testFull"   # JVM で動く単体テスト (test は変わった所だけ)
 sbt "irNegative/checkNegative"                           # コンパイルできてはいけないコードの検査
 ```
 
@@ -64,6 +84,9 @@ CI は同じ検査を Linux x64 と Windows x64 で回します。
 | `solfege-ui/` | UI の計算層: リアクティブコアと要素の書き方 |
 | `solfege-ui-abi/` | wasm の import/export の宣言だけを置く境界 (Scala 2.13。Scala 3.11 で撤去予定) |
 | `solfege-host/` | ゲーム側: wasm の実行、フレームの調停、停止からの復旧 |
+| `solfege-layout/` | 要素の位置と大きさの計算 |
+| `solfege-gfx/` | 図形をまとめて GPU で描く部分 (sokol_gfx) と画像の管理 |
+| `solfege-game/` | ゲームに組み込む入口 (`Launcher` と `Solfege`)。上の 3 つを束ねる |
 | `examples/` | increment ごとの検査とサンプル。`examples/i0a/` は最初の実証の記録 |
 
 ## 制限 (v1)
