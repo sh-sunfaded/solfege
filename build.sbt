@@ -81,7 +81,9 @@ val uiAppSettings = Seq(
 )
 
 // ---- ネイティブ側の共通設定 ----
-val wasmtimeHome = sys.env.getOrElse("WASMTIME_C_API", "deps/vendor/wasmtime")
+/** `deps/fetch.py` が置いた依存。clang は別の作業ディレクトリで動くので絶対パスにする。 */
+def vendor(name: String): String = file("deps/vendor").getAbsoluteFile.toPath.resolve(name).normalize.toString.replace('\\', '/')
+val wasmtimeHome = sys.env.getOrElse("WASMTIME_C_API", vendor("wasmtime"))
 val isWindows    = sys.props("os.name").toLowerCase.contains("windows")
 /** Boehm GC の置き場 (include/ と lib/)。Linux は OS のパッケージを使うので不要、Windows は vcpkg の導入先を渡す。 */
 val gcHome       = sys.env.get("SOLFEGE_GC_HOME")
@@ -93,9 +95,11 @@ val nativeSettings = Seq(
     val compile = Seq(s"-I$wasmtimeHome/include", "-O2") ++ gcHome.map(h => s"-I$h/include")
     val link    = gcHome.map(h => s"-L$h/lib").toSeq
     if (isWindows)
-      // wasmtime.lib は動的 CRT (/MD) 向けなので全体を揃える。clang が既定で足す静的 CRT は外す
+      // wasmtime.lib は動的 CRT (/MD) 向けなので全体を揃える。clang が既定で足す静的 CRT は外す。
+      // MSVC の標準ライブラリは新しい Clang だけを受け付けるので、Scala Native の eh.cpp のために版の確認を外す
       base
-        .withCompileOptions(_ ++ compile ++ Seq("-fms-runtime-lib=dll", "-DGC_NOT_DLL", "-DWASM_API_EXTERN=", "-DWASI_API_EXTERN="))
+        .withCompileOptions(_ ++ compile ++ Seq("-fms-runtime-lib=dll", "-DGC_NOT_DLL", "-DWASM_API_EXTERN=", "-DWASI_API_EXTERN=",
+          "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"))
         .withLinkingOptions(_ ++ link ++ Seq(s"$wasmtimeHome/lib/wasmtime.lib", "-Wl,/NODEFAULTLIB:libcmt", "-Wl,/DEFAULTLIB:msvcrt") ++
           Seq("ws2_32", "advapi32", "userenv", "ntdll", "shell32", "ole32", "bcrypt", "winmm", "psapi", "synchronization").map("-l" + _))
     else
