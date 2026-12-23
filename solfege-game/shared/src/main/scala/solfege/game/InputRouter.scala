@@ -243,9 +243,10 @@ final class InputRouter(host: SolfegeHost, rects: Rects, scroller: Scroller):
         look()
       true
 
+  /** ウィンドウの外へ出た。押している操作は続くが (捕捉した要素には届き続ける)、いま離してもクリックにはならないので見た目は戻す。 */
   private def leave(): Boolean =
     inside = false
-    if uiButtons == 0 then look()
+    look()
     false
 
   private def wheel(x: Float, y: Float, dx: Float, dy: Float, unit: WheelUnit, m: Mods): Boolean =
@@ -450,7 +451,7 @@ final class InputRouter(host: SolfegeHost, rects: Rects, scroller: Scroller):
     mark()
 
   /** 押している操作を続けられる要素か。 */
-  private def holds(n: TreeNode): Boolean = usable(n) && ((modal eq nil) || NodeRules.within(n, modal))
+  private def holds(n: TreeNode): Boolean = usable(n) && ((modal eq nil) || HitTest.inFront(n, modal))
 
   /** モーダルの出入りに合わせてフォーカスを移す。開いたら中へ、閉じたら元の場所へ。
     * @param asked wasm が求めた行き先 (`Id.none` は外す)

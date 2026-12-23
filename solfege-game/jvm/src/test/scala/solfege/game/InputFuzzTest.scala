@@ -205,6 +205,17 @@ class InputFuzzTest extends FunSuite:
         r.ui.topics.put(flags, state): Unit
         for _ <- 1 to rnd.nextInt(6) do feed(input(rnd))
       }: Unit
+      // 見た目は、いまの状態だけで決まる。どう変わってきたかにはよらない
+      if !faults && rnd.nextInt(8) == 0 then
+        // 動いているものが止まってから比べる
+        def still(): Vector[Quad] =
+          (1 to 3).foreach(_ => step(500)(): Unit)
+          r.quads
+        val shown = still()
+        note("全量を取り直して比べる")
+        r.ui.host.resync()
+        still(): Unit
+        check(r.quads == shown, s"全量を取り直したら画面が変わった:\n${r.quads.diff(shown)}\n${shown.diff(r.quads)}")
     fragile = false
     // 押しているものを離す (押している操作は、UI を作り直すと続かない)
     step(16) {
