@@ -134,6 +134,13 @@ final class HitTest(tree: RetainedTree, rects: Rects):
 object HitTest:
   def isModal(n: TreeNode): Boolean = n.get(Props.Modal) && !NodeRules.hidden(n)
 
+  /** modal を開いたままでも押せる所にあるか (`at` が当たりを調べる範囲)。modal の中か、それより手前に出ているもの。 */
+  def inFront(n: TreeNode, modal: TreeNode): Boolean =
+    var top = n
+    while !top.isLayerRoot && !top.parent.isLayerRoot do top = top.parent
+    !top.isLayerRoot && (top.parent.index > modal.parent.index ||
+      ((top.parent eq modal.parent) && top.indexInParent >= modal.indexInParent))
+
 /** フォーカスを受けられる要素の一覧 (SPEC §8 A5)。 */
 final class FocusSpots(tree: RetainedTree, rects: Rects):
   private val nil = tree.noNode

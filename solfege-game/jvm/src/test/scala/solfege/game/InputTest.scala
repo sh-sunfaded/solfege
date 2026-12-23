@@ -146,6 +146,23 @@ class InputTest extends FunSuite:
     assertEquals(said, List("-d"))
   }
 
+  test("押したまま窓の外へ出ると、押した見た目は戻る。押したまま戻れば、離したときクリックになる") {
+    val r = Rig.of(box(button("ok", at(0, 0, 50, 50), backgroundColor.hover := Blue, backgroundColor.active := Green)))
+    def color = r.quads.map(_.fill)
+    r.frame()(): Unit
+    r.play(Down(10f, 10f)): Unit
+    assertEquals(color, Vector(Green.value))
+    r.play(Leave): Unit
+    assertEquals(color, Vector(Red.value))
+    r.play(Move(12f, 10f)): Unit
+    assertEquals(color, Vector(Green.value))
+    r.play(Leave): Unit
+    assertEquals(r.play(Up(-20f, 10f)), List(true), "押したのを UI が受け取っていれば、外で離したのも UI のもの")
+    assertEquals(said, Nil)
+    r.play(Down(10f, 10f), Leave, Up(11f, 10f)): Unit
+    assertEquals(said, List("ok"))
+  }
+
   test("ハンドラのない要素の hover では wasm を呼ばず、見た目だけ変わる") {
     val r = Rig.of(box(box(at(0, 0, 50, 50), backgroundColor := Red, backgroundColor.hover := Blue)))
     r.frame()(): Unit
@@ -537,6 +554,35 @@ class InputTest extends FunSuite:
     r.frame()(): Unit
     r.play(tab, Down(10f, 10f), Up(10f, 10f), hit(KeyCode.Enter), tab, hit(KeyCode.Enter)): Unit
     assertEquals(said, List("上", "中", "中"))
+  }
+
+  test("モーダルを開いている間は、中と手前のものだけを、押している間に画面が変わっても続けて押せる") {
+    val state = NumTopic(0, 2)
+    val r = Rig.of(box(
+      button("後ろ", at(0, 0, 50, 20)),
+      box(at(0, 200, 10, 10), backgroundColor <-- state.bool(1).map(b => if b then Blue else Red)),
+      layer(Layer.Popup)(
+        button("奥", at(60, 0, 50, 20)),
+        when(state.bool(0))(box(key := NodeKey.of("窓"), modal := true, at(0, 50, 200, 50), backgroundColor := Blue, button("中", at(0, 0, 50, 20)))),
+        button("手前", at(120, 0, 50, 20))
+      ),
+      layer(Layer.Tooltip)(button("上", at(180, 0, 50, 20)))
+    ))
+    /** (x, y) を押し、押したまま画面を変えてから離す。 */
+    def press(x: Float, y: Float, opened: Boolean): List[String] =
+      r.frame()(r.ui.topics.put(state, Array(0L, 0L)): Unit): Unit
+      r.play(Down(x, y)): Unit
+      r.frame()(r.ui.topics.put(state, Array(if opened then 1L else 0L, 1L)): Unit): Unit
+      r.play(Up(x, y)): Unit
+      said
+    assertEquals(List(10f, 70f, 130f, 190f).map(press(_, 10f, opened = false)), List(List("後ろ"), List("奥"), List("手前"), List("上")))
+    assertEquals(List(10f, 70f, 130f, 190f).map(press(_, 10f, opened = true)), List(Nil, Nil, List("手前"), List("上")))
+    // 開いてから押し、押している間に画面が変わる
+    r.frame()(r.ui.topics.put(state, Array(1L, 0L)): Unit): Unit
+    r.play(Down(10f, 60f)): Unit
+    r.frame()(r.ui.topics.put(state, Array(1L, 1L)): Unit): Unit
+    r.play(Up(10f, 60f)): Unit
+    assertEquals(said, List("中"))
   }
 
   test("キーボードで開いたら中の最初の要素へ、閉じたら元の要素へフォーカスが移る") {
