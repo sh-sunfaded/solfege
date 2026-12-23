@@ -13,7 +13,7 @@ python3 deps/fetch.py && sbt i6Game/nativeLink
 target/out/native0.5/scala-3.10.1/i6-game/i6-game
 ```
 
-W A S D で歩く、左クリックで灯を投げる、1 で薬、2 ではらい火、E で話す、Esc で休む。
+W A S D で歩く、左クリックで灯の玉を投げる、Space ではらい火、1 で薬、E で近くの人と話す、Esc で休む。
 
 ## 構成
 
