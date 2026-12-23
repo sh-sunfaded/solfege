@@ -1,7 +1,7 @@
 package solfege.game
 
 import solfege.ir.*
-import solfege.layout.Rects
+import solfege.layout.{LayoutEngine, Rects}
 
 /** ノードの性質の判定。描画・ヒットテスト・フォーカスが同じ答えを使うように、ここに集める。 */
 object NodeRules:
@@ -25,7 +25,7 @@ object NodeRules:
   def scrolls(n: TreeNode): Boolean = n.get(Props.ScrollAxis) != ScrollAxis.None
 
   /** 中身を枠の内側で切り取るか。スクロールする入れ物は必ず切り取る。 */
-  def clips(n: TreeNode): Boolean = n.get(Props.Overflow) == Overflow.Hidden || scrolls(n)
+  def clips(n: TreeNode): Boolean = LayoutEngine.clips(n)
 
   /** 子孫も含めて見えないか。完全に透明なものも、画面に見えないので操作させない (ポインタが載ると現れる要素を除く)。 */
   def hidden(n: TreeNode): Boolean =
