@@ -67,6 +67,9 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
   private var dtUs = 0L         // 前回の solfege_begin_frame からの経過
   private var virtualUs = 0L
   private var recycleAsked = false
+  private var width = cfg.surfaceWidth
+  private var height = cfg.surfaceHeight
+  private var resized = false   // 大きさが変わったことを、まだ UI に知らせていない
   private var restarts: List[Long] = Nil
   private var retryAt = 0L
 
@@ -94,6 +97,23 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
   /** UI を諦めた原因。`health` が `Stopped` のときだけある。 */
   def gaveUp: Option[SolfegeError] = gaveUpFor
   def instanceGen: Int = gen
+  /** いま画面に出ている木が、動いている UI のものか。UI を作ってから最初の画面が届くまでは false。 */
+  def attached: Boolean = ui.nonEmpty && settled && tree.currentInstanceGen == gen
+  /** 今、入力イベントを渡せるか。 */
+  def accepting: Boolean = phaseNow == Phase.InFrame && attached
+
+  /** UI を描く面の大きさ (論理ピクセル)。 */
+  def surfaceWidth: Int  = width
+  def surfaceHeight: Int = height
+  /** 面の大きさを変える。次の `endFrame` で UI に届き、画面もその大きさで組み直す。 */
+  def resize(w: Int, h: Int): Result[SolfegeError, Unit] =
+    if phaseNow == Phase.Shutdown then Left(SolfegeError.Shutdown)
+    else
+      cfg.copy(surfaceWidth = w, surfaceHeight = h).problem.toLeft {
+        resized ||= w != width || h != height
+        width = w
+        height = h
+      }
 
   // ---- 起動と終了 ----
   def init(): Result[SolfegeError, Unit] =
@@ -122,7 +142,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
         logs(u)
         u.close()
         Left(e)
-      val bad = cfg.entries(gen).iterator.flatMap { (k, v) =>
+      val bad = cfg.copy(surfaceWidth = width, surfaceHeight = height).entries(gen).iterator.flatMap { (k, v) =>
         if !u.setConfig(k, v) then Some(u.fault)
         // 知らない key は UI が古いだけなので構わない
         else if u.value == Abi.ConfigResult.Ok || u.value == Abi.ConfigResult.UnknownKey then None
@@ -142,6 +162,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
             wantsNext = false
             opened = false
             settled = false
+            resized = false
             dtUs = 0L
             tree.expectInstance(gen)
             topics.repushAll()
@@ -284,18 +305,25 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
         ui match
           case None => Right(FrameInfo(healthNow == UiHealth.Restarting, false, 0, false, 0, broken))
           case Some(u) =>
-            if opened || needFull || wantsNext || topics.hasPending(u.subscriptions) then run(u)
+            if opened || needFull || wantsNext || resized || topics.hasPending(u.subscriptions) then run(u)
             else Right(FrameInfo(false, false, 0, false, 0, false))
       finally phaseNow = Phase.Idle // ゲームのコールバックが例外を投げても、次のフレームは始められる
     case Phase.Shutdown => Left(SolfegeError.Shutdown)
     case p              => Left(SolfegeError.InvalidState("InFrame", p.toString))
+
+  /** 面の大きさが変わっていれば知らせる。 */
+  private def fitted(u: UiInstance): Boolean = !resized || {
+    resized = false
+    val w = EventCodec.encode(Event.Resize(Vec2.of(width.toFloat, height.toFloat), 1f))
+    u.event(w.kind, w.target, w.a, w.b)
+  }
 
   /** 状態を配って差分を受け取る。画面が変わって新しく購読された topic があれば、同じフレームのうちに
     * 値を渡してもう一巡だけ回す (そうしないと、最初の 1 フレームだけ初期値が見えてしまう)。
     */
   private def run(u: UiInstance, second: Boolean = false): Result[SolfegeError, FrameInfo] =
     val t0 = nowNs()
-    val ok = open(u) && topics.flush(u) && u.endFrame()
+    val ok = open(u) && fitted(u) && topics.flush(u) && u.endFrame()
     val t1 = nowNs()
     wasmNs += t1 - t0
     opened = false
