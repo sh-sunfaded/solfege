@@ -25,6 +25,37 @@ inline bool exactlyEquals(float a, float b) {
 }
 } // namespace facebook::yoga
 #define inexactEquals exactlyEquals
-#include <yoga/algorithm/Cache.cpp>
 #include <yoga/algorithm/CalculateLayout.cpp>
 #undef inexactEquals
+
+// 文字を測った結果を使い回してよいかは、Yoga の algorithm/Cache.cpp の代わりに、ここで決める。元のものは、前に使えた大きさ
+// からだけ余白を引き忘れている。使える幅が文字の余白より小さい分だけ増えると、狭いときに折り返した結果を使い回してしまう
+#include <yoga/algorithm/Cache.h>
+namespace facebook::yoga {
+namespace {
+/** 前に条件 (last_mode, last) で測って computed になったものを、条件 (mode, size) で測り直しても同じになるか。
+  * 大きさはどれも、外側の余白を除いたもの。 */
+bool same_result(SizingMode mode, float size, SizingMode last_mode, float last, float computed) {
+  if (mode == last_mode && exactlyEquals(size, last)) return true;
+  switch (mode) {
+    case SizingMode::StretchFit:
+      return size == computed;
+    case SizingMode::FitContent:
+      // 前より狭くても、前の結果が収まるなら、行の分け方は変わらない
+      return computed <= size && (last_mode == SizingMode::MaxContent || (last_mode == SizingMode::FitContent && size < last));
+    default:
+      return false;
+  }
+}
+} // namespace
+
+bool canUseCachedMeasurement(
+    SizingMode widthMode, float availableWidth, SizingMode heightMode, float availableHeight,
+    SizingMode lastWidthMode, float lastAvailableWidth, SizingMode lastHeightMode, float lastAvailableHeight,
+    float lastComputedWidth, float lastComputedHeight, float marginRow, float marginColumn, const Config*) {
+  // 負の大きさは、まだ測っていない印
+  if (lastComputedWidth < 0 || lastComputedHeight < 0) return false;
+  return same_result(widthMode, availableWidth - marginRow, lastWidthMode, lastAvailableWidth - marginRow, lastComputedWidth) &&
+      same_result(heightMode, availableHeight - marginColumn, lastHeightMode, lastAvailableHeight - marginColumn, lastComputedHeight);
+}
+} // namespace facebook::yoga
