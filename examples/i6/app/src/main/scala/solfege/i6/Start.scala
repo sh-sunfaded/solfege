@@ -74,7 +74,7 @@ object Start:
       val plain = digest(portable = true).pct(50)
       val fast  = sha < plain * 0.7
       val limit = if fast then 20 else 60
-      val load  = laps(Load).sorted.apply(times / 2)
+      val load  = laps(Load).sorted.apply(times / 2) // 回数が偶数だと真ん中は 2 つある。遅いほうで判定する (上の表の p50 は速いほう)
       Check.perf(load <= limit * 1_000_000L, f"UI の読み込み p50 ≤$limit ms (SHA 命令${if fast then "あり" else "なし"}の CPU、${load / 1e6}%.1f ms)")
     stage.close()
 

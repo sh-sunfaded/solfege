@@ -8,7 +8,7 @@ Scala Native 製のゲームに、WebView を使わず Scala 3 だけで UI を�
 
 仕様の正本は [SPEC.md](SPEC.md)、進み具合は [docs/stages.md](docs/stages.md)、increment ごとの結果は [docs/increments/](docs/increments/) にあります。
 
-> 開発中です。UI の計算層と host 側の橋渡し (I1)、図形と画像の描画 (I2)、日本語の文字 (I3)、操作とアニメーション (I4)、フレックスボックスのレイアウトと基本ウィジェット (I5) が動きます。残りは、実際のウィンドウとゲームにつなぐところ (I6) です。
+> v1 の範囲 (I1〜I6) はひととおり動きます。小さなアクションゲームにつないだ見本が [examples/i6](examples/i6/) にあります。実物の GPU での計測はまだで、性能の目標に届いていない項目があります ([I6 の記録](docs/increments/2026-12-23-i6.md))。
 
 ## UI の書き方
 
@@ -27,7 +27,9 @@ object Main extends SolfegeApp:
     )
 ```
 
-`:=` は決まった値、`<--` は値が変わるたびに更新される束縛です。変わった値だけがゲーム側へ送られます。会話のような長い文章は、`Topic[Utf8Text]` で受けて `text(...)` に渡すと、UI 側の GC の負担になりません。
+`:=` は決まった値、`<--` は値が変わるたびに更新される束縛です。変わった値だけがゲーム側へ送られます。会話やお知らせのように、画面に出すだけの文字は、`Topic[Utf8Text]` で受けて `text(...)` に渡すと、UI 側の GC の負担になりません (`String` は 1 文字ごとに 3 個のオブジェクトを作ります)。大きさはどれも px で、`lineHeight` も CSS のような倍率ではありません。
+
+名札や飛び出す数字のように毎フレーム動くものは、`position := Position.Absolute` にして `left` と `top` を px で動かします。位置だけの変化なら、レイアウトは計算し直しません。
 
 並べ方は CSS のフレックスボックスです。`row` は横に、`column` と `box` は縦に並べ、残りの場所は `flex := 1f` で分け合います。既定値が違う所 (縮まない、など) と、CSS と結果の違う場面は [SPEC.md](SPEC.md) の §6.1 にまとめてあります。
 
@@ -73,7 +75,39 @@ Launcher.start(HostConfig(fonts = Vector("main"), surfaceWidth = 1280, surfaceHe
 
 どの呼び出しも失敗を `Result` で返し (上の例では受け取っていません)、例外は投げません。UI が止まったフレームでも `draw()` は最後の画面を描きます。
 
+UI から届くイベントは `ui.host.on(heal)(n => …)` で受けます。呼ばれるのは `endFrame` の中です。そこでは求めを覚えておくだけにして、次のフレームの始めにまとめて行うと、ゲームの絵と UI が同じフレームで変わります。
+
+ウィンドウに sokol_app を使っているなら、届いたイベントは `SappInput.of(…)` で `Input` に変わります。ウィンドウを開くところから終わるところまでの見本は [Window.scala](examples/i6/game/src/main/scala/solfege/i6/Window.scala) と [Game.scala](examples/i6/game/src/main/scala/solfege/i6/Game.scala) です。
+
+UI の wasm の GC は、互いを参照するオブジェクトを片付けられません。画面が大きく変わる区切り (題名へ戻るときなど) で `ui.recycleUi()` を呼び、UI を作り直してください。画面はゲームが渡した状態から元に戻ります。
+
 どの要素に届けるか、UI とゲームのどちらの入力かは Solfege が決めます。ボタンや板の上の操作は UI のもの、何もない所の操作はゲームのもので、押したのを受け取った側が離したのも受け取ります。UI の要素に `focusable := true` を付ければ、Tab・方向キー・Enter でも操作できます。載せたとき・押したときの見た目は `hover(...)` や `active(...)` に値を書くだけで変わり、その計算はゲーム側で済むので UI の wasm は動きません。決まりの全体は [SPEC.md](SPEC.md) の §8 にあります。
+
+## 配布する
+
+ゲームは 1 つの実行ファイルになります。UI の wasm は、ビルドの途中で機械語にして (`.cwasm`) 実行ファイルに入れるので、遊ぶ人の機械でコンパイルを待つことはありません。
+
+`build.sbt` の `embedUi(UI のプロジェクト)` をゲームのプロジェクトに付けると、次の 3 つが `nativeLink` のたびに行われます (見本は `i6Game`)。
+
+1. UI を wasm にする (`fullLinkJS`)
+2. `solfege-precompile <main.wasm> <出力先>` で、`.cwasm` と、それを実行ファイルに入れる C のソースを作る
+3. ゲームと一緒にコンパイルしてリンクする
+
+ゲームは `Launcher.start` の代わりに `Launcher.startEmbedded(cfg)` を呼びます。起動のたびに SHA-256 を照合し、合わないときや、`.cwasm` を作ったときと違う設定 (`fuel` など) で起動したときは、一緒に入れてある `.wasm` をその場でコンパイルして続けます。どちらになったかは `ui.host.loadedBy` で分かります。
+
+遊ぶ人の機械に要る共有ライブラリは、見本のゲームでは次のとおりです。
+
+| | 要るもの |
+|---|---|
+| Linux x64 | glibc 2.38 以上、libstdc++ (GLIBCXX_3.4.32 以上)、libGL、libX11、libXi、libXcursor (Ubuntu 24.04 でビルドした場合) |
+| Windows x64 | CI で調べている途中 |
+
+気をつけること:
+
+- **Linux では、対象にするいちばん古いディストリビューションでビルドする**。新しい glibc や libstdc++ でビルドすると、古いものしか無い機械では起動しません
+- **フォントは自分で添える**。実行ファイルに入っているのは英数字だけの予備のフォントです
+- **ライセンスの表示を付ける**。[NOTICE](NOTICE) の「配布物に入るもの」が対象です
+- **Solfege は LGPL-3.0-only** です。静的にリンクして配るときは、Solfege のソースに加えて、Solfege を差し替えてリンクし直すのに要るもの (ゲームのオブジェクトファイルなど) も渡せるようにする決まりがあります (LGPL-3.0 の 4 条 d)
 
 ## 必要環境
 
@@ -82,7 +116,7 @@ v1 の対象は **Linux x86_64 と Windows x86_64** です (macOS は v1.1 の�
 | | Linux | Windows |
 |---|---|---|
 | 共通 | JDK 21、sbt 2.1 系、Python 3、clang | 同左 (LLVM の clang と Visual Studio の C++ ビルドツール) |
-| Boehm GC と描画 | `apt install libgc-dev libgl-dev libegl-dev` (検査には Mesa の llvmpipe も使う) | `vcpkg install bdwgc --triplet x64-windows-static-md` を入れ、環境変数 `SOLFEGE_GC_HOME` で場所を渡す |
+| Boehm GC と描画 | `apt install libgc-dev libgl-dev libegl-dev` (検査には Mesa の llvmpipe も使う)。ウィンドウを開くゲームには `libx11-dev libxi-dev libxcursor-dev` も | `vcpkg install bdwgc --triplet x64-windows-static-md` を入れ、環境変数 `SOLFEGE_GC_HOME` で場所を渡す |
 
 wasmtime などの C ライブラリは `deps/lock` に書かれた版とハッシュで `deps/fetch.py` が取得し、`deps/vendor/` に置きます。
 
@@ -95,6 +129,7 @@ scripts/run-i2.sh          # 描画: ゴールデン画像との比較、参照�
 scripts/run-i3.sh          # 文字: 整形の既知答案、輪郭との比較、ゴールデン画像、計測
 scripts/run-i4.sh          # 操作: マウス・キーボードから画面の変化まで、ゴールデン画像、計測
 scripts/run-i5.sh          # レイアウトとウィジェット: ブラウザーの答えとの比較、差分 = 全体の試験、ゴールデン画像、計測
+scripts/run-i6.sh          # 見本のゲーム: 台本どおりの操作、本物のウィンドウ、長時間の自動操作、フレーム時間、起動の時間
 ```
 
 個別に動かす場合:
@@ -118,7 +153,8 @@ CI は同じ検査を Linux x64 と Windows x64 で回します。
 | `solfege-gfx/` | 図形をまとめて GPU で描く部分 (sokol_gfx) と画像の管理 |
 | `solfege-text/` | 文字: 整形 (HarfBuzz)、行分割と禁則、字形の絵 (FreeType) |
 | `solfege-game/` | ゲームに組み込む入口 (`Launcher` と `Solfege`)。上の 4 つを束ね、入力の振り分け・スクロール・アニメーションを受け持つ |
-| `examples/` | increment ごとの検査とサンプル。`examples/i0a/` は最初の実証の記録 |
+| `solfege-precompile/` | UI の wasm を、実行ファイルに入れる形にするビルド用の道具 |
+| `examples/` | increment ごとの検査とサンプル。`examples/i6/` は見本のゲーム、`examples/i0a/` は最初の実証の記録 |
 
 ## 制限 (v1)
 
@@ -126,4 +162,4 @@ CI は同じ検査を Linux x64 と Windows x64 で回します。
 
 ## ライセンス
 
-LGPL-3.0-only ([LICENSE](LICENSE))。静的リンクしてゲームを配布する場合、ソース提供の義務がかかるのは Solfege の部分です。依存ライブラリの一覧は [NOTICE](NOTICE) にあります。
+LGPL-3.0-only ([LICENSE](LICENSE))。静的リンクしてゲームを配布する場合、ソース提供の義務がかかるのは Solfege の部分です (リンクし直すのに要るものも渡せるようにします。「[配布する](#配布する)」を参照)。依存ライブラリの一覧は [NOTICE](NOTICE) にあります。
