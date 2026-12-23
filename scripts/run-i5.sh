@@ -31,6 +31,7 @@ check() {
   {
     "$exe" layout "$answers"/{flex,random,differs,images}.txt || failed=1
     "$exe" faults || failed=1
+    "$exe" moves || failed=1
   } >"$out/layout.log" 2>&1
   # 長く回すだけのものは並べて動かし、制限時間のあるものと時間を測るものは単独で動かす
   local pids=() k

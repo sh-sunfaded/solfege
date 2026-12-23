@@ -19,6 +19,8 @@ Solfege 本体は LGPL-3.0-only (LICENSE参照)。以下の依存はすべてper
 | FreeType | 2.15.0 | FTL | https://gitlab.freedesktop.org/freetype/freetype |
 | M PLUS 1p Regular の一部 (内蔵フォント、ASCII と「…」) | google/fonts @ ba5b6e5 | OFL-1.1 (`solfege-text/OFL.txt`) | https://github.com/coz-m/MPLUS_FONTS |
 
+OS が持っているものは配布物に入れず、共有ライブラリとして使う。Linux では glibc、libstdc++、OpenGL、X11 (libX11・libXi・libXcursor)、Windows では Direct3D 11 などの OS の部品と Microsoft の C++ ランタイム。Boehm GC は、どちらの OS でも実行ファイルに入る。
+
 FreeType のライセンス (FTL) は、配布物の説明書に次の表示を求めている。Solfege を組み込んだゲームにも同じ表示を付けること:
 
 > Portions of this software are copyright © 2026 The FreeType Project (www.freetype.org). All rights reserved.
@@ -35,6 +37,7 @@ FreeType のライセンス (FTL) は、配布物の説明書に次の表示を�
 | stb_image_write (検査ランナーの PNG 出力) | v1.19 (stb @ 2186693) | MIT または public domain | https://github.com/nothings/stb |
 | stb_truetype (I3 の検査で、描いた文字の比較相手) | v1.28 (stb @ 2186693) | MIT または public domain | https://github.com/nothings/stb |
 | M PLUS 1p Regular / Bold、Noto Sans JP (検査と見本に使うフォント。repo には入れない) | google/fonts @ ba5b6e5 | OFL-1.1 | https://github.com/google/fonts |
+| Xvfb と libXtst (I6 の検査で、本物のウィンドウを画面なしで開いて操作する。OS の配布版) | Ubuntu 24.04 のもの | MIT 系 (X.Org) | https://www.x.org/ |
 | fontTools (内蔵フォントの切り出しと、整形の答案づくり) | 4.69.1 | MIT | https://github.com/fonttools/fonttools |
 | uharfbuzz (整形の答案づくり) | 0.57.0 | Apache-2.0 | https://github.com/harfbuzz/uharfbuzz |
 

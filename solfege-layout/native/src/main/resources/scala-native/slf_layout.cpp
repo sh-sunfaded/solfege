@@ -40,7 +40,8 @@ struct Layout {
   int roots = 0;
   std::vector<YGNodeRef> nodes; // 番号 → ノード。空きは nullptr
   // Yoga が前の結果を使い回してはいけない値を持っているか (プロパティごとに 1 ビット)。割合で書かれた余白と最小・最大の
-  // 大きさ、flexBasis、それにベースライン揃え。親の大きさだけが変わったことなどに Yoga は気づかないので、毎回計算し直す
+  // 大きさ、flexBasis、それにベースライン揃え。親の大きさだけが変わったことなどに Yoga は気づかないので、毎回計算し直す。
+  // ほかに、余りを子の両側に配るか (Spread。settle を見よ)
   std::vector<uint32_t> relative;
   std::vector<int> watched; // relative が 0 でないノード。0 に戻ったものは次の計算のときに外す
   std::vector<uint8_t> lined; // 子を行に分けて並べる入れ物か (lost_margin を見よ)。結果を読むときに書く
@@ -48,6 +49,7 @@ struct Layout {
 };
 
 constexpr uint32_t Listed = 1u << 31; // watched に入っている
+constexpr uint32_t Spread = 1u << 4;  // justifyContent が SpaceAround
 
 int index_of(YGNodeConstRef n) {
   return static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(n)));
@@ -369,10 +371,10 @@ void set(Layout& l, int node, int prop, int64_t raw) {
     case 34: YGNodeStyleSetOverflow(n, static_cast<YGOverflow>(code)); break;
     default: return;
   }
-  if (prop == 5 || prop == 6 || prop == 11 || (prop >= 14 && prop <= 17) || (prop >= 21 && prop <= 28)) {
+  if ((prop >= 4 && prop <= 6) || prop == 11 || (prop >= 14 && prop <= 17) || (prop >= 21 && prop <= 28)) {
     uint32_t& bits = l.relative[node];
     // flexBasis は px でも、親の大きさが決まっていないときには使われない
-    const bool on = prop < 11 ? code == YGAlignBaseline : prop == 11 ? d.unit != Auto : d.unit == Percent;
+    const bool on = prop == 4 ? code == YGJustifySpaceAround : prop < 11 ? code == YGAlignBaseline : prop == 11 ? d.unit != Auto : d.unit == Percent;
     bits = on ? bits | 1u << prop : bits & ~(1u << prop);
     if (bits != 0 && (bits & Listed) == 0) {
       l.watched.push_back(node);
@@ -395,15 +397,27 @@ void touch_line(Node* container) {
   }
 }
 
-/** 前の結果を使い回してはいけないノードを、計算し直す対象に加える。 */
+/** 余りを子の両側に配る入れ物の、寄せ方を決める。Yoga 3.0.2 は余りを並ぶ子の数で割るので、子がどれも流れから外れているか
+  * 消えていると、最小の大きさのある入れ物が無限に大きくなる。並ぶ子がいなければ中央寄せにする。流れから外れた子の
+  * 置き場所は、どちらでも同じ。 */
+void settle(YGNodeRef ref) {
+  const Node* n = resolveRef(ref);
+  bool any = false;
+  for (size_t i = 0; i < n->getChildCount() && !any; i++) any = flows(n->getChild(i));
+  YGNodeStyleSetJustifyContent(ref, any ? YGJustifySpaceAround : YGJustifyCenter);
+}
+
+/** 計算の前に手当てのいるノードを見る。前の結果を使い回してはいけないものは、計算し直す対象に加える。 */
 void touch_relative(Layout& l) {
   size_t kept = 0;
   for (int node : l.watched) {
-    if ((l.relative[node] & ~Listed) != 0) {
+    const uint32_t why = l.relative[node] & ~Listed;
+    if (why != 0) {
       Node* n = resolveRef(l.nodes[node]);
-      n->markDirtyAndPropagate();
-      if ((l.relative[node] & 1u << 5) != 0) touch_line(n);
-      if ((l.relative[node] & 1u << 6) != 0) touch_line(n->getOwner());
+      if ((why & Spread) != 0) settle(l.nodes[node]);
+      if ((why & ~Spread) != 0) n->markDirtyAndPropagate();
+      if ((why & 1u << 5) != 0) touch_line(n);
+      if ((why & 1u << 6) != 0) touch_line(n->getOwner());
       l.watched[kept++] = node;
     } else {
       l.relative[node] = 0;

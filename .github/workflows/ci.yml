@@ -37,10 +37,10 @@ jobs:
       - name: 単体テスト・負例・wasm のリンク
         run: >-
           sbt "irJVM/testFull; uiJVM/testFull; hostJVM/testFull; layoutJVM/testFull; gfxJVM/testFull; textJVM/testFull; gameJVM/testFull;
-          irNegative/checkNegative; i1Ui/fullLinkJS; i1Ui/fastLinkJS; i2Ui/fullLinkJS; i3Ui/fullLinkJS; i4Ui/fullLinkJS; i5Ui/fullLinkJS"
+          irNegative/checkNegative; i1Ui/fullLinkJS; i1Ui/fastLinkJS; i2Ui/fullLinkJS; i3Ui/fullLinkJS; i4Ui/fullLinkJS; i5Ui/fullLinkJS; i6Ui/fullLinkJS"
       - name: ABI 検証
         run: |
-          for m in i1-ui i2-ui i3-ui i4-ui i5-ui; do
+          for m in i1-ui i2-ui i3-ui i4-ui i5-ui i6-ui; do
             python3 -I scripts/abi_check.py "target/out/sjs1/scala-3.10.1/$m/$m-opt/main.wasm" --release --max-bytes 1048576
           done
       - name: 変換済みのシェーダが元と合っているか
@@ -87,10 +87,12 @@ jobs:
           path: target/out/sjs1/scala-3.10.1
       - name: ネイティブの道具 (Linux)
         if: runner.os == 'Linux'
-        # Mesa の llvmpipe (CPU で描く OpenGL) と EGL で、GPU も画面もなしに描画を検査する
+        # Mesa の llvmpipe (CPU で描く OpenGL) と EGL で、GPU も画面もなしに描画を検査する。
+        # I6 の本物のウィンドウは、画面のない X サーバー (Xvfb) の中に開く
         run: >-
           sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends
           clang libgc-dev libgl-dev libegl-dev libegl-mesa0 libgl1-mesa-dri
+          libx11-dev libxi-dev libxcursor-dev libxtst-dev libglx-mesa0 xvfb
       - name: ネイティブの道具 (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -102,7 +104,10 @@ jobs:
         run: python3 -I deps/fetch.py
       - name: ランナーのビルド
         id: build
-        run: sbt "i1/nativeLink; i2/nativeLink; i3/nativeLink; i4/nativeLink; i5/nativeLink"
+        # 実行ファイルに入れる UI は、wasm の job がリンクしたものを使う (両方の OS で同じ .wasm になる)
+        env:
+          SOLFEGE_PREBUILT_WASM: "1"
+        run: sbt "i1/nativeLink; i2/nativeLink; i3/nativeLink; i4/nativeLink; i5/nativeLink; i6Game/nativeLink; i6/nativeLink"
       - name: I1 の検査
         run: scripts/run-i1.sh check out/i1
       - name: I2 の検査 (描画)
@@ -121,10 +126,14 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         id: i5
         run: scripts/run-i5.sh check out/i5
+      - name: I6 の検査 (見本のゲーム)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: i6
+        run: scripts/run-i6.sh check out/i6
       - name: 描いた画像をログに書く (scripts/images.py)
-        if: ${{ !cancelled() && (steps.i2.outcome == 'failure' || steps.i3.outcome == 'failure' || steps.i4.outcome == 'failure' || steps.i5.outcome == 'failure') }}
+        if: ${{ !cancelled() && (steps.i2.outcome == 'failure' || steps.i3.outcome == 'failure' || steps.i4.outcome == 'failure' || steps.i5.outcome == 'failure' || steps.i6.outcome == 'failure') }}
         run: |
-          for i in i2 i3 i4 i5; do [ ! -d "out/$i" ] || python3 -I scripts/images.py dump "out/$i"; done
+          for i in i2 i3 i4 i5 i6; do [ ! -d "out/$i" ] || python3 -I scripts/images.py dump "out/$i"; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

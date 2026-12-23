@@ -453,6 +453,31 @@ row width=200 height=60 alignItems=start    | 0 0 200 60
   box width=20 height=20 right=5 bottom=-3  | 15 3 20 20
   box width=20 height=20                    | 40 0 20 20
 
+= 流れから外れた子だけの入れ物、余りを両側に配る (最小の高さは px)
+box width=200 height=150                                                 | 0 0 200 150
+  box position=absolute left=20 minHeight=30 justifyContent=spaceAround  | 20 0 0 30
+    box position=absolute left=5 top=5 width=20 height=10                | 25 5 20 10
+
+= 流れから外れた子だけの入れ物、余りを両側に配る (最小の高さは割合)
+box width=200 height=150                                                  | 0 0 200 150
+  box position=absolute left=20 minHeight=20% justifyContent=spaceAround  | 20 0 0 30
+    box position=absolute left=5 bottom=4 width=20 height=10              | 25 16 20 10
+
+= 流れから外れた子だけの横並び、余りを両側に配る
+box width=200 height=150                                               | 0 0 200 150
+  row position=absolute top=20 minWidth=30 justifyContent=spaceAround  | 0 20 30 0
+    box position=absolute left=5 top=5 width=20 height=10              | 5 25 20 10
+
+= 流れから外れた子だけの横並び、余りを均等に配る
+box width=200 height=150                                               | 0 0 200 150
+  row position=absolute top=20 minWidth=30 justifyContent=spaceEvenly  | 0 20 30 0
+    box position=absolute left=5 top=5 width=20 height=10              | 5 25 20 10
+
+= 消えている子だけの入れ物、余りを両側に配る
+box width=200 height=150                                                 | 0 0 200 150
+  box position=absolute left=20 minHeight=30 justifyContent=spaceAround  | 20 0 0 30
+    box width=20 height=10 display=none                                  | -
+
 # ---- 文字 ----
 = 列の幅で折り返す
 box width=100 height=100  | 0 0 100 100

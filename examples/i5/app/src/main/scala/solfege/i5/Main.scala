@@ -12,6 +12,7 @@ import solfege.stage.*
   *  - i5 layout <答案...>: レイアウトの答案 (examples/i5/answers) と照らし合わせる
   *  - i5 same [--from N] [--worlds N]: でたらめに変えた木で、差分の計算と全体の計算を比べる
   *  - i5 faults: レイアウトを計算できないとき
+  *  - i5 moves: 位置がずれただけのとき
   *  - i5 <verify|bench> <main.wasm> [--fonts <dir>] [--golden <dir>] [--out <dir>] [--update] [--frames N] [--seed N] [--deadline <ミリ秒>] [--hardware]
   *  - i5 record <答案> / i5 prune <答案>: 答えを今の結果で書き直す / 答えの合わない例を除く (答案を作るときだけ使う)
   *
@@ -41,12 +42,13 @@ object Main:
       case "layout" +: files if files.nonEmpty => files.foreach(Cases.run)
       case Vector("same")         => Same.run(args.int("from", 0), args.int("worlds", 400))
       case Vector("faults")       => Faults.run()
+      case Vector("moves")        => Moves.run()
       case Vector("verify", wasm) => Verify.run(Io.read(wasm), Fonts.of(args), args)
       case Vector("bench", wasm)  => Bench.run(Io.read(wasm), Fonts.of(args), args)
       case Vector("record", file) => Cases.record(file)
       case Vector("prune", file)  => Cases.prune(file)
       case _ =>
-        println("usage: i5 layout <file...> | same | faults | <verify|bench> <main.wasm> [--fonts dir] [--golden dir] [--out dir] [--update] [--frames N] [--seed N] [--deadline ms] [--hardware]")
+        println("usage: i5 layout <file...> | same | faults | moves | <verify|bench> <main.wasm> [--fonts dir] [--golden dir] [--out dir] [--update] [--frames N] [--seed N] [--deadline ms] [--hardware]")
         sys.exit(2)
     Check.finish()
 

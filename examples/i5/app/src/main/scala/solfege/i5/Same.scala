@@ -19,6 +19,10 @@ object Same:
     Check.section("文字の多い木で、幅を少しずつ変える")
     compare("文字の多い木", from, worlds, seed => World(Random(seed), 4 + seed % 16, wordy = true))
 
+    // 位置がずれただけの要素は、Yoga を呼ばずに置き直す。指定の仕方 (px・割合・なし、片側・両側) が変わるときも確かめる
+    Check.section("浮いた要素の多い木で、位置を変える")
+    compare("浮いた要素の多い木", from, worlds, seed => World(Random(seed), 4 + seed % 24, floating = true))
+
     Check.section("とても大きな値")
     val t = Tally()
     var seed = from
@@ -67,9 +71,9 @@ object Same:
     var bad: Option[String] = None
 
   /** 1 本の木と、それを差分で追いかける計算 (a)、毎回はじめからやり直す計算 (b)。wild はとても大きな値も使う。
-    * wordy は、折り返す文字と、幅に関わる値を中心にする。
+    * wordy は、折り返す文字と、幅に関わる値を中心にする。floating は、流れから外れた要素とその位置を中心にする。
     */
-  private final class World(rnd: Random, most: Int, var wild: Boolean = false, wordy: Boolean = false):
+  private final class World(rnd: Random, most: Int, var wild: Boolean = false, wordy: Boolean = false, floating: Boolean = false):
     private val tree = RetainedTree()
     private val a = YogaLayout.create(Words).fold(e => throw IllegalStateException(e), identity)
     private val b = YogaLayout.create(Words).fold(e => throw IllegalStateException(e), identity)
@@ -126,6 +130,9 @@ object Same:
       if kind == NodeKind.Text then
         words(n)
         if wordy then raw(n, pick(Vector(Props.MarginLeft.id, Props.MarginRight.id)), summon[Bits[Dim]].to(Dim.px(rnd.nextInt(16).toFloat)))
+      if floating && rnd.nextInt(4) > 0 then
+        raw(n, Props.PositionType.id, Position.Absolute.ordinal.toLong)
+        for p <- insets if rnd.nextInt(3) == 0 do raw(n, p, value(p))
       for _ <- 0 until rnd.nextInt(5) do set(n)
 
     private def words(n: TreeNode): Unit =
@@ -160,13 +167,20 @@ object Same:
         val v = F32.unpack(n.valueOf(p)) + rnd.nextInt(25) - 12f
         raw(n, p, summon[Bits[Dim]].to(Dim.px(math.min(maxOf(p), math.max(minOf(p), v)))))
 
+    /** 位置を変える。ほとんどは、いま指定されている側の px だけ。 */
+    private def shove(n: TreeNode): Unit =
+      val px = insets.filter(p => (n.valueOf(p) >>> 32) == Dim.UnitPx)
+      if px.isEmpty || rnd.nextInt(6) == 0 then raw(n, pick(insets), value(pick(insets)))
+      else raw(n, pick(px), summon[Bits[Dim]].to(Dim.px((rnd.nextInt(3200) - 800) / 16f)))
+
     /** 1 か所を変える。 */
     private def change(): Unit =
       val ns = live.filterNot(_.isLayerRoot)
       if ns.isEmpty then add()
       else
         val n = pick(ns)
-        rnd.nextInt(26) match
+        if floating && rnd.nextInt(3) > 0 then shove(n)
+        else rnd.nextInt(26) match
           case 0 | 1 | 2 | 3 => if ns.length < most then add() else send(Patch.Remove(n.id))
           case 4             => send(Patch.Remove(n.id))
           case 5 | 6         =>
@@ -252,6 +266,8 @@ object Same:
     Props.Width, Props.MinWidth, Props.MaxWidth, Props.FlexBasis, Props.PaddingLeft, Props.PaddingRight, Props.MarginLeft, Props.MarginRight,
     Props.ColumnGap, Props.FlexDirection, Props.FlexGrow, Props.FlexShrink, Props.AlignItems, Props.AlignSelf, Props.FlexWrap
   ).map(_.id)
+
+  private val insets: Vector[Int] = Vector(Props.Left, Props.Top, Props.Right, Props.Bottom).map(_.id)
 
   /** 大きさや位置に関わるプロパティ。 */
   private val props: Vector[Int] =

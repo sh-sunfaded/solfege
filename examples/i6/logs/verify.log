@@ -1,0 +1,98 @@
+描画: gl / llvmpipe (LLVM 20.1.2, 256 bits) (OpenGL 4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5)
+ゴールデン画像 examples/i6/golden/gl、許容: 成分の差 2、画素の 0.05%
+CHECK PASS 実行ファイルに入れた .cwasm が、照合を通って動く
+
+## 題名
+CHECK PASS title: ゴールデン画像と一致 (違う画素 0 / 518400 (0.0000%), 最大差 0)
+CHECK PASS title: d3d11 のゴールデン画像ともほぼ同じ (差 4 まで許容: 違う画素 91 / 518400 (0.0176%), 最大差 8)
+CHECK PASS 炎がゆらいでいる間、UI は何も計算しない
+CHECK PASS マウスを乗せると色が変わる。wasm は呼ばない
+CHECK PASS 「はじめる」: 次のフレームで、ゲームと UI がそろって変わる
+
+## 戦い: 入力の振り分け
+CHECK PASS D を 30 フレーム押すと、30 歩だけ右へ歩く (881.00037)
+CHECK PASS 離すと止まる
+CHECK PASS 森を押している間、玉を投げ続ける
+CHECK PASS 名札の上を押しても、ゲームに届く
+CHECK PASS 体力の枠の上を押しても、玉は飛ばない
+CHECK PASS 「薬」のボタン: 次のフレームで薬を飲み、体力と残りの表示もそのフレームで変わる (HP 75、残り 2)
+CHECK PASS ボタンを押しても、玉は飛ばない
+CHECK PASS 1 のキーでも飲める
+CHECK PASS 元気なら減らない
+CHECK PASS Space で「はらい火」が広がる
+CHECK PASS たまるまでは、ボタンを押しても何も起きず、ゲームにも届かない
+
+## 戦い: 見た目
+1500 フレーム遊んだ: 影 24、数字 4、はらった影 35、HP 100
+CHECK PASS battle: ゴールデン画像と一致 (違う画素 0 / 518400 (0.0000%), 最大差 0)
+CHECK PASS battle: d3d11 のゴールデン画像ともほぼ同じ (差 4 まで許容: 違う画素 0 / 518400 (0.0000%), 最大差 3)
+CHECK PASS 得点・体力・かがり火の表示がゲームと同じ (550 点)
+
+## 話
+CHECK PASS そばに行くと「話す」が出る
+CHECK PASS E で話しかけたフレームに、話の枠が出る
+CHECK PASS 話している間、夜は進まず、W でも歩かない
+CHECK PASS talk: ゴールデン画像と一致 (違う画素 0 / 518400 (0.0000%), 最大差 0)
+CHECK PASS talk: d3d11 のゴールデン画像ともほぼ同じ (差 4 まで許容: 違う画素 0 / 518400 (0.0000%), 最大差 3)
+CHECK PASS キーボードで 2 つめの答えを選ぶ
+CHECK PASS Esc で話をやめる
+CHECK PASS 薬をもらう (3)
+CHECK PASS 2 度はもらえない
+
+## 休む・設定
+CHECK PASS Esc を押したフレームに、休む画面が出る
+CHECK PASS Enter で戻る。W を押したまま休んでも、戻ったときに歩き出さない
+CHECK PASS キーボードで明るくする (120)
+CHECK PASS 森が明るくなる
+CHECK PASS 影を多くする
+CHECK PASS マウスでも変えられる
+CHECK PASS settings: ゴールデン画像と一致 (違う画素 0 / 132000 (0.0000%), 最大差 0)
+CHECK PASS settings: d3d11 のゴールデン画像ともほぼ同じ (差 4 まで許容: 違う画素 0 / 132000 (0.0000%), 最大差 1)
+CHECK PASS Esc で休む画面に戻る
+CHECK PASS もう一度 Esc でゲームに戻る
+CHECK PASS ウィンドウが後ろへ回ると、ひとりでに休む
+CHECK PASS 戻ってきても、選ぶまでは休んだまま
+CHECK PASS 「続ける」: 次のフレームで、ゲームと UI がそろって変わる
+CHECK PASS 後ろへ回る前に押していたボタンは、離したことになっている
+
+## 終わり
+CHECK PASS 体力が尽きたフレームに、終わりの画面が出る
+CHECK PASS 押したままの指を「もう一度」の上で離しても、押したことにならない
+CHECK PASS over: ゴールデン画像と一致 (違う画素 0 / 132000 (0.0000%), 最大差 0)
+CHECK PASS over: d3d11 のゴールデン画像ともほぼ同じ (差 4 まで許容: 違う画素 0 / 132000 (0.0000%), 最大差 3)
+CHECK PASS 「もう一度」: 次のフレームで、ゲームと UI がそろって変わる
+CHECK PASS 新しい夜が始まる
+CHECK PASS 朝まで守ると、夜が明ける
+CHECK PASS Esc で題名へ戻る
+CHECK PASS 「終わる」がゲームに届く
+CHECK PASS UI は一度も止まらず、例外も出していない 
+CHECK PASS 台本: sokol の検査と GPU のエラーが 0 件
+
+## UI が止まっても、ゲームは続く
+CHECK PASS 設定が違って .cwasm を使えないときは、.wasm をその場でコンパイルする (Fallback(初期化に失敗しました: deserialize: Module was compiled without fuel support but it is enabled for the host))
+1 フレームで使う命令数
+  戦いの画面を開く: 1312022
+  その後の 2 秒: 4069
+  休む画面を開く: 105505
+  題名へ戻る: 98591
+CHECK PASS 戦いの画面を開くときだけ、制限 (524808) にかかる
+CHECK PASS 戦いの画面を開くフレームで、UI が制限にかかって止まる (UI が停止しました (OUT_OF_FUEL): error while executing at wasm backtrace:
+    0:  0x457da - <unknown>!<wasm function 827>
+    1:  0x4585f - <unknown>!<wasm function 828>
+    2:  0x53f29 - <unknown>!<wasm function 1582>
+    3:  0x3ec5c - <unknown>!<wasm function 550>
+    4:  0x3ed08 - <unknown>!<wasm function 552>
+    5:  0x3ed45 - <unknown>!<wasm function 554>
+    6:  0x4bc20 - <unknown>!<wasm function 1057>
+    7:  0x4b118 - <unknown>!<wasm function 1054>
+    8:  0x4ac6c - <unknown>!<wasm function 1047>
+    9:  0x5ae4a - <unknown>!<wasm )
+CHECK PASS そのフレームにも、夜は 1 歩進んでいる
+CHECK PASS 次のフレームには、作り直した UI が戦いの画面を出している
+CHECK PASS その後は止まらない
+CHECK PASS 1 分に 4 回止まったら、UI を諦める (4 回)
+CHECK PASS UI を諦めた後も、夜は進み、キーで歩ける
+CHECK PASS 休むのと戻るのも、キーでできる
+CHECK PASS 止まる UI: sokol の検査と GPU のエラーが 0 件
+
+結果: 合格 64 / 不合格 0
