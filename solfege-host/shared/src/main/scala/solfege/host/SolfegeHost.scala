@@ -92,6 +92,8 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
   var lastFuelUsed = 0L
   var totalPatches = 0L
 
+  /** UI モジュールをどう用意したか。`Fallback` なら、配布物の .cwasm が壊れているか、作ったときと設定が違う。 */
+  def loadedBy: LoadPath = module.loadedBy
   def phase: Phase = phaseNow
   def health: UiHealth = healthNow
   /** UI を諦めた原因。`health` が `Stopped` のときだけある。 */

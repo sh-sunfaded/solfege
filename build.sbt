@@ -118,12 +118,20 @@ val gameSettings = nativeSettings ++ Seq(
   }
 )
 
-/** 画面のない舞台 (examples/stage) を使う検査ランナーの設定。sokol の組み込み方をそろえるヘッダは solfege-gfx のものを使う。 */
-val stageSettings = gameSettings ++ Seq(
+/** 自分でも sokol を使うアプリの設定。組み込み方をそろえるヘッダ slf_sokol.h は solfege-gfx のものを使う。 */
+val sokolSettings = gameSettings ++ Seq(
   nativeConfig ~= { c =>
     val header = file("solfege-gfx/native/src/main/resources/scala-native").getAbsoluteFile.toPath.normalize.toString.replace('\\', '/')
-    c.withCompileOptions(_ :+ s"-I$header").withLinkingOptions(_ ++ (if (isWindows) Nil else Seq("-lEGL")))
+    c.withCompileOptions(_ :+ s"-I$header")
   }
+)
+/** 画面のない舞台 (examples/stage) を使う検査ランナーの設定。 */
+val stageSettings = sokolSettings ++ Seq(
+  nativeConfig ~= { c => if (isWindows) c else c.withLinkingOptions(_ :+ "-lEGL") }
+)
+/** sokol_app でウィンドウを開くゲームの設定。Windows のライブラリは sokol_app.h が自分で指示する。 */
+val windowSettings = sokolSettings ++ Seq(
+  nativeConfig ~= { c => if (isWindows) c else c.withLinkingOptions(_ ++ Seq("-lX11", "-lXi", "-lXcursor")) }
 )
 
 // ---- host: wasmtime の埋め込み・フレームの調停・復旧。OS に依存しない部分は JVM で単体テストする ----
@@ -178,6 +186,34 @@ lazy val game = crossProject(NativePlatform, JVMPlatform)
   .nativeSettings(gameSettings)
 lazy val gameJVM    = game.jvm.dependsOn(ui.jvm % Test, hostJVM % "test->test", text.jvm % "test->test")
 lazy val gameNative = game.native
+
+// ---- 配布用: UI の wasm を事前コンパイルして、ゲームの実行ファイルに入れる道具 (SPEC §10) ----
+lazy val precompile = project
+  .in(file("solfege-precompile"))
+  .enablePlugins(ScalaNativePlugin)
+  .dependsOn(host.native)
+  .settings(name := "solfege-precompile", Compile / mainClass := Some("solfege.precompile.Main"))
+  .settings(commonScala3)
+  .settings(nativeSettings)
+
+/** UI アプリの wasm を実行ファイルに入れる。ゲームは `Launcher.startEmbedded` で起動する。
+  *
+  * CI は別の job がリンクした .wasm を置いてから動かすので、`SOLFEGE_PREBUILT_WASM` があればリンクし直さない。
+  */
+def embedUi(app: Project) = {
+  val linked: Def.Initialize[Task[File]] =
+    if (sys.env.contains("SOLFEGE_PREBUILT_WASM")) Def.task((app / Compile / fullLinkJS / scalaJSLinkerOutputDirectory).value)
+    else app / Compile / fullLinkJSOutput
+  Seq(
+    Compile / resourceGenerators += Def.task {
+      EmbedUi.run(
+        tool = fileConverter.value.toPath((precompile / Compile / nativeLink).value),
+        wasm = linked.value.toPath.resolve("main.wasm"),
+        out = (Compile / resourceManaged).value.toPath
+      )
+    }.taskValue
+  )
+}
 
 // ---- examples の共通部品 (検査の集計と分位点) ----
 lazy val kit = project
@@ -282,10 +318,41 @@ lazy val i5 = project
   .settings(commonScala3)
   .settings(stageSettings)
 
+// ---- examples/i6: 見本のゲーム「灯守」。UI の .cwasm を実行ファイルに入れる ----
+/** UI とゲームの約束 (topic とイベント)。両方のソースに入れる。 */
+val i6Contract = Compile / unmanagedSourceDirectories += file("examples/i6/contract").getAbsoluteFile
+
+lazy val i6Ui = project
+  .in(file("examples/i6/ui"))
+  .enablePlugins(ScalaJSPlugin)
+  .dependsOn(ui.js)
+  .settings(name := "i6-ui", Compile / mainClass := Some("solfege.i6.ui.Main"), i6Contract)
+  .settings(commonScala3)
+  .settings(uiAppSettings)
+
+lazy val i6Game = project
+  .in(file("examples/i6/game"))
+  .enablePlugins(ScalaNativePlugin)
+  .dependsOn(gameNative)
+  .settings(name := "i6-game", Compile / mainClass := Some("solfege.i6.Play"), i6Contract)
+  .settings(commonScala3)
+  .settings(windowSettings)
+  .settings(embedUi(i6Ui))
+
+// ゲームを台本どおりに動かす検査と、フレームの予算の計測
+lazy val i6 = project
+  .in(file("examples/i6/app"))
+  .enablePlugins(ScalaNativePlugin)
+  .dependsOn(i6Game, stage)
+  .settings(name := "i6", Compile / mainClass := Some("solfege.i6.Main"))
+  .settings(commonScala3)
+  .settings(windowSettings)
+  .settings(nativeConfig ~= { c => if (isWindows) c else c.withLinkingOptions(_ ++ Seq("-lEGL", "-lXtst")) })
+
 // ---- まとめ (`sbt test` などの対象)。負例は入れない ----
 lazy val root = project
   .in(file("."))
   .settings(name := "solfege", publish / skip := true)
   .aggregate(ir.js, ir.native, ir.jvm, uiAbi, ui.js, ui.jvm, host.native, hostJVM)
-  .aggregate(layout.native, layout.jvm, gfx.native, gfx.jvm, text.native, text.jvm, gameNative, gameJVM)
-  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2, i3Ui, i3, i4Ui, i4, i5Ui, i5)
+  .aggregate(layout.native, layout.jvm, gfx.native, gfx.jvm, text.native, text.jvm, gameNative, gameJVM, precompile)
+  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2, i3Ui, i3, i4Ui, i4, i5Ui, i5, i6Ui, i6Game, i6)

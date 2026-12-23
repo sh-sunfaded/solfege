@@ -18,10 +18,16 @@ object Launcher:
       wasm: Array[Byte],
       precompiled: Option[Precompiled] = None,
       pass: PassFormat = PassFormat()
-  ): Result[SolfegeError, Solfege] =
+  ): Result[SolfegeError, Solfege] = launch(cfg, pass)(WasmModule.load(_, precompiled, wasm))
+
+  /** 実行ファイルに入れた UI を起動する (配布用)。入れ方は README の「配布する」。そのほかは `start` と同じ。 */
+  def startEmbedded(cfg: HostConfig, pass: PassFormat = PassFormat()): Result[SolfegeError, Solfege] =
+    launch(cfg, pass)(WasmModule.embedded(_))
+
+  private def launch(cfg: HostConfig, pass: PassFormat)(load: WasmEngine => Result[SolfegeError, WasmModule]): Result[SolfegeError, Solfege] =
     for
       engine <- WasmEngine.create(EngineConfig.of(cfg))
-      module <- WasmModule.load(engine, precompiled, wasm).left.map(closing(engine.close()))
+      module <- load(engine).left.map(closing(engine.close()))
       close = () =>
         module.close()
         engine.close()
