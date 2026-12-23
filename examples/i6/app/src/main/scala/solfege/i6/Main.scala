@@ -47,9 +47,12 @@ object Main:
 
   /** 実行ファイルに入れた UI でゲームを始める。 */
   def open(args: Args, width: Int, height: Int, seed: Int)(tune: HostConfig => HostConfig = identity): Either[String, Game] =
-    val c = Game.config(width, height)
-    solfege.game.Launcher.startEmbedded(tune(c.copy(frameDeadlineMs = args.int("deadline", c.frameDeadlineMs))))
+    solfege.game.Launcher.startEmbedded(tune(config(args, width, height)))
       .left.map(_.message).flatMap(Game.assemble(_, assets(args), seed))
+
+  def config(args: Args, width: Int, height: Int): HostConfig =
+    val c = Game.config(width, height)
+    c.copy(frameDeadlineMs = args.int("deadline", c.frameDeadlineMs))
 
   def assets(args: Args): String = args.get("assets").getOrElse("deps/vendor")
 
