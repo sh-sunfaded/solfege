@@ -5,7 +5,7 @@ import java.nio.file.{Files, Paths}
 import scala.collection.mutable.ArrayBuffer
 
 import solfege.game.{Handled, Input, Launcher, Solfege}
-import solfege.host.{FrameInfo, HostConfig, Result, SolfegeError}
+import solfege.host.{Clock, FrameInfo, HostConfig, Result, SolfegeError}
 import solfege.ir.*
 
 import Contract.*
@@ -32,8 +32,8 @@ final class Game(val ui: Solfege, canvas: Canvas, seed: Int = 1):
   private var mouseX  = 0f
   private var mouseY  = 0f
 
-  private var tick     = 0
-  private var clockUs  = 0L
+  private var elapsedUs = 0L // 始まってからの時間
+  private var clockUs  = 0L  // 進行にまだ使っていない時間
   private var shake    = 0
   private var noticed  = Vector.empty[(Message, Int)] // お知らせと、残りの歩数
   private var noticeId = 0
@@ -53,6 +53,12 @@ final class Game(val ui: Solfege, canvas: Canvas, seed: Int = 1):
   on(setOption)((which, value) => if which >= 0 && which < Options.Size then settings(which) = value.toLong)
 
   def mode: Mode = now
+  /** 画面の左上に当たる、森の座標。 */
+  def viewX: Float = scenery.left
+  def viewY: Float = scenery.top
+  /** マウスの場所 (論理ピクセル)。 */
+  def pointerX: Float = mouseX
+  def pointerY: Float = mouseY
 
   private def fresh(): Sim =
     val s = Sim(night)
@@ -70,6 +76,8 @@ final class Game(val ui: Solfege, canvas: Canvas, seed: Int = 1):
     sim = fresh()
     noticed = Vector.empty
     now = Mode.Title
+    // 夜が 1 つ終わるたびに UI を作り直し、UI の側に溜まったものを捨てる (SPEC §15.3)
+    ui.recycleUi(): Unit
   /** 押しているものをすべて離したことにする。 */
   private def release(): Unit =
     java.util.Arrays.fill(held, false)
@@ -101,6 +109,11 @@ final class Game(val ui: Solfege, canvas: Canvas, seed: Int = 1):
         else if k == KeyCode.Escape then
           release()
           now = Mode.Paused
+    // ほかの場面のキーは UI が受ける。ここへ来るのは UI が止まっているときで、キーだけでも続けられるようにする
+    case Input.KeyDown(k, false, _) if !h.consumed && (k == KeyCode.Enter || k == KeyCode.Escape) => now match
+      case Mode.Paused | Mode.Talking => now = Mode.Playing
+      case Mode.Title | Mode.Over | Mode.Dawn => if k == KeyCode.Enter then begin()
+      case Mode.Playing => ()
     case _ => ()
 
   private def set(k: KeyCode, down: Boolean): Unit = if k.code >= 0 && k.code < held.length then held(k.code) = down
@@ -139,28 +152,48 @@ final class Game(val ui: Solfege, canvas: Canvas, seed: Int = 1):
   }
 
   // ---- 1 フレーム ----
+  // 直近のフレームの CPU 時間 (描画命令は含まない)
+  /** `beginFrame` の時間。 */
+  var beginNs = 0L
+  /** UI の時間。`beginFrame` と、状態を渡してから `endFrame` が終わるまで。 */
+  var uiNs = 0L
+  /** 森の進行と絵の用意。 */
+  var gameNs = 0L
+
   /** 入力 → 進行 → UI。レンダーパスの外で呼ぶ。UI が止まっても、ゲームは進む。 */
   def frame(dtUs: Long): Result[SolfegeError, FrameInfo] =
+    val t0 = Clock.nowNs()
     asks.foreach(_())
     asks.clear()
+    val t1 = Clock.nowNs()
     ui.beginFrame(dtUs).flatMap { _ =>
+      val t2 = Clock.nowNs()
       ui.takeConsumed().foreach(react)
-      tick += 1
-      if now == Mode.Playing then play(dtUs)
+      // 長く止まっていた後は、その分を一気に取り戻さない
+      val step = math.min(dtUs, 100_000L)
+      elapsedUs += step
+      val tick = (elapsedUs / StepUs).toInt
+      if now == Mode.Playing then play(step)
       val w = ui.host.surfaceWidth.toFloat
       val h = ui.host.surfaceHeight.toFloat
       val jolt = if shake > 0 && settings(Options.Shake) != 0L then shake * 0.5f else 0f
-      scenery.follow(sim, w, h, if tick % 4 < 2 then jolt else -jolt, if tick % 6 < 3 then jolt else -jolt)
+      // 題名の画面では、字の右にかがり火が見えるようにする
+      if now == Mode.Title then scenery.look(Sim.FireX - w * 0.2f, Sim.FireY - h * 0.04f, w, h)
+      else scenery.look(sim.x + (if tick % 4 < 2 then jolt else -jolt), sim.y + (if tick % 6 < 3 then jolt else -jolt), w, h)
+      val t3 = Clock.nowNs()
       publish(w, h)
       val done = ui.endFrame()
+      val t4 = Clock.nowNs()
       scenery.paint(sim, w, h, tick)
       canvas.upload(): Unit
+      beginNs = t2 - t1
+      uiNs = beginNs + (t4 - t3)
+      gameNs = Clock.nowNs() - t0 - uiNs
       done
     }
 
   private def play(dtUs: Long): Unit =
-    // 長く止まっていた後は、その分を一気に取り戻さない
-    clockUs += math.min(dtUs, 100_000L)
+    clockUs += dtUs
     while clockUs >= StepUs && now == Mode.Playing do
       clockUs -= StepUs
       command.walkX = (if isHeld(KeyCode.char('D'), KeyCode.Right) then 1 else 0) - (if isHeld(KeyCode.char('A'), KeyCode.Left) then 1 else 0)
@@ -186,7 +219,7 @@ final class Game(val ui: Solfege, canvas: Canvas, seed: Int = 1):
       case News.FireHurt(rest)  => s"かがり火が弱まった　(残り $rest%)"
       case News.FlareReady      => "はらい火の用意ができた"
     noticeId += 1
-    noticed = (noticed :+ (Message(noticeId, line), NoticeSteps)).takeRight(NoticeMax)
+    noticed = (noticed :+ (Message(noticeId, Utf8Text.of(line)), NoticeSteps)).takeRight(NoticeMax)
 
   // ---- UI に渡す値 ----
   private val modeOut   = new Array[Long](1)

@@ -3,7 +3,7 @@ package solfege.i6
 import scala.scalanative.unsafe.*
 import scala.util.control.NonFatal
 
-import solfege.game.SappInput
+import solfege.game.{Input, SappInput}
 
 /** window.c への FFI。 */
 @extern
@@ -11,7 +11,7 @@ private object WindowShim:
   type Fn    = CFuncPtr0[Unit]
   type Event = CFuncPtr9[CInt, CInt, CInt, CInt, CInt, CFloat, CFloat, CFloat, CFloat, Unit]
   def window_run(title: CString, width: CInt, height: CInt, init: Fn, frame: Fn, cleanup: Fn, event: Event): Unit = extern
-  def window_open_gfx(): Unit = extern
+  def window_open_gfx(validate: CInt): Unit = extern
   def window_close_gfx(): Unit = extern
   def window_width(): CInt = extern
   def window_height(): CInt = extern
@@ -21,6 +21,17 @@ private object WindowShim:
   def window_begin(rgba: CInt): CInt = extern
   def window_end(): Unit = extern
   def window_commit(): Unit = extern
+
+/** 検査や計測のときに、動いているゲームをのぞく所。 */
+trait Watch:
+  /** sokol の検査 (使い方の誤りの報告) を行うか。 */
+  def validate: Boolean = false
+  /** 1 フレームの長さ (µs) を決め打ちにする。None なら、前のフレームから実際にたった時間。 */
+  def step: Option[Long] = None
+  /** 入力が届いた。ゲームに渡す前に呼ばれる。 */
+  def heard(e: Input): Unit = ()
+  /** 1 フレーム描いた。画面に出す直前に呼ばれる。 */
+  def drawn(g: Game): Unit = ()
 
 /** 本物のウィンドウで遊ぶ。
   *
@@ -32,15 +43,14 @@ object Window:
   private var make: (Int, Int) => Either[String, Game] = (_, _) => Left("まだ始まっていません")
   private var game: Option[Game] = None
   private var failure: Option[String] = None
-  private var after: Game => Unit = _ => ()
+  private var watch: Watch = new Watch {}
 
   /** ウィンドウを開き、閉じられるまで遊ぶ。
-    * @param open  ゲームを用意する。ウィンドウの大きさ (画素) を受け取る
-    * @param drawn 1 フレーム描くたびに、画面に出す直前に呼ばれる (検査用)
+    * @param open ゲームを用意する。ウィンドウの大きさ (画素) を受け取る
     */
-  def run(title: String, width: Int, height: Int, drawn: Game => Unit = _ => ())(open: (Int, Int) => Either[String, Game]): Either[String, Unit] =
+  def run(title: String, width: Int, height: Int, watching: Watch = new Watch {})(open: (Int, Int) => Either[String, Game]): Either[String, Unit] =
     make = open
-    after = drawn
+    watch = watching
     Zone {
       window_run(
         toCString(title), width, height,
@@ -69,25 +79,29 @@ object Window:
     window_quit()
 
   private def init(): Unit =
-    window_open_gfx()
+    window_open_gfx(if watch.validate then 1 else 0)
     make(width, height) match
       case Right(g) => game = Some(g)
       case Left(e)  => stop(e)
 
   private def frame(): Unit = game.foreach { g =>
     // UI が止まっても、ゲームは続ける (理由は onUiFault に届く)
-    g.frame((window_dt() * 1e6).toLong): Unit
+    g.frame(watch.step.getOrElse((window_dt() * 1e6).toLong)): Unit
     if window_begin(Scenery.Night) != 0 then
       g.draw(width, height): Unit
       window_end()
     window_commit()
-    after(g)
+    watch.drawn(g)
     if g.quitting then window_quit()
   }
 
   private def event(kind: Int, key: Int, repeat: Boolean, button: Int, mods: Int, x: Float, y: Float, dx: Float, dy: Float): Unit = game.foreach { g =>
     if kind == SappInput.Resized then g.ui.resize(width, height): Unit
-    else SappInput.of(kind, key, repeat, button, mods, x, y, dx, dy).foreach(g.input)
+    else
+      SappInput.of(kind, key, repeat, button, mods, x, y, dx, dy).foreach { e =>
+        watch.heard(e)
+        g.input(e)
+      }
   }
 
   private def cleanup(): Unit =

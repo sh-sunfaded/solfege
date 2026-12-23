@@ -10,12 +10,12 @@ final class Scenery(canvas: Canvas):
   def left: Float = camX
   def top: Float  = camY
 
-  /** 守り手が真ん中に来るように見る。森の外は見せない。 */
-  def follow(sim: Sim, w: Float, h: Float, shakeX: Float, shakeY: Float): Unit =
-    camX = whole(along(sim.x, w, Sim.Width) + shakeX)
-    camY = whole(along(sim.y, h, Sim.Height) + shakeY)
+  /** (x, y) が真ん中に来るように見る。森の外は見せない。 */
+  def look(x: Float, y: Float, w: Float, h: Float): Unit =
+    camX = whole(along(x, w, Sim.Width))
+    camY = whole(along(y, h, Sim.Height))
 
-  /** @param tick 炎のゆらぎに使う、始まってからのフレーム数 */
+  /** @param tick 炎のゆらぎに使う、始まってからの時間 (1/60 秒) */
   def paint(sim: Sim, w: Float, h: Float, tick: Int): Unit =
     canvas.begin()
     ground.foreach((x, y, r, c) => canvas.shape(x - camX, y - camY, r * 0.4f, r * 0.4f, r, r, 0f, c))

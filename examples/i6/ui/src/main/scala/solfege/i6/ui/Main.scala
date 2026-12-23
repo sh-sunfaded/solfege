@@ -60,8 +60,10 @@ object Main extends SolfegeApp:
         display <-- name.map(n => if n >= 4 then Display.None else Display.Flex),
         box(height := 100.pct, cornerRadius := 1f, backgroundColor := Blood, width <-- tags.int(i * 4 + 3).map(_.pct))
       ),
-      // 話せる相手だけに出る
-      when(near.combineWith(name)((a, b) => a != 0 && a == b))(row(gap := 4.px, alignItems := Align.Center, key("E"), text("話す", fontSize := 12f)))
+      // 話せる相手だけに、名前の上に出る
+      when(near.combineWith(name)((a, b) => a != 0 && a == b))(
+        row(position := Position.Absolute, bottom := 100.pct, gap := 4.px, alignItems := Align.Center, key("E"), text("話す", fontSize := 12f))
+      )
     )
 
   /** 当たった所の数字。 */
@@ -140,9 +142,9 @@ object Main extends SolfegeApp:
   private def title(): Element =
     val tuning = Var(false)
     screen(
-      Color.rgba(0x060a0e70), alignItems := Align.Center, justifyContent := Justify.Center, gap := 28.px,
+      Color.rgba(0x060a0e58), alignItems := Align.Start, justifyContent := Justify.Center, gap := 28.px, paddingLeft := 9.pct,
       column(
-        alignItems := Align.Center, gap := 6.px,
+        gap := 6.px,
         text("灯守", fontSize := 92f, bold, letterSpacing := 14f, textColor := Paper),
         text("影の森で、かがり火を朝まで守る", fontSize := 18f, textColor := Amber)
       ),
@@ -165,15 +167,21 @@ object Main extends SolfegeApp:
     val tuning = Var(false)
     panel(
       width := 400.px, maxWidth := 90.pct,
-      when(tuning)(settings(tuning)).otherwise(column(
-        gap := 10.px,
-        text("ひと休み", fontSize := 24f, bold, textAlign := TextAlign.Center, marginBottom := 6.px),
-        button("続ける", onClick --> (_ => resume.emit(()))),
-        button("設定", onClick --> (_ => tuning.set(true))),
-        button("題名へ戻る", onClick --> (_ => toTitle.emit(()))),
-        button("終わる", onClick --> (_ => quit.emit(())))
-      ))
+      when(tuning)(settings(tuning)).otherwise(menu(tuning))
     )
+  private def menu(tuning: Var[Boolean]): Element =
+    val first = NodeRef()
+    val e = column(
+      gap := 10.px,
+      text("ひと休み", fontSize := 24f, bold, textAlign := TextAlign.Center, marginBottom := 6.px),
+      button("続ける", ref := first, onClick --> (_ => resume.emit(()))),
+      button("設定", onClick --> (_ => tuning.set(true))),
+      button("題名へ戻る", onClick --> (_ => toTitle.emit(()))),
+      button("終わる", onClick --> (_ => quit.emit(())))
+    )
+    // キーボードだけでも、Enter ですぐに戻れるようにする
+    first.focus()
+    e
 
   private def settings(open: Var[Boolean]): Element =
     val light = options.int(Options.Light)
@@ -201,7 +209,7 @@ object Main extends SolfegeApp:
       panel(
         width := 100.pct, maxWidth := 680.px, gap := 10.px, borderColor := Amber,
         text(t.name, fontSize := 16f, bold, textColor := Amber),
-        text(Signal.const(t.body), fontSize := 18f, lineHeight := 1.6f, minHeight := 58.px),
+        text(Signal.const(t.body), fontSize := 18f, lineHeight := 29f, minHeight := 58.px),
         row(
           justifyContent := Justify.End, flexWrap := Wrap.Wrap, gap := 8.px,
           style((if t.answers.isEmpty then Vector("次へ") else t.answers).zipWithIndex.map((a, i) => button(a, onClick --> (_ => answer.emit(i))))*)

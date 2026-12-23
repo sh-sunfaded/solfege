@@ -57,7 +57,7 @@ object Contract:
     inline val Size    = 4
 
   /** 左下のお知らせ。新しいものが後ろ。 */
-  final case class Message(id: Int, text: String) derives StateCodec, CanEqual
+  final case class Message(id: Int, text: Utf8Text) derives StateCodec, CanEqual
   val notices = Topic[Vector[Message]](5, Vector.empty)
 
   /** 話している相手と、いまのページ。台本はゲームが持つ。答えがなければ、次へ進むだけ。 */
