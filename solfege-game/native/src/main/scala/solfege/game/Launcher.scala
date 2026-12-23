@@ -1,0 +1,37 @@
+package solfege.game
+
+import solfege.gfx.{PassFormat, SokolGfx}
+import solfege.host.*
+import solfege.layout.AbsoluteLayout
+
+/** ゲームへの組み込みの入口。wasm の UI と sokol の描画で Solfege を組み立てる。 */
+object Launcher:
+  /** UI を起動する。`sg_setup` の後に呼び、`Solfege.shutdown` を `sg_shutdown` の前に呼ぶこと。
+    *
+    * @param wasm        UI モジュール
+    * @param precompiled 事前コンパイル済みの `.cwasm`。照合に失敗したら wasm をその場でコンパイルする (SPEC §9)
+    * @param pass        UI を描くレンダーパスの形式。`sg_setup` に渡した既定と違うときだけ指定する
+    */
+  def start(
+      cfg: HostConfig,
+      wasm: Array[Byte],
+      precompiled: Option[Precompiled] = None,
+      pass: PassFormat = PassFormat()
+  ): Result[SolfegeError, Solfege] =
+    for
+      engine <- WasmEngine.create(EngineConfig.of(cfg))
+      module <- WasmModule.load(engine, precompiled, wasm).left.map(closing(engine.close()))
+      close = () =>
+        module.close()
+        engine.close()
+      gfx <- SokolGfx.create(pass).left.map(e => closing(close())(SolfegeError.GfxFailed(e)))
+      ui = Solfege(SolfegeHost(module, cfg, () => Clock.nowNs()), AbsoluteLayout(), gfx, () => Clock.nowNs(), close)
+      _ <- ui.init().left.map { e =>
+        ui.shutdown(): Unit
+        e
+      }
+    yield ui
+
+  private def closing(f: => Unit)(e: SolfegeError): SolfegeError =
+    f
+    e

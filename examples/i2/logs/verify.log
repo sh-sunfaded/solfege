@@ -1,0 +1,73 @@
+描画: gl / llvmpipe (LLVM 20.1.2, 256 bits) (OpenGL 4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5)
+
+## PNG の読み込み
+CHECK PASS icons: 書いて読むと同じ画素になる (透明な画素の色も残る)
+CHECK PASS disc: 書いて読むと同じ画素になる (透明な画素の色も残る)
+CHECK PASS 壊れたファイルは理由つきで断る
+CHECK PASS 途中で切れたファイルは理由つきで断る
+
+## wasm の UI → 画素 (ゴールデン画像 examples/i2/golden/gl、許容: 成分の差 2、画素の 0.05%)
+shapes: ノード 29, 図形 26, 描画命令 1
+CHECK PASS shapes: ピクセルスモーク 39 点
+CHECK PASS shapes: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS shapes: sokol の検査と GPU のエラーが 0 件
+clips: ノード 21, 図形 16, 描画命令 6
+CHECK PASS clips: ピクセルスモーク 19 点
+CHECK PASS clips: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS clips: sokol の検査と GPU のエラーが 0 件
+order: ノード 50, 図形 48, 描画命令 1
+CHECK PASS order: ピクセルスモーク 11 点
+CHECK PASS order: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS order: sokol の検査と GPU のエラーが 0 件
+images: ノード 22, 図形 19, 描画命令 4
+CHECK PASS images: ピクセルスモーク 20 点
+CHECK PASS images: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS images: sokol の検査と GPU のエラーが 0 件
+hud: ノード 102, 図形 59, 描画命令 1
+CHECK PASS hud: ピクセルスモーク 3 点
+CHECK PASS hud: ゴールデン画像と一致 (違う画素 0 / 307200 (0.0000%), 最大差 0)
+CHECK PASS hud: sokol の検査と GPU のエラーが 0 件
+
+## 変化のないフレーム
+CHECK PASS UI も場面の組み立ても動かない
+CHECK PASS それでも同じ絵が出る
+CHECK PASS 半分の大きさのパスにも描ける (140 / 140 点が一致)
+CHECK PASS パスの外側には描かない
+
+## UI が止まっても画面は消えない (SPEC §15.3)
+CHECK PASS 無限ループは制限時間で止まる (UI が停止しました (INTERRUPT): error while executing at wasm backtrace:
+    0:  0x3aaa1 - <unknown>!<wasm function 895>
+    1:  0x31013 - <unknown>!<wasm function 568>
+    2:  0x30eb8 - <unknown>!<wasm function 566>
+    3:  0x30cd0 - <unknown>!<wasm function 564>
+    4:  0x3589f - <unknown>!<wasm function 740>
+    5:  0x3b904 - <unknown>!<wasm function 1058>
+    6:  0x35bad - <unknown>!<wasm function 759>
+    7:  0x5f37e - <unknown>!<wasm function 4929>
+
+Caused by:
+    wasm trap: interrupt
+)
+CHECK PASS 止まったフレームも、最後の画面のまま
+CHECK PASS 作り直した UI が同じ画面を描く
+CHECK PASS 復旧: sokol の検査と GPU のエラーが 0 件
+
+## 呼ぶ順序の誤り
+CHECK PASS endFrame をレンダーパスの中で呼ぶ → GfxFailed
+CHECK PASS endFrame を呼ばずに draw → GfxFailed
+CHECK PASS draw をレンダーパスの外で呼ぶ → GfxFailed
+CHECK PASS sg_commit の前に次の endFrame → GfxFailed
+CHECK PASS 次のフレームからは元どおり
+CHECK PASS 順序の誤り: sokol の検査と GPU のエラーが 0 件
+
+## でたらめな場面 20 枚 × 300 図形を、CPU の参照実装と比べる
+バッチは平均 5
+CHECK PASS どの場面も参照実装と一致 (成分の差 3 まで許容。いちばん悪い場面: 違う画素 0 / 307200 (0.0000%), 最大差 3)
+CHECK PASS でたらめな場面: sokol の検査と GPU のエラーが 0 件
+
+## 画像の入れ替え (上限 1 MiB に 256 × 256 の画像 8 枚)
+CHECK PASS 64 フレームとも正しい画像が出て、上限を超えない (最大 1048576 バイト)
+CHECK PASS 画像の入れ替え: sokol の検査と GPU のエラーが 0 件
+CHECK PASS 全体: sokol の検査と GPU のエラーが 0 件
+
+結果: 合格 38 / 不合格 0

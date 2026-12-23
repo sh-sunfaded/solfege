@@ -53,6 +53,62 @@ class UiTest extends munit.FunSuite:
     do assert(code.nonEmpty)
   }
 
+  test("値は if や match で選んで、どこにでも書ける") {
+    val Red   = Color.rgb(0xff0000)
+    val Blue  = Color.rgb(0x0000ff)
+    val Wide  = 20.px
+    val Half  = 50.pct
+    val Left  = Vec2.of(0f, 0f)
+    val Right = Vec2.of(16f, 0f)
+    val Icons = AtlasRef.of(0)
+    val Maps  = AtlasRef.of(1)
+    var next = () => ()
+    val h = Harness {
+      val on = Var(false)
+      val n = Var(0)
+      val pick = Var(if on.now() then Red else Blue)
+      next = () =>
+        on.set(true)
+        n.set(1)
+        pick.set(if on.now() then Red else Blue)
+      box(
+        backgroundColor := (if n.now() == 0 then Red else Blue),
+        backgroundColor.hover := (if n.now() == 0 then Red else Blue),
+        borderColor <-- on.map(v => if v then Red else Blue),
+        width := (if n.now() == 0 then Wide else Half),
+        height <-- on.map(v => if v then Wide else Half),
+        left <-- on.combineWith(n)((a, b) => if a && b > 0 then Wide else Half),
+        image(
+          if n.now() == 0 then Icons else Maps, if n.now() == 0 then Left else Right, Vec2.of(16f, 16f),
+          imageSrcPos <-- on.map(v => if v then Left else Right),
+          imageTint <-- pick
+        ),
+        text("x", textColor <-- n.map {
+          case 0 => Red
+          case _ => Blue
+        })
+      )
+    }
+    h.frame()()
+    def node = h.base
+    def is[V](n: TreeNode, p: Prop[?, V], v: V)(using b: Bits[V]): Unit = assertEquals(n.raw(p), b.to(v), p.toString)
+    is(node, Props.BackgroundColor, Red)
+    is(node, Props.BorderColor, Blue)
+    is(node, Props.Width, Wide)
+    is(node, Props.Height, Half)
+    is(node, Props.Left, Half)
+    is(node.child(0), Props.ImageAtlas, Icons)
+    is(node.child(0), Props.ImageSrcPos, Right)
+    is(node.child(0), Props.ImageTint, Blue)
+    h.frame()(next())
+    is(node, Props.BorderColor, Red)
+    is(node, Props.Height, Wide)
+    is(node, Props.Left, Wide)
+    is(node.child(0), Props.ImageSrcPos, Left)
+    is(node.child(0), Props.ImageTint, Red)
+    is(node.child(1), Props.TextColor, Blue)
+  }
+
   test("長さの変わり続ける文字列: 詰め直しても中身が混ざらない") {
     val rnd = Random(5)
     def word(): String = "あaé🎮".repeat(rnd.nextInt(60)).drop(rnd.nextInt(3) * 5) + rnd.nextInt(1000)
