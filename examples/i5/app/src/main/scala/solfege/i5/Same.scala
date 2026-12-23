@@ -13,28 +13,15 @@ object Same:
   /** 種 from から worlds 本ぶん調べる。 */
   def run(from: Int, worlds: Int): Unit =
     Check.section("でたらめに変えた木で、差分の計算 = 全体の計算")
-    val s = Tally()
-    var seed = from
-    while seed < from + worlds && s.bad.isEmpty do
-      val w = World(Random(seed), 4 + seed % 40, wild = false)
-      var step = 0
-      while step < 40 && s.bad.isEmpty do
-        w.frame(s).foreach { e =>
-          // 同じ種でやり直して、変える前の木も見せる
-          val again = World(Random(seed), 4 + seed % 40, wild = false)
-          for _ <- 0 until step do again.frame(Tally()): Unit
-          s.bad = Some(s"種 $seed、$step 歩目\n変える前: ${again.now()}変えた後: $e")
-          again.close()
-        }
-        step += 1
-      w.close()
-      seed += 1
-    s.bad.foreach(println)
-    Check(s.bad.isEmpty, s"${seed - from} 本の木を 40 回ずつ変えて、${s.nodes} ノードの位置・大きさ・中身の広がりがどれも同じ (文字を測った回数は 差分 ${s.partly} / 全体 ${s.fully})")
+    compare("木", from, worlds, seed => World(Random(seed), 4 + seed % 40))
+
+    // 測った結果の使い回しを間違えやすいのは、折り返す文字の使える幅が少しだけ変わったとき
+    Check.section("文字の多い木で、幅を少しずつ変える")
+    compare("文字の多い木", from, worlds, seed => World(Random(seed), 4 + seed % 16, wordy = true))
 
     Check.section("とても大きな値")
     val t = Tally()
-    seed = from
+    var seed = from
     while seed < from + worlds / 4 && t.bad.isEmpty do
       val w = World(Random(seed), 4 + seed % 40, wild = true)
       var step = 0
@@ -50,6 +37,27 @@ object Same:
     t.bad.foreach(println)
     Check(t.bad.isEmpty, s"${seed - from} 本の木で、値を戻せば元どおりに計算できる (計算できなかった回数は ${t.failures})")
 
+  /** 1 本ずつ 40 回変えて、毎回比べる。 */
+  private def compare(name: String, from: Int, worlds: Int, world: Int => World): Unit =
+    val s = Tally()
+    var seed = from
+    while seed < from + worlds && s.bad.isEmpty do
+      val w = world(seed)
+      var step = 0
+      while step < 40 && s.bad.isEmpty do
+        w.frame(s).foreach { e =>
+          // 同じ種でやり直して、変える前の木も見せる
+          val again = world(seed)
+          for _ <- 0 until step do again.frame(Tally()): Unit
+          s.bad = Some(s"種 $seed、$step 歩目\n変える前: ${again.now()}変えた後: $e")
+          again.close()
+        }
+        step += 1
+      w.close()
+      seed += 1
+    s.bad.foreach(println)
+    Check(s.bad.isEmpty, s"${seed - from} 本の${name}を 40 回ずつ変えて、${s.nodes} ノードの位置・大きさ・中身の広がりがどれも同じ (文字を測った回数は 差分 ${s.partly} / 全体 ${s.fully})")
+
   /** 数えたもの。 */
   private final class Tally:
     var nodes = 0L
@@ -58,8 +66,10 @@ object Same:
     var failures = 0
     var bad: Option[String] = None
 
-  /** 1 本の木と、それを差分で追いかける計算 (a)、毎回はじめからやり直す計算 (b)。 */
-  private final class World(rnd: Random, most: Int, var wild: Boolean):
+  /** 1 本の木と、それを差分で追いかける計算 (a)、毎回はじめからやり直す計算 (b)。wild はとても大きな値も使う。
+    * wordy は、折り返す文字と、幅に関わる値を中心にする。
+    */
+  private final class World(rnd: Random, most: Int, var wild: Boolean = false, wordy: Boolean = false):
     private val tree = RetainedTree()
     private val a = YogaLayout.create(Words).fold(e => throw IllegalStateException(e), identity)
     private val b = YogaLayout.create(Words).fold(e => throw IllegalStateException(e), identity)
@@ -107,19 +117,22 @@ object Same:
       val id     = Id.make(gen, slots(index), index)
       slots(index) += 1
       val kind = rnd.nextInt(10) match
-        case 0 | 1 | 2 => NodeKind.Text
-        case 3         => NodeKind.Image
-        case _         => NodeKind.Box
+        case 0 | 1 | 2      => NodeKind.Text
+        case 3              => if wordy then NodeKind.Text else NodeKind.Image
+        case 4 | 5 if wordy => NodeKind.Text
+        case _              => NodeKind.Box
       send(Patch.Add(id, parent.id, rnd.nextInt(parent.childCount + 1), kind))
       val n = tree.find(id)
-      if kind == NodeKind.Text then words(n)
+      if kind == NodeKind.Text then
+        words(n)
+        if wordy then raw(n, pick(Vector(Props.MarginLeft.id, Props.MarginRight.id)), summon[Bits[Dim]].to(Dim.px(rnd.nextInt(16).toFloat)))
       for _ <- 0 until rnd.nextInt(5) do set(n)
 
     private def words(n: TreeNode): Unit =
-      send(Patch.text(n.id, Props.TextContent, Vector.fill(rnd.nextInt(5))(s"${8 + rnd.nextInt(40)}${if rnd.nextInt(4) == 0 then "x16" else ""}").mkString(",")))
+      send(Patch.text(n.id, Props.TextContent, Vector.fill(rnd.nextInt(5) + (if wordy then 3 else 0))(s"${8 + rnd.nextInt(40)}${if rnd.nextInt(4) == 0 then "x16" else ""}").mkString(",")))
 
     private def set(n: TreeNode): Unit =
-      val p = pick(props.filter(p => (kindMask(p) & (1 << n.kind)) != 0))
+      val p = pick((if wordy && rnd.nextInt(4) > 0 then across else props).filter(p => (kindMask(p) & (1 << n.kind)) != 0))
       raw(n, p, value(p))
 
     private def value(p: Int): Long =
@@ -138,13 +151,22 @@ object Same:
         case TVec2 => F32.pack2(rnd.nextInt(4) * 10f, rnd.nextInt(4) * 10f)
         case _ => rnd.nextInt(maxOf(p).toInt + 1).toLong
 
+    /** 長さを 1 つ、少しだけ変える。測った結果の使い回しは、条件が少し違うときがいちばん間違えやすい。 */
+    private def nudge(n: TreeNode): Unit =
+      val px = props.filter(p => typeOf(p) == TDim && n.valueOf(p) != default(p) && (n.valueOf(p) >>> 32) == Dim.UnitPx)
+      if px.isEmpty then set(n)
+      else
+        val p = pick(px)
+        val v = F32.unpack(n.valueOf(p)) + rnd.nextInt(25) - 12f
+        raw(n, p, summon[Bits[Dim]].to(Dim.px(math.min(maxOf(p), math.max(minOf(p), v)))))
+
     /** 1 か所を変える。 */
     private def change(): Unit =
       val ns = live.filterNot(_.isLayerRoot)
       if ns.isEmpty then add()
       else
         val n = pick(ns)
-        rnd.nextInt(20) match
+        rnd.nextInt(26) match
           case 0 | 1 | 2 | 3 => if ns.length < most then add() else send(Patch.Remove(n.id))
           case 4             => send(Patch.Remove(n.id))
           case 5 | 6         =>
@@ -158,6 +180,7 @@ object Same:
           case 12            =>
             width = rnd.nextInt(400).toFloat
             height = rnd.nextInt(300).toFloat
+          case 13 | 14 | 15 | 16 | 17 | 18 => nudge(n)
           case _             => set(n)
 
     /** 同じ中身の木を全部送り直す。restart なら UI が作り直されたときのように、番号もすべて変わる。 */
@@ -223,6 +246,12 @@ object Same:
       val i = n.index
       rect(r, n) ++ Vector(r.contentW(i), r.contentH(i)) ++
         (if n.kind == NodeKind.Text.code then Vector(r.textX(i), r.textY(i), r.textW(i), r.wrapW(i)) else Vector.empty)
+
+  /** 横の大きさと並べ方に関わるもの。 */
+  private val across: Vector[Int] = Vector(
+    Props.Width, Props.MinWidth, Props.MaxWidth, Props.FlexBasis, Props.PaddingLeft, Props.PaddingRight, Props.MarginLeft, Props.MarginRight,
+    Props.ColumnGap, Props.FlexDirection, Props.FlexGrow, Props.FlexShrink, Props.AlignItems, Props.AlignSelf, Props.FlexWrap
+  ).map(_.id)
 
   /** 大きさや位置に関わるプロパティ。 */
   private val props: Vector[Int] =
