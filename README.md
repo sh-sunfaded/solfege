@@ -100,7 +100,7 @@ UI の wasm の GC は、互いを参照するオブジェクトを片付けら�
 | | 要るもの |
 |---|---|
 | Linux x64 | glibc 2.38 以上、libstdc++ (GLIBCXX_3.4.32 以上)、libGL、libX11、libXi、libXcursor (Ubuntu 24.04 でビルドした場合) |
-| Windows x64 | CI で調べている途中 |
+| Windows x64 | Windows 10 以降の OS の部品 (Direct3D 11 など) と、Microsoft Visual C++ 再頒布可能パッケージ (`MSVCP140.dll`・`VCRUNTIME140.dll`・`VCRUNTIME140_1.dll`)。動かして確かめたのは Windows Server 2025 だけ |
 
 気をつけること:
 
