@@ -373,17 +373,17 @@ object Verify:
     val before = r.host.tree.dump(withIds = false)
     val s = Samples("recycleUi + 描き直し", 500)
     var same = true
-    var rss = 0L
+    var start = 0L
     for i <- 0 until 500 do
-      if i == 200 then rss = Clock.rssKiB()
+      if i == 200 then start = Clock.memoryKiB()
       val t0 = Clock.nowNs()
       must(r.host.recycleUi(), "recycle")
       r.ok()(): Unit
       s.add(Clock.nowNs() - t0)
       same &&= r.host.tree.dump(withIds = false) == before
     println(s.line)
-    val grown = (Clock.rssKiB() - rss) * 100.0 / rss
-    println(f"  RSS ${Clock.rssKiB() / 1024} MiB (200 回目からの増分 $grown%+.2f%%)")
+    val grown = (Clock.memoryKiB() - start) * 100.0 / start
+    println(f"  メモリ ${Clock.memoryKiB() / 1024} MiB (200 回目からの増分 $grown%+.2f%%)")
     Check(grown <= 2.0, "作り直しを繰り返してもメモリが増え続けない")
     Check(same && r.faults.isEmpty && r.host.instanceGen == 501, "500 回作り直しても同じ画面に戻り、再起動の回数には数えない")
     must(r.host.shutdown(), "shutdown")
@@ -521,7 +521,7 @@ object Soak:
     r.put(Main.units, 0L)
     r.ok()(): Unit
     val s = Samples("1 フレーム", frames)
-    var rss10 = 0L
+    var settled = 0L
     var patches = 0L
     var clicked = 0L
     val t0 = Clock.nowNs()
@@ -539,16 +539,16 @@ object Soak:
         case Right(i) => patches += i.patches
         case Left(e)  => println(s"  $f フレーム目で停止: ${e.message}")
       s.add(Clock.nowNs() - t)
-      if f == frames / 10 then rss10 = Clock.rssKiB()
-      if f % math.max(1, frames / 5) == 0 then println(s"  $f フレーム: RSS ${Clock.rssKiB()} KiB")
+      if f == frames / 10 then settled = Clock.memoryKiB()
+      if f % math.max(1, frames / 5) == 0 then println(s"  $f フレーム: メモリ ${Clock.memoryKiB()} KiB")
       f += 1
-    val growth = (Clock.rssKiB() - rss10) * 100.0 / math.max(1L, rss10)
+    val growth = (Clock.memoryKiB() - settled) * 100.0 / math.max(1L, settled)
     println(s.line)
-    println(f"  ${(Clock.nowNs() - t0) / 1e9}%.1f 秒、${patches / frames} パッチ/フレーム、消費された入力 $clicked、RSS 増分 (10%% 時点→終了) $growth%+.2f%%")
+    println(f"  ${(Clock.nowNs() - t0) / 1e9}%.1f 秒、${patches / frames} パッチ/フレーム、消費された入力 $clicked、メモリの増分 (10%% 時点→終了) $growth%+.2f%%")
     println(s"  最後の表示: ${r.texts.head}")
     Check(r.faults.isEmpty, s"$frames フレームを StoreLimiter ${cfg.memoryLimitMiB} MiB の下で停止なしに回せる (循環のごみが溜まらない)")
     Check(r.reports.isEmpty, s"UI の例外報告なし ${r.reports.headOption.getOrElse("")}")
-    Check(math.abs(growth) <= 5.0, f"RSS 増分 ±5%% 以内 ($growth%+.2f%%)")
+    Check(math.abs(growth) <= 5.0, f"メモリの増分 ±5%% 以内 ($growth%+.2f%%)")
     Check(clicked == frames, "すべてのクリックが届く")
     Check(r.host.tree.checkInvariants().isEmpty && r.sameAsSnapshot(), "最後の木 = 全量の取り直し")
     must(r.host.shutdown(), "shutdown")

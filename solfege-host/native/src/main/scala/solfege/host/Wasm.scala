@@ -11,7 +11,8 @@ import WasmtimeShim.*
 /** 単調増加の時計と、計測用のメモリ使用量。 */
 object Clock:
   def nowNs(): Long = slf_now_ns()
-  def rssKiB(): Long = slf_rss_kb()
+  /** このプロセスが使っているメモリ。Linux は常駐量、Windows は確保量。 */
+  def memoryKiB(): Long = slf_memory_kb()
 
 private inline val ErrCap = 512
 private def withErr[A](f: CString => A): (A, String) =

@@ -20,9 +20,10 @@ int64_t slf_now_ns(void) {
   QueryPerformanceCounter(&t);
   return (t.QuadPart / freq.QuadPart) * 1000000000LL + (t.QuadPart % freq.QuadPart) * 1000000000LL / freq.QuadPart;
 }
-int64_t slf_rss_kb(void) {
-  PROCESS_MEMORY_COUNTERS c;
-  return GetProcessMemoryInfo(GetCurrentProcess(), &c, sizeof c) ? (int64_t)(c.WorkingSetSize / 1024) : 0;
+// 確保量 (private bytes)。ワーキングセットは、プログラムが何もしなくても OS が縮めるので使えない
+int64_t slf_memory_kb(void) {
+  PROCESS_MEMORY_COUNTERS_EX c;
+  return GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&c, sizeof c) ? (int64_t)(c.PrivateUsage / 1024) : 0;
 }
 
 struct slf_thread { HANDLE h; void (*body)(void*); void* arg; };
@@ -77,7 +78,7 @@ int64_t slf_now_ns(void) {
   struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
   return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
 }
-int64_t slf_rss_kb(void) {
+int64_t slf_memory_kb(void) {
   FILE* f = fopen("/proc/self/statm", "r"); long total = 0, rss = 0;
   if (!f) return 0;
   if (fscanf(f, "%ld %ld", &total, &rss) != 2) rss = 0;
