@@ -203,13 +203,11 @@ class RetainedTreeTest extends munit.ScalaCheckSuite:
     val t = treeOf(1, tree(1, 1))
     Seq(3 -> 10f, 4 -> 20f, 6 -> 30f, 7 -> 40f).foreach((i, y) => t.find(id(i)).scrollY = y)
     var seen = Map.empty[Int, Id]
-    t.setListener(new TreeListener:
-      def nodeAdded(n: TreeNode, index: Int): Unit = ()
-      def nodeRemoving(n: TreeNode): Unit = ()
-      def nodeMoved(n: TreeNode, from: TreeNode, index: Int): Unit = ()
-      def propChanged(n: TreeNode, propId: Int): Unit = ()
-      def textChanged(n: TreeNode): Unit = ()
-      def snapshotApplied(): Unit = seen = Seq(3, 4, 6, 7).map(i => i -> t.remap(id(i))).toMap)
+    var told = 0
+    t.addListener(new TreeListener:
+      override def snapshotApplied(): Unit = seen = Seq(3, 4, 6, 7).map(i => i -> t.remap(id(i))).toMap)
+    t.addListener(new TreeListener:
+      override def snapshotApplied(): Unit = told += 1)
     // 別インスタンス (世代 2) の snapshot: キーのあるノードだけ対応が付く
     t.expectInstance(2)
     val b = new PatchBuffer
@@ -226,6 +224,7 @@ class RetainedTreeTest extends munit.ScalaCheckSuite:
     snapshot(2, 10, tree(2, 8), b)
     assertEquals(t.apply(b, 10), 0)
     assertEquals(t.find(id(7, 8, 2)).scrollY, 5f)
+    assertEquals(told, 2) // 通知先はいくつでも足せる
   }
 
   test("host への要求は順番どおり取り出せ、失敗したバッチの分は残らない") {

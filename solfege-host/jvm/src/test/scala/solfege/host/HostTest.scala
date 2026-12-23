@@ -421,9 +421,8 @@ class HostTest extends FunSuite:
     r.frame()(): Unit
     // host が持つ状態 (スクロール位置など) は、snapshot を当て終えた瞬間に新しい Id へ移す
     var watched = Id.none
-    r.host.tree.setListener(new TreeListener:
-      export TreeListener.Ignore.{snapshotApplied as _, *}
-      def snapshotApplied(): Unit = watched = r.host.tree.remap(watched)
+    r.host.tree.addListener(new TreeListener:
+      override def snapshotApplied(): Unit = watched = r.host.tree.remap(watched)
     )
     for i <- 0 until 20 do
       val old = r.host.tree.dump(withIds = false)
