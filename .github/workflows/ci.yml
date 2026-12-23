@@ -36,15 +36,22 @@ jobs:
       - uses: sbt/setup-sbt@2d98761b02a153b0c275caec4789da651da234dd # v1.6.1
       - name: 単体テスト・負例・wasm のリンク
         run: >-
-          sbt "irJVM/testFull; uiJVM/testFull; hostJVM/testFull; layoutJVM/testFull; gfxJVM/testFull; gameJVM/testFull;
-          irNegative/checkNegative; i1Ui/fullLinkJS; i1Ui/fastLinkJS; i2Ui/fullLinkJS"
+          sbt "irJVM/testFull; uiJVM/testFull; hostJVM/testFull; layoutJVM/testFull; gfxJVM/testFull; textJVM/testFull; gameJVM/testFull;
+          irNegative/checkNegative; i1Ui/fullLinkJS; i1Ui/fastLinkJS; i2Ui/fullLinkJS; i3Ui/fullLinkJS"
       - name: ABI 検証
         run: |
-          for m in i1-ui i2-ui; do
+          for m in i1-ui i2-ui i3-ui; do
             python3 -I scripts/abi_check.py "target/out/sjs1/scala-3.10.1/$m/$m-opt/main.wasm" --release --max-bytes 1048576
           done
       - name: 変換済みのシェーダが元と合っているか
         run: scripts/shaders.sh --check
+      - name: 内蔵フォントと整形の答案が、元のフォントと合っているか
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fonts"
+          "$RUNNER_TEMP/fonts/bin/pip" install --quiet --no-deps --only-binary :all: fonttools==4.69.1 uharfbuzz==0.57.0
+          python3 -I deps/fetch.py mplus1p-regular notosansjp
+          "$RUNNER_TEMP/fonts/bin/python" scripts/builtin_font.py --check
+          "$RUNNER_TEMP/fonts/bin/python" scripts/shaping_answers.py --check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm
@@ -95,16 +102,21 @@ jobs:
         run: python3 -I deps/fetch.py
       - name: ランナーのビルド
         id: build
-        run: sbt "i1/nativeLink; i2/nativeLink"
+        run: sbt "i1/nativeLink; i2/nativeLink; i3/nativeLink"
       - name: I1 の検査
         run: scripts/run-i1.sh check out/i1
       - name: I2 の検査 (描画)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         id: i2
         run: scripts/run-i2.sh check out/i2
+      - name: I3 の検査 (文字)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: i3
+        run: scripts/run-i3.sh check out/i3
       - name: 描いた画像をログに書く (scripts/images.py)
-        if: ${{ !cancelled() && steps.i2.outcome == 'failure' }}
-        run: python3 -I scripts/images.py dump out/i2
+        if: ${{ !cancelled() && (steps.i2.outcome == 'failure' || steps.i3.outcome == 'failure') }}
+        run: |
+          for i in i2 i3; do [ ! -d "out/$i" ] || python3 -I scripts/images.py dump "out/$i"; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
