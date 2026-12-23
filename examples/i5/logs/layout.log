@@ -1,0 +1,19 @@
+CHECK PASS flex.txt: 105 件の、すべての要素の位置と大きさ (違うもの 0 件)
+CHECK PASS random.txt: 216 件の、すべての要素の位置と大きさ (違うもの 0 件)
+CHECK PASS differs.txt: 28 件の、すべての要素の位置と大きさ (違うもの 0 件)
+CHECK PASS images.txt: 10 件の、すべての要素の位置と大きさ (違うもの 0 件)
+
+結果: 合格 4 / 不合格 0
+
+## 計算できないとき
+CHECK PASS 12 段の入れ子を計算できる
+CHECK PASS 大きさがあふれると理由を返す (availableHeight is indefinite so heightSizingMode must be SizingMode::MaxContent)
+CHECK PASS 矩形は前のまま
+CHECK PASS 変化がなければ、計算し直そうともしない
+CHECK PASS 直らないまま足した要素は、大きさ 0 のまま
+CHECK PASS 値を戻せば元どおり
+CHECK PASS 文字を測れる
+CHECK PASS 測る側の例外は理由として返る (java.lang.IllegalStateException: 測れない)
+CHECK PASS 測れるようになれば元どおり
+
+結果: 合格 9 / 不合格 0

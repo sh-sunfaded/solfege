@@ -19,8 +19,6 @@ Solfege 本体は LGPL-3.0-only (LICENSE参照)。以下の依存はすべてper
 | FreeType | 2.15.0 | FTL | https://gitlab.freedesktop.org/freetype/freetype |
 | M PLUS 1p Regular の一部 (内蔵フォント、ASCII と「…」) | google/fonts @ ba5b6e5 | OFL-1.1 (`solfege-text/OFL.txt`) | https://github.com/coz-m/MPLUS_FONTS |
 
-Yoga は I5 で組み込む (版は先に決めてある)。
-
 FreeType のライセンス (FTL) は、配布物の説明書に次の表示を求めている。Solfege を組み込んだゲームにも同じ表示を付けること:
 
 > Portions of this software are copyright © 2026 The FreeType Project (www.freetype.org). All rights reserved.
