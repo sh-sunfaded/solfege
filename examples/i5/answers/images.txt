@@ -1,0 +1,50 @@
+# 画像の大きさ (SPEC §6.1)。決まりが CSS と違う (引き伸ばさない) ので、答えは手で書いたもの。
+# 書き方は scripts/flex_answers.js と同じで、`image 20x10` は切り出しの大きさが 20×10 の画像。
+
+= 指定がなければ切り出しの大きさ。入れ物の幅まで引き伸ばさない
+box width=200 height=100  | 0 0 200 100
+  image 20x10             | 0 0 20 10
+  box height=5            | 0 10 200 5
+
+= 横に並べても引き伸ばさない
+row width=200 height=100  | 0 0 200 100
+  image 20x10             | 0 0 20 10
+  image 8x40              | 20 0 8 40
+
+= 幅だけなら、高さは縦横比から決まる
+box width=200 height=100  | 0 0 200 100
+  image 20x10 width=60    | 0 0 60 30
+  image 20x10 width=50%   | 0 30 100 50
+
+= 高さだけなら、幅が縦横比から決まる
+row width=200 height=100  | 0 0 200 100
+  image 20x10 height=40   | 0 0 80 40
+  image 20x10 height=50%  | 80 0 100 50
+
+= 両方を指定すれば、縦横比は保たない
+box width=200 height=100          | 0 0 200 100
+  image 20x10 width=60 height=60  | 0 0 60 60
+
+= 縦横比の指定は、切り出しの縦横比より優先
+box width=200 height=100               | 0 0 200 100
+  image 20x10 aspectRatio=1            | 0 0 20 20
+  image 20x10 width=30 aspectRatio=3   | 0 20 30 10
+  image 20x10 height=30 aspectRatio=2  | 0 30 60 30
+
+= 最大や最小の大きさに当たると、縦横比は保たない (限界。大きさは幅か高さの片方で指定する)
+box width=200 height=100       | 0 0 200 100
+  image 20x10 maxWidth=10      | 0 0 10 10
+
+= 中央に寄せる
+box width=200 height=100 alignItems=center justifyContent=center  | 0 0 200 100
+  image 20x10                                                     | 90 45 20 10
+
+= 画像から大きさが決まる入れ物
+row alignSelf=start padding=4 gap=6 alignItems=center  | 0 0 58 24
+  image 16x16                                          | 4 4 16 16
+  text 28                                              | 26 7 28 10
+
+= 絶対配置
+box width=200 height=100                                | 0 0 200 100
+  image 20x10 position=absolute right=5 bottom=5        | 175 85 20 10
+  image 20x10 position=absolute left=10 top=0 width=40  | 10 0 40 20

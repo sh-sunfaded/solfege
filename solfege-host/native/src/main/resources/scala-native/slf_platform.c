@@ -78,12 +78,15 @@ int64_t slf_now_ns(void) {
   struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
   return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
 }
+// 自分で確保して使っている量 (匿名メモリ。スワップへ出された分も含む)。
+// 常駐量 (RSS) は、実行ファイルや .cwasm のようにファイルから読み直せるページを含み、そこは OS がいつでも手放すので使えない
 int64_t slf_memory_kb(void) {
-  FILE* f = fopen("/proc/self/statm", "r"); long total = 0, rss = 0;
+  FILE* f = fopen("/proc/self/status", "r"); char line[256]; long long sum = 0, v;
   if (!f) return 0;
-  if (fscanf(f, "%ld %ld", &total, &rss) != 2) rss = 0;
+  while (fgets(line, sizeof line, f))
+    if (sscanf(line, "RssAnon: %lld", &v) == 1 || sscanf(line, "VmSwap: %lld", &v) == 1) sum += v;
   fclose(f);
-  return (int64_t)rss * sysconf(_SC_PAGESIZE) / 1024;
+  return sum;
 }
 
 struct slf_thread { pthread_t th; void (*body)(void*); void* arg; };

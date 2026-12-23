@@ -1,0 +1,609 @@
+# フレックスボックスの既知答案。例は手で書き、「|」の右は scripts/flex_answers.js が Chromium に測らせて埋める。
+# 書き方は scripts/flex_answers.js の先頭にある。
+
+# ---- 向きと順序 ----
+= 縦に並べる (既定)
+box width=200 height=100  | 0 0 200 100
+  box height=20           | 0 0 200 20
+  box height=30 width=50  | 0 20 50 30
+
+= 横に並べる
+row width=200 height=100  | 0 0 200 100
+  box width=20            | 0 0 20 100
+  box width=30 height=50  | 20 0 30 50
+
+= 横の逆順
+row width=200 height=100 flexDirection=rowReverse  | 0 0 200 100
+  box width=20                                     | 180 0 20 100
+  box width=30 height=50                           | 150 0 30 50
+  box width=40 height=10 alignSelf=end             | 110 90 40 10
+
+= 縦の逆順
+box width=200 height=100 flexDirection=columnReverse  | 0 0 200 100
+  box height=20                                       | 0 80 200 20
+  box height=30 width=50                              | 0 50 50 30
+
+= 中身から大きさを決める
+row alignSelf=start padding=5 gap=3  | 0 0 84 43
+  box width=20 height=10             | 5 5 20 10
+  box padding=4                      | 28 5 38 33
+    box width=30 height=25           | 32 9 30 25
+  box width=10                       | 69 5 10 33
+
+= 入れ子
+box width=300 height=200 padding=10  | 0 0 300 200
+  row height=40 gap=10               | 10 10 280 40
+    box flexGrow=1                   | 10 10 210 40
+    box width=60                     | 230 10 60 40
+  row flexGrow=1 marginTop=10        | 10 60 280 130
+    box width=80                     | 10 60 80 130
+    box flexGrow=1 padding=5         | 90 60 200 130
+      box flexGrow=1                 | 95 65 190 100
+      box height=20                  | 95 165 190 20
+
+# ---- 伸び縮み ----
+= 余りを flexGrow の比で分ける
+row width=310 height=50    | 0 0 310 50
+  box flexGrow=1 width=10  | 0 0 55 50
+  box flexGrow=2 width=30  | 55 0 120 50
+  box flexGrow=3           | 175 0 135 50
+
+= flexGrow の合計が 1 に満たない
+row width=300 height=50      | 0 0 300 50
+  box flexGrow=0.2 width=40  | 0 0 80 50
+  box flexGrow=0.3 width=60  | 80 0 120 50
+
+= flexGrow を 0 から始める
+row width=310 height=50                 | 0 0 310 50
+  box flexGrow=1 flexBasis=0 width=100  | 0 0 103 50
+  box flexGrow=2 flexBasis=0            | 103 0 207 50
+    box width=70 height=10              | 103 0 70 10
+
+= 縮めるのは指定したものだけ
+row width=200 height=50       | 0 0 200 50
+  box width=120               | 0 0 120 50
+  box width=120 flexShrink=1  | 120 0 40 50
+  box width=40                | 160 0 40 50
+
+= flexShrink の比は元の大きさに掛かる
+row width=200 height=50       | 0 0 200 50
+  box width=100 flexShrink=1  | 0 0 60 50
+  box width=200 flexShrink=1  | 60 0 120 50
+  box width=100 flexShrink=2  | 180 0 20 50
+
+= 縮まないものがはみ出す
+row width=100 height=50  | 0 0 100 50
+  box width=80           | 0 0 80 50
+  box width=80           | 80 0 80 50
+
+= 上限まで伸びて、残りはほかが受け取る
+row width=300 height=50       | 0 0 300 50
+  box flexGrow=1 maxWidth=40  | 0 0 40 50
+  box flexGrow=1              | 40 0 130 50
+  box flexGrow=1              | 170 0 130 50
+
+= 下限より縮まない
+row width=200 height=50                    | 0 0 200 50
+  box width=150 flexShrink=1 minWidth=130  | 0 0 130 50
+  box width=150 flexShrink=1               | 130 0 70 50
+
+= flexBasis は幅より優先する
+row width=300 height=50        | 0 0 300 50
+  box flexBasis=70 width=20    | 0 0 70 50
+  box flexBasis=50% width=20   | 70 0 150 50
+  box flexBasis=auto width=20  | 220 0 20 50
+
+= flexBasis の割合を縦に使う
+box width=100 height=200  | 0 0 100 200
+  box flexBasis=25%       | 0 0 100 50
+  box flexBasis=30        | 0 50 100 30
+
+# ---- 主軸の寄せ方 ----
+= justifyContent=center
+row width=200 height=30 justifyContent=center  | 0 0 200 30
+  box width=20                                 | 70 0 20 30
+  box width=40                                 | 90 0 40 30
+
+= justifyContent=end
+row width=200 height=30 justifyContent=end  | 0 0 200 30
+  box width=20                              | 140 0 20 30
+  box width=40                              | 160 0 40 30
+
+= justifyContent=spaceBetween
+row width=200 height=30 justifyContent=spaceBetween  | 0 0 200 30
+  box width=20                                       | 0 0 20 30
+  box width=40                                       | 85 0 40 30
+  box width=10                                       | 190 0 10 30
+
+= justifyContent=spaceAround
+row width=210 height=30 justifyContent=spaceAround  | 0 0 210 30
+  box width=20                                      | 20 0 20 30
+  box width=40                                      | 80 0 40 30
+  box width=30                                      | 160 0 30 30
+
+= justifyContent=spaceEvenly
+row width=210 height=30 justifyContent=spaceEvenly  | 0 0 210 30
+  box width=20                                      | 30 0 20 30
+  box width=40                                      | 80 0 40 30
+  box width=30                                      | 150 0 30 30
+
+= 1 つだけの spaceBetween
+row width=200 height=30 justifyContent=spaceBetween  | 0 0 200 30
+  box width=20                                       | 0 0 20 30
+
+= 縦の spaceBetween と gap
+box width=50 height=200 justifyContent=spaceBetween gap=10  | 0 0 50 200
+  box height=20                                             | 0 0 50 20
+  box height=40                                             | 0 75 50 40
+  box height=30                                             | 0 170 50 30
+
+= 逆順の end
+row width=200 height=30 flexDirection=rowReverse justifyContent=end  | 0 0 200 30
+  box width=20                                                       | 40 0 20 30
+  box width=40                                                       | 0 0 40 30
+
+= はみ出すときの center
+row width=100 height=30 justifyContent=center  | 0 0 100 30
+  box width=80                                 | -20 0 80 30
+  box width=60                                 | 60 0 60 30
+
+= はみ出すときの end
+row width=100 height=30 justifyContent=end  | 0 0 100 30
+  box width=80                              | -40 0 80 30
+  box width=60                              | 40 0 60 30
+
+= はみ出すときの spaceBetween
+row width=100 height=30 justifyContent=spaceBetween  | 0 0 100 30
+  box width=80                                       | 0 0 80 30
+  box width=60                                       | 80 0 60 30
+
+# ---- 交差軸の寄せ方 ----
+= alignItems=start
+row width=200 height=60 alignItems=start  | 0 0 200 60
+  box width=20 height=20                  | 0 0 20 20
+  box width=20                            | 20 0 20 0
+  box width=30 height=100%                | 40 0 30 60
+
+= alignItems=center
+row width=200 height=60 alignItems=center  | 0 0 200 60
+  box width=20 height=20                   | 0 20 20 20
+  box width=20 height=80                   | 20 -10 20 80
+  box width=20                             | 40 30 20 0
+
+= alignItems=end
+box width=200 height=60 alignItems=end  | 0 0 200 60
+  box width=20 height=20                | 180 0 20 20
+  box width=100% height=10              | 0 20 200 10
+  text 30,20                            | 150 30 50 10
+
+= alignItems=stretch は、大きさの決まっていないものだけ伸ばす
+row width=200 height=60      | 0 0 200 60
+  box width=20 height=20     | 0 0 20 20
+  box width=20               | 20 0 20 60
+  box width=20 maxHeight=40  | 40 0 20 40
+  box width=20 margin=5      | 65 5 20 50
+
+= alignSelf
+row width=300 height=60 alignItems=center  | 0 0 300 60
+  box width=20 height=20 alignSelf=start   | 0 0 20 20
+  box width=20 height=20 alignSelf=end     | 20 40 20 20
+  box width=20 alignSelf=stretch           | 40 0 20 60
+  box width=20 height=20                   | 60 20 20 20
+
+= 1 行目のベースラインでそろえる
+row width=300 height=100 alignItems=baseline  | 0 0 300 100
+  text 20x30,20                               | 0 0 40 30
+  text 20x12                                  | 40 18 20 12
+  text 20x20,30x8 paddingTop=7                | 60 3 50 27
+
+= 箱の中の文字のベースライン
+row width=300 height=100 alignItems=baseline  | 0 0 300 100
+  box padding=8                               | 0 12 36 36
+    text 20x20                                | 8 20 20 20
+  box width=30 height=40                      | 36 0 30 40
+  text 20x10                                  | 66 30 20 10
+
+= 高さが中身で決まる行のベースライン
+row width=300 alignSelf=start alignItems=baseline  | 0 0 300 50
+  text 20x30                                       | 0 0 20 30
+  text 20x12 marginTop=4                           | 20 18 20 12
+  text 20x12 paddingBottom=20                      | 40 18 20 32
+
+# ---- 折り返し ----
+= 入りきらなければ次の行へ
+row width=100 flexWrap=wrap  | 0 0 100 50
+  box width=40 height=20     | 0 0 40 20
+  box width=40 height=30     | 40 0 40 30
+  box width=40 height=10     | 0 30 40 10
+  box width=100 height=5     | 0 40 100 5
+  box width=10 height=5      | 0 45 10 5
+
+= 行ごとに伸ばす
+row width=100 flexWrap=wrap          | 0 0 100 40
+  box width=40 height=20 flexGrow=1  | 0 0 50 20
+  box width=40 height=20 flexGrow=1  | 50 0 50 20
+  box width=40 height=20 flexGrow=1  | 0 20 100 20
+
+= 折り返しと gap
+row width=100 flexWrap=wrap columnGap=10 rowGap=6  | 0 0 100 72
+  box width=45 height=20                           | 0 0 45 20
+  box width=45 height=20                           | 55 0 45 20
+  box width=45 height=20                           | 0 26 45 20
+  box width=46 height=20                           | 0 52 46 20
+
+= gap は片方の軸だけにも付けられる
+row width=100 height=80 flexWrap=wrap rowGap=6  | 0 0 100 80
+  box width=50 height=20                        | 0 0 50 20
+  box width=50 height=20                        | 50 0 50 20
+  box width=50 height=20                        | 0 26 50 20
+
+= alignContent=start
+row width=100 height=100 flexWrap=wrap  | 0 0 100 100
+  box width=60 height=20                | 0 0 60 20
+  box width=60 height=20                | 0 20 60 20
+
+= alignContent=center
+row width=100 height=100 flexWrap=wrap alignContent=center  | 0 0 100 100
+  box width=60 height=20                                    | 0 30 60 20
+  box width=60 height=20                                    | 0 50 60 20
+
+= alignContent=end
+row width=100 height=100 flexWrap=wrap alignContent=end  | 0 0 100 100
+  box width=60 height=20                                 | 0 60 60 20
+  box width=60 height=20                                 | 0 80 60 20
+
+= alignContent=stretch
+row width=100 height=100 flexWrap=wrap alignContent=stretch  | 0 0 100 100
+  box width=60                                               | 0 0 60 40
+  box width=60 height=20                                     | 0 40 60 20
+  box width=20                                               | 60 40 20 60
+
+= alignContent=spaceBetween
+row width=100 height=100 flexWrap=wrap alignContent=spaceBetween  | 0 0 100 100
+  box width=60 height=20                                          | 0 0 60 20
+  box width=60 height=20                                          | 0 40 60 20
+  box width=60 height=20                                          | 0 80 60 20
+
+= alignContent=spaceAround
+row width=100 height=108 flexWrap=wrap alignContent=spaceAround  | 0 0 100 108
+  box width=60 height=20                                         | 0 8 60 20
+  box width=60 height=20                                         | 0 44 60 20
+  box width=60 height=20                                         | 0 80 60 20
+
+= alignContent=spaceEvenly
+row width=100 height=100 flexWrap=wrap alignContent=spaceEvenly  | 0 0 100 100
+  box width=60 height=20                                         | 0 10 60 20
+  box width=60 height=20                                         | 0 40 60 20
+  box width=60 height=20                                         | 0 70 60 20
+
+= 折り返した行の中での寄せ方
+row width=100 flexWrap=wrap alignItems=center  | 0 0 100 70
+  box width=40 height=20                       | 0 10 40 20
+  box width=40 height=40                       | 40 0 40 40
+  box width=40 height=10                       | 0 50 40 10
+  box width=40 height=30 alignSelf=end         | 40 40 40 30
+
+= 折り返しの逆順
+row width=100 height=100 flexWrap=wrapReverse  | 0 0 100 100
+  box width=60 height=20                       | 0 80 60 20
+  box width=60 height=30                       | 0 50 60 30
+
+= 縦の折り返し
+box width=200 height=100 flexWrap=wrap  | 0 0 200 100
+  box width=30 height=60                | 0 0 30 60
+  box width=40 height=60                | 30 0 40 60
+  box width=20 height=30                | 30 60 20 30
+
+# ---- 余白と枠 ----
+= 内側の余白と枠
+box width=100 height=80 padding=10 borderWidth=3  | 0 0 100 80
+  box flexGrow=1                                  | 13 13 74 54
+
+= 辺ごとの内側の余白
+box width=100 height=80 paddingLeft=5 paddingTop=10 paddingRight=15 paddingBottom=20  | 0 0 100 80
+  box flexGrow=1                                                                      | 5 10 80 50
+
+= 割合の内側の余白は、上下も親の幅を基準にする
+box width=200 height=100           | 0 0 200 100
+  box padding=10% alignSelf=start  | 0 0 60 60
+    box width=20 height=20         | 20 20 20 20
+
+= 外側の余白
+row width=200 height=60                      | 0 0 200 60
+  box width=20 margin=5                      | 5 5 20 50
+  box width=20 marginLeft=10 marginRight=10  | 40 0 20 60
+  box flexGrow=1 marginY=8                   | 70 8 130 44
+
+= 割合の外側の余白
+box width=200 height=100                     | 0 0 200 100
+  box height=20 marginLeft=10% marginTop=5%  | 20 10 180 20
+
+= 負の外側の余白
+row width=200 height=60 alignItems=start  | 0 0 200 60
+  box width=40 height=20                  | 0 0 40 20
+  box width=40 height=20 marginLeft=-10   | 30 0 40 20
+  box width=40 height=20 marginTop=-5     | 70 -5 40 20
+
+= auto の外側の余白で押しやる
+row width=200 height=60                   | 0 0 200 60
+  box width=40 height=20                  | 0 0 40 20
+  box width=40 height=20 marginLeft=auto  | 120 0 40 20
+  box width=40 height=20                  | 160 0 40 20
+
+= auto の外側の余白で中央に置く
+box width=200 height=60               | 0 0 200 60
+  box width=40 height=20 margin=auto  | 80 20 40 20
+
+= auto の外側の余白は justifyContent より優先する
+row width=200 height=60 justifyContent=center  | 0 0 200 60
+  box width=40 height=20 marginRight=auto      | 0 0 40 20
+  box width=40 height=20                       | 160 0 40 20
+
+= 枠と余白より小さくはならない
+row width=200 height=60 alignItems=start           | 0 0 200 60
+  box width=10 height=10 padding=10 borderWidth=2  | 0 0 24 24
+  box width=10                                     | 24 0 10 0
+
+# ---- 大きさの指定 ----
+= 割合の大きさは、余白と枠の内側を基準にする
+box width=200 height=100 padding=10 borderWidth=5  | 0 0 200 100
+  box width=50% height=50%                         | 15 15 85 35
+
+= 最小と最大
+box width=200 height=100 alignItems=start         | 0 0 200 100
+  box width=20 minWidth=50 height=10              | 0 0 50 10
+  box width=90% maxWidth=120 height=10            | 0 10 120 10
+  box width=30 minWidth=40 maxWidth=35 height=10  | 0 20 40 10
+
+= 最小が最大より大きければ、最小が勝つ
+row width=200 height=100 alignItems=start           | 0 0 200 100
+  box width=50 height=10 minWidth=30% maxWidth=20%  | 0 0 60 10
+  box width=20 height=50 minHeight=30 maxHeight=20  | 60 0 20 30
+  box flexGrow=1 height=10 minWidth=30 maxWidth=10  | 80 0 30 10
+  text 20,20,20 minWidth=50 maxWidth=30             | 110 0 50 20
+
+= 最小が最大より大きい入れ物の中
+box width=200 height=200                               | 0 0 200 200
+  box minHeight=60 maxHeight=40 justifyContent=center  | 0 0 200 60
+    box height=20                                      | 0 20 200 20
+  row maxHeight=20 minHeight=30 alignItems=end         | 0 60 200 30
+    box width=10 height=50%                            | 0 75 10 15
+    box width=10 height=10                             | 10 80 10 10
+
+= 縦横比 (幅から)
+box width=200 height=200 alignItems=start  | 0 0 200 200
+  box width=60 aspectRatio=1.5             | 0 0 60 40
+  box height=30 aspectRatio=2              | 0 40 60 30
+
+= 縦横比と伸び
+row width=200 height=100 alignItems=start  | 0 0 200 100
+  box flexGrow=1 aspectRatio=4             | 0 0 200 50
+
+= 消した要素は場所を取らない
+row width=200 height=60 gap=10  | 0 0 200 60
+  box width=20                  | 0 0 20 60
+  box width=20 display=none     | -
+    box width=5 height=5        | -
+  box width=20                  | 30 0 20 60
+
+= 端数は、画面上の角で丸める
+row width=100 height=10  | 0 0 100 10
+  box flexGrow=1         | 0 0 33 10
+  box flexGrow=1         | 33 0 34 10
+  box flexGrow=1         | 67 0 33 10
+
+= 入れ子の端数
+row width=100 height=10  | 0 0 100 10
+  row flexGrow=1         | 0 0 33 10
+    box flexGrow=1       | 0 0 11 10
+    box flexGrow=1       | 11 0 11 10
+    box flexGrow=1       | 22 0 11 10
+  row flexGrow=1         | 33 0 34 10
+    box flexGrow=1       | 33 0 11 10
+    box flexGrow=1       | 44 0 12 10
+    box flexGrow=1       | 56 0 11 10
+  row flexGrow=1         | 67 0 33 10
+    box flexGrow=1       | 67 0 33 10
+
+# ---- 絶対配置 ----
+= 四辺からの距離
+box width=200 height=100 borderWidth=5                         | 0 0 200 100
+  box position=absolute left=10 top=20 width=30 height=15      | 15 25 30 15
+  box position=absolute right=10 bottom=20 width=30 height=15  | 155 60 30 15
+  box position=absolute left=10 right=20 top=5 bottom=15       | 15 10 160 70
+
+= 割合の距離
+box width=200 height=100 borderWidth=5                         | 0 0 200 100
+  box position=absolute left=10% top=20% width=50% height=10%  | 24 23 95 9
+
+= 絶対配置は並びに加わらない
+row width=200 height=60 gap=10                            | 0 0 200 60
+  box width=20                                            | 0 0 20 60
+  box position=absolute left=50 top=5 width=20 height=20  | 50 5 20 20
+  box width=20                                            | 30 0 20 60
+
+= 位置を決めない絶対配置は、並べ方に従う
+row width=200 height=60 justifyContent=center alignItems=end padding=5  | 0 0 200 60
+  box width=20 height=10                                                | 90 45 20 10
+  box position=absolute width=30 height=20                              | 85 35 30 20
+  box position=absolute width=30 height=20 alignSelf=start              | 85 5 30 20
+
+= 余白は絶対配置の基準に入らない
+box width=200 height=100 padding=20                     | 0 0 200 100
+  box position=absolute left=0 top=0 right=0 height=10  | 0 0 200 10
+
+= 絶対配置の外側の余白
+box width=200 height=100                                                | 0 0 200 100
+  box position=absolute left=10 top=10 width=20 height=20 margin=5      | 15 15 20 20
+  box position=absolute right=10 bottom=10 width=20 height=20 margin=5  | 165 65 20 20
+
+= 絶対配置の中のフレックスボックス
+box width=200 height=100                                                                                   | 0 0 200 100
+  row position=absolute left=10 right=10 bottom=0 height=30 justifyContent=spaceBetween alignItems=center  | 10 70 180 30
+    box width=20 height=10                                                                                 | 10 80 20 10
+    box width=30 height=20                                                                                 | 160 75 30 20
+
+= 親をはみ出す絶対配置
+box width=100 height=50                                     | 0 0 100 50
+  box position=absolute left=80 top=-10 width=60 height=20  | 80 -10 60 20
+
+= 相対配置のずらし
+row width=200 height=60 alignItems=start    | 0 0 200 60
+  box width=20 height=20 left=5 top=3       | 5 3 20 20
+  box width=20 height=20 right=5 bottom=-3  | 15 3 20 20
+  box width=20 height=20                    | 40 0 20 20
+
+# ---- 文字 ----
+= 列の幅で折り返す
+box width=100 height=100  | 0 0 100 100
+  text 30,30,30,30,30     | 0 0 100 20
+  box height=10           | 0 20 100 10
+
+= 行の中の文字は縮まない (flexShrink の既定は 0)
+row width=100 height=100  | 0 0 100 100
+  box width=40            | 0 0 40 100
+  text 30,30,30           | 40 0 90 100
+
+= 行の残りに収めるには flexGrow と flexShrink
+row width=100 height=100                 | 0 0 100 100
+  box width=40                           | 0 0 40 100
+  text 30,30,30 flexGrow=1 flexShrink=1  | 40 0 60 100
+
+= 行の高さは折り返した文字で決まる
+row width=100 alignSelf=start alignItems=center  | 0 0 100 20
+  box width=40 height=10                         | 0 5 40 10
+  text 30,30,30 flexShrink=1                     | 40 0 60 20
+
+= 文字の余白と枠
+box width=100 height=100                 | 0 0 100 100
+  text 30,30,30 padding=6 borderWidth=2  | 0 0 100 36
+
+= 中身の幅の列
+box alignSelf=start padding=4  | 0 0 68 32
+  text 30,30                   | 4 4 60 10
+  text 20                      | 4 14 60 10
+  box height=4                 | 4 24 60 4
+
+= 幅いっぱいに引き伸ばした入れ子の文字
+box width=120 height=200 padding=10                    | 0 0 120 200
+  box padding=5                                        | 10 10 100 30
+    text 40,40,40                                      | 15 15 90 20
+  row gap=5                                            | 10 40 100 30
+    box width=20 height=20                             | 10 40 20 20
+    text 40,40,40 flexGrow=1 flexShrink=1 flexBasis=0  | 35 40 75 30
+
+# ---- 切り取りとスクロール ----
+= 縦にスクロールする一覧
+box width=100 height=60 scrollAxis=vertical  | 0 0 100 60 / 100 120
+  box height=40                              | 0 0 100 40
+  box height=40                              | 0 40 100 40
+  box height=40                              | 0 80 100 40
+
+= スクロールする中身の余白と gap
+box width=100 height=60 scrollAxis=vertical padding=8 gap=4  | 0 0 100 60 / 100 106
+  box height=40                                              | 8 8 84 40
+  box height=40 marginBottom=6                               | 8 52 84 40
+
+= 横にスクロールする並び
+row width=100 height=60 scrollAxis=horizontal padding=5  | 0 0 100 60 / 130 60
+  box width=60                                           | 5 5 60 50
+  box width=60                                           | 65 5 60 50
+
+= 残りの高さを使うスクロール
+box width=100 height=100                                       | 0 0 100 100
+  box height=30                                                | 0 0 100 30
+  box flexGrow=1 flexShrink=1 flexBasis=0 scrollAxis=vertical  | 0 30 100 70 / 100 100
+    box height=50                                              | 0 30 100 50
+    box height=50                                              | 0 80 100 50
+
+= 中身が収まっているとき
+box width=100 height=60 scrollAxis=vertical padding=8  | 0 0 100 60 / 100 60
+  box height=10                                        | 8 8 84 10
+
+= はみ出した孫もスクロールで見える
+box width=100 height=60 scrollAxis=vertical                  | 0 0 100 60 / 100 90
+  box height=20                                              | 0 0 100 20
+    box position=absolute left=10 top=10 width=20 height=80  | 10 10 20 80
+
+= 切り取られた孫は広がりに入らない
+box width=100 height=60 scrollAxis=vertical  | 0 0 100 60 / 100 60
+  box height=20 overflow=hidden              | 0 0 100 20 / 100 80
+    box height=80                            | 0 0 100 80
+
+= 折り返す行の中の余白 (上に寄せる)
+row width=100 height=100 flexWrap=wrap alignItems=start  | 0 0 100 100
+  box width=40 height=20 margin=5                        | 5 5 40 20
+  box width=40 height=30 marginTop=8                     | 50 8 40 30
+  box width=40 height=20 marginY=4                       | 0 42 40 20
+
+= 折り返す行の中の、上下で違う余白 (中央)
+row width=100 height=100 flexWrap=wrap alignItems=center  | 0 0 100 100
+  box width=40 height=20 marginTop=10                     | 0 15 40 20
+  box width=40 height=40                                  | 40 0 40 40
+  box width=40 height=20 marginBottom=6                   | 0 40 40 20
+
+= 折り返す行の中の、上下で違う余白 (下に寄せる、逆向き)
+row width=100 height=100 flexWrap=wrapReverse alignItems=end  | 0 0 100 100
+  box width=40 height=20 marginTop=10                         | 0 66 40 20
+  box width=40 height=40 marginBottom=4                       | 40 56 40 40
+  box width=40 height=20 marginBottom=6                       | 0 30 40 20
+
+= 逆向きに折り返す行の中の余白 (始めに寄せる)
+row width=100 height=100 flexWrap=wrapReverse alignItems=start  | 0 0 100 100
+  box width=40 height=20 marginTop=10 marginBottom=2            | 0 78 40 20
+  box width=40 height=40 marginBottom=4                         | 40 56 40 40
+
+= 折り返す列の中の余白
+box width=100 height=60 flexWrap=wrap alignItems=start  | 0 0 100 60
+  box width=20 height=30 marginLeft=6                   | 6 0 20 30
+  box width=20 height=30 marginRight=6                  | 0 30 20 30
+  box width=20 height=30 marginX=3                      | 29 0 20 30
+
+= ベースラインで揃える行の中で、上に寄せたものの余白
+row width=200 height=60 alignItems=baseline           | 0 0 200 60
+  box width=40 height=20 alignSelf=start marginTop=7  | 0 7 40 20
+  box width=40 height=30 marginTop=5                  | 40 5 40 30
+  box width=40 height=10                              | 80 25 40 10
+
+= 相対位置のずれは、ほかの要素を動かさない
+box width=100 height=100           | 0 0 100 100
+  box height=20 left=5 top=3       | 5 3 100 20
+  box height=20 right=10 bottom=2  | -10 18 100 20
+  box height=20 left=4 right=10    | 4 40 100 20
+
+= 相対位置の割合は、親の幅と高さから
+box width=200 height=100 padding=10  | 0 0 200 100
+  row height=20 left=10% top=50%     | 28 50 180 20
+  box height=20 left=10% top=10%     | 28 38 180 20
+    row height=10 right=25%          | -17 38 180 10
+
+= 折り返す行の中の相対位置
+row width=100 height=100 flexWrap=wrap             | 0 0 100 100
+  box width=60 height=20 left=5 top=3              | 5 3 60 20
+  box width=60 height=20 bottom=4                  | 0 16 60 20
+  box width=60 height=20 alignSelf=center top=10%  | 0 50 60 20
+
+= 相対位置でずらした子のはみ出し
+box width=100 height=50 overflow=hidden padding=10  | 0 0 100 50 / 120 90
+  box height=60 top=20                              | 10 30 80 60
+  box height=10 left=30                             | 40 70 80 10
+
+= 相対位置で手前へずらした子は、広がりを縮めない
+box width=100 height=50 overflow=hidden padding=10  | 0 0 100 50 / 100 80
+  box height=60 top=-20                             | 10 -10 80 60
+
+= 縦に伸ばす
+box width=100 height=200  | 0 0 100 200
+  box height=20           | 0 0 100 20
+  box flexGrow=1          | 0 20 100 45
+  box flexGrow=3          | 0 65 100 135
+
+= 割合の最大
+box width=200 height=100       | 0 0 200 100
+  box height=10 maxWidth=50%   | 0 0 100 10
+  box height=80 maxHeight=40%  | 0 10 200 40
+
+= 吹き出し (1 行に収まる)
+row width=300 height=100 alignItems=start  | 0 0 300 100
+  box maxWidth=60% padding=8 flexShrink=1  | 0 0 136 26
+    text 40,40,40                          | 8 8 120 10

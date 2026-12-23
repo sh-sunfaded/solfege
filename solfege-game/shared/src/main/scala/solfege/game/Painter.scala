@@ -104,7 +104,10 @@ final class Painter(
       val _ = scene.box(
         x, y, w, h, 0, transitions.value(n, Props.BorderColor, state).toInt, F32.unpack(transitions.value(n, Props.CornerRadius, state)), border, opacity
       )
-    letters.draw(scene, n, x + border, y + border, math.max(0f, w - border * 2f), transitions.value(n, Props.TextColor, state).toInt, opacity)
+    val i = n.index
+    letters.draw(
+      scene, n, x + rects.textX(i), y + rects.textY(i), rects.textW(i), rects.wrapW(i), transitions.value(n, Props.TextColor, state).toInt, opacity
+    )
 
 object Painter:
   /** フォーカスの枠を付ける矩形と、そこでのクリップ。 */

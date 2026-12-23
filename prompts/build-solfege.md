@@ -1,8 +1,8 @@
-# Solfege 実装プロンプト v0.14 (2026-12-23)
+# Solfege 実装プロンプト v0.15 (2026-12-23)
 
 このファイルは、別セッションのAIエージェントに Solfege の実装を依頼するときに貼るプロンプトです。repo: https://github.com/sh-sunfaded/solfege
 
-対応する仕様: **SPEC.md v0.14**。§1〜§5 が現行の指示で、§6 以降は版ごとの差分記録。古い版の記述と食い違うときは新しい版 (§13 > §12 > §11 > §10 > §9 > §8 > §7 > §6) が優先する。
+対応する仕様: **SPEC.md v0.15**。§1〜§5 が現行の指示で、§6 以降は版ごとの差分記録。古い版の記述と食い違うときは新しい版 (§14 > §13 > §12 > §11 > §10 > §9 > §8 > §7 > §6) が優先する。
 
 ## 1. 最初にやること
 
@@ -28,12 +28,12 @@
 - wasmtime: StoreLimiter (memoryLimitMiB) と init 用 epoch deadline は必須設定。フレーム deadline の既定は 20 ms (暴走検出用、予算監視は p99)。作ったばかりのインスタンスの組み立てフレームだけは init と同じ制限を使う (SPEC §5.4)。host 関数は unchecked 系 (SPEC §5.4/§15.1)
 - **wasm 側で循環参照を作らない** (既定の collector は循環を回収しない、SPEC §15.3 A16)。循環 soak を CI に入れ、`recycleUi()` を実装する
 - sokol は @2d763a0。`sg_update_image` 等は存在しない。動的アトラスは staging buffer + `sg_copy_buffer_to_image` (SPEC §18)。`sg_setup` / `sg_shutdown` とレンダーパスの開始・終了はゲームの持ち物で、Solfege は触らない (SPEC §6)
-- **見た目を変えたらゴールデン画像を直す前に目で確かめる**。画像は `scripts/run-i2.sh golden` (図形)、`scripts/run-i3.sh golden` (文字)、`scripts/run-i4.sh golden` (操作) で作り直し、変わった理由を記録に書く。シェーダを直したら `scripts/shaders.sh` で変換し直す
+- **見た目を変えたらゴールデン画像を直す前に目で確かめる**。画像は `scripts/run-i2.sh golden` (図形)、`scripts/run-i3.sh golden` (文字)、`scripts/run-i4.sh golden` (操作)、`scripts/run-i5.sh golden` (レイアウトとウィジェット) で作り直し、変わった理由を記録に書く。シェーダを直したら `scripts/shaders.sh` で変換し直す
 - コミットは conventional commits。SHA-256 object format の repo なので push 前に `git status` で確認
 
 ## 3. 作業の進め方 (リスク順)
 
-SPEC §11 の順に進めること。**I0a・I1・I2・I3・I4 は完了** (`docs/increments/`)。次は I5。I0c は macOS とともに v1.1 へ延期した (`docs/review/2026-12-15-macos-v1-decision.md`)。S1〜S4 の進め方の採決は `docs/review/2026-12-23-large-impl-decision.md` (increment ごとに自己検証と別 PR)。以下は I0a 時点の指示 (記録): まず **I0a** (数値のみのHello wasm を wasmtime C API で往復)。計画は `docs/increments/2026-12-13-i0a-plan.md`、最小形は `spikes/2026-12-14-round4/glue213/`。I0b (Airstream リンク試験) は round4 で実施済み (リンク不可) なので記録の転記だけでよい。
+SPEC §11 の順に進めること。**I0a・I1・I2・I3・I4・I5 は完了** (`docs/increments/`)。次は I6。I0c は macOS とともに v1.1 へ延期した (`docs/review/2026-12-15-macos-v1-decision.md`)。S1〜S4 の進め方の採決は `docs/review/2026-12-23-large-impl-decision.md` (increment ごとに自己検証と別 PR)。以下は I0a 時点の指示 (記録): まず **I0a** (数値のみのHello wasm を wasmtime C API で往復)。計画は `docs/increments/2026-12-13-i0a-plan.md`、最小形は `spikes/2026-12-14-round4/glue213/`。I0b (Airstream リンク試験) は round4 で実施済み (リンク不可) なので記録の転記だけでよい。
 
 - I0a の合格条件: SPEC §11 の I0a 行。ビルド成立 = wasm 側 Scala 3.10.1+ (境界のみ 2.13.18) + Scala.js 1.23.x + sbt 2.1.x、host 側 Scala 3.10.1 + Scala Native 0.5.13。往復が決定どおり動く、StoreLimiter/epoch/fuel 下で制限どおりに trap する、呼び出しコスト実測を記録、wasm-objdump で export/import/wasm-features をダンプ、epoch deadline の既定値を校正 (GC 停止が deadline に入るため)
 - 各Incrementの結果は `docs/increments/` に実測値つきで記録すること
@@ -145,7 +145,7 @@ I3 実装結果 (`docs/increments/2026-12-23-i3.md`) の反映:
 
 ---
 
-## 13. SPEC v0.14 差分 (2026-12-23) — このプロンプトは v0.14
+## 13. SPEC v0.14 差分 (2026-12-23、記録)
 
 I4 実装結果 (`docs/increments/2026-12-23-i4.md`) の反映:
 - 入力の決まりの正本は SPEC §8。どの入力を UI が使ったことにするか、フォーカスを示すかどうか、モーダルの範囲を変えるときは、SPEC・`InputTest`・`InputFuzzTest` を一緒に直す
@@ -154,3 +154,16 @@ I4 実装結果 (`docs/increments/2026-12-23-i4.md`) の反映:
 - 入力の処理は `beginFrame`〜`endFrame` の間に済ませ、フレームの終わりに分かったこと (スクロール、下に来た要素など) は次の `beginFrame` で知らせる
 - 基本ウィジェット (I5) は、この上の組み合わせとして `solfege-ui` に書く。host に専用の処理を足さない
 - 操作の検査は `scripts/run-i4.sh`。`examples/stage/` は、画面を持つ検査ランナーに共通の部品
+
+---
+
+## 14. SPEC v0.15 差分 (2026-12-23) — このプロンプトは v0.15
+
+I5 実装結果 (`docs/increments/2026-12-23-i5.md`) の反映:
+- レイアウトの決まりの正本は SPEC §6.1。「変わった所だけを計算した結果 = 木をはじめから計算した結果」を崩さない。Yoga に渡す値や、使い回しの判定を変えたら、`i5 same` を種を変えて (`--from`) 1 万本ほど回す
+- Yoga のソースは直さない。差し替えるのは `slf_yoga_core.cpp` の 2 か所だけ。版を上げるときは、この 2 か所がまだ要るかと、`examples/i5/answers/differs.txt` の答えがどう変わるかを見る
+- レイアウトの答えは、Yoga ではなく Chromium から取る (`scripts/flex_answers.js`)。食い違ったら、Yoga の答えで上書きせず、どちらが CSS として正しいかを調べてから `flex.txt` か `differs.txt` に入れる
+- 画面をどう変えても、差分を当て続けた画面と、全量から作り直した画面 (`host.resync()`) が同じになること。`i5 verify --seed N --frames M` で確かめる。I5 では、この比較がレイアウトの誤り 1 件と入力処理の誤り 2 件を見つけた
+- 基本ウィジェットは `solfege-ui` の `Widgets.scala`。`box` と `text` の組み合わせで書き、足りない機能は host でなく DSL の側に足す。値は `Editable` で受け取り、見た目の既定値は `Theme` から取る
+- UI のコードを足したら、JVM の単体テストだけでなく wasm のリンクまで通す (`math.round` のように、bare wasm にはリンクできないものがある)
+- 検査は `scripts/run-i5.sh`

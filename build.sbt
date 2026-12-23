@@ -112,9 +112,9 @@ val nativeSettings = Seq(
 /** 画面を持つアプリ (Solfege を組み込んだゲーム) の設定。wasmtime に加えて描画のライブラリをつなぐ。 */
 val gameSettings = nativeSettings ++ Seq(
   nativeConfig ~= { c =>
-    val includes = Seq("sokol", "stb", "freetype/include", "freetype", "harfbuzz/src").map(n => s"-I${vendor(n)}")
-    // Windows の d3d11 / dxgi は sokol のヘッダが自分でリンクを指示する
-    c.withCompileOptions(_ ++ includes).withLinkingOptions(_ ++ (if (isWindows) Nil else Seq("-lGL")))
+    val includes = Seq("sokol", "stb", "freetype/include", "freetype", "harfbuzz/src", "yoga").map(n => s"-I${vendor(n)}")
+    // Windows の d3d11 / dxgi は sokol のヘッダが自分でリンクを指示する。C++ の標準ライブラリは Yoga だけが使う
+    c.withCompileOptions(_ ++ includes).withLinkingOptions(_ ++ (if (isWindows) Nil else Seq("-lGL", "-lstdc++")))
   }
 )
 
@@ -147,6 +147,7 @@ lazy val layout = crossProject(NativePlatform, JVMPlatform)
   .settings(name := "solfege-layout")
   .settings(commonScala3)
   .jvmSettings(testDeps)
+  .nativeSettings(gameSettings)
 
 lazy val gfx = crossProject(NativePlatform, JVMPlatform)
   .crossType(CrossType.Full)
@@ -264,10 +265,27 @@ lazy val i4 = project
   .settings(commonScala3)
   .settings(stageSettings)
 
+// ---- examples/i5: レイアウトの検査 (既知答案・差分適用 = 全置換・ゴールデン画像)、基本ウィジェット、計測 ----
+lazy val i5Ui = project
+  .in(file("examples/i5/ui"))
+  .enablePlugins(ScalaJSPlugin)
+  .dependsOn(ui.js)
+  .settings(name := "i5-ui", Compile / mainClass := Some("solfege.i5.ui.Main"))
+  .settings(commonScala3)
+  .settings(uiAppSettings)
+
+lazy val i5 = project
+  .in(file("examples/i5/app"))
+  .enablePlugins(ScalaNativePlugin)
+  .dependsOn(stage)
+  .settings(name := "i5", Compile / mainClass := Some("solfege.i5.Main"))
+  .settings(commonScala3)
+  .settings(stageSettings)
+
 // ---- まとめ (`sbt test` などの対象)。負例は入れない ----
 lazy val root = project
   .in(file("."))
   .settings(name := "solfege", publish / skip := true)
   .aggregate(ir.js, ir.native, ir.jvm, uiAbi, ui.js, ui.jvm, host.native, hostJVM)
   .aggregate(layout.native, layout.jvm, gfx.native, gfx.jvm, text.native, text.jvm, gameNative, gameJVM)
-  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2, i3Ui, i3, i4Ui, i4)
+  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2, i3Ui, i3, i4Ui, i4, i5Ui, i5)

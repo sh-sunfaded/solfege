@@ -168,35 +168,34 @@ final class Solfege(
     val tree = host.tree
     if text.collect() then stale = true
     text.refresh(tree)
-    layout.run(tree, host.surfaceWidth.toFloat, host.surfaceHeight.toFloat) match
-      case Left(e) => Left(SolfegeError.LayoutFailed(e))
-      case Right(moved) =>
-        // 止まっていたものが動き出すフレームが長くても、動きの始めを飛ばさない
-        val step = if animating then frameUs else math.min(frameUs, Solfege.FirstStepUs)
-        val changed = moved || tree.dirtyCount > 0
-        router.settle(changed, step)
-        val t1 = nowNs()
-        layoutNs = t1 - t0
-        val restyled = router.takeChanged()
-        repainted = changed || stale || restyled || transitions.moving
-        val ready =
-          if repainted then
-            stale = false
-            host.gaveUp match
-              case Some(e) => unavailable(e)
-              case None    => painter.paint(host.surfaceWidth, host.surfaceHeight, step)
-            pool.prepare(scene).left.map(SolfegeError.GfxFailed(_)).flatMap { _ =>
-              if text.missing == 0 then Right(())
-              else Left(SolfegeError.LimitExceeded(s"1 画面に出せる字形の数 (${text.missing} 字を描けませんでした)"))
-            }
-          else Right(())
-        val t2 = nowNs()
-        sceneNs = t2 - t1
-        // 画像や文字の一部を用意できなくても、残りは描く
-        val glyphs = gfx.uploadGlyphs(text.pages)
-        val sent   = gfx.upload(scene)
-        uploadNs = nowNs() - t2
-        ready.flatMap(_ => glyphs.flatMap(_ => sent).left.map(SolfegeError.GfxFailed(_)))
+    // 位置を決められなくても、前のフレームの位置のまま描く
+    val placed = layout.run(tree, host.surfaceWidth.toFloat, host.surfaceHeight.toFloat).left.map(SolfegeError.LayoutFailed(_))
+    val changed = placed.contains(true) || tree.dirtyCount > 0
+    // 止まっていたものが動き出すフレームが長くても、動きの始めを飛ばさない
+    val step = if animating then frameUs else math.min(frameUs, Solfege.FirstStepUs)
+    router.settle(changed, step)
+    val t1 = nowNs()
+    layoutNs = t1 - t0
+    val restyled = router.takeChanged()
+    repainted = changed || stale || restyled || transitions.moving
+    val ready =
+      if repainted then
+        stale = false
+        host.gaveUp match
+          case Some(e) => unavailable(e)
+          case None    => painter.paint(host.surfaceWidth, host.surfaceHeight, step)
+        pool.prepare(scene).left.map(SolfegeError.GfxFailed(_)).flatMap { _ =>
+          if text.missing == 0 then Right(())
+          else Left(SolfegeError.LimitExceeded(s"1 画面に出せる字形の数 (${text.missing} 字を描けませんでした)"))
+        }
+      else Right(())
+    val t2 = nowNs()
+    sceneNs = t2 - t1
+    // 画像や文字の一部を用意できなくても、残りは描く
+    val glyphs = gfx.uploadGlyphs(text.pages)
+    val sent   = gfx.upload(scene)
+    uploadNs = nowNs() - t2
+    placed.flatMap(_ => ready).flatMap(_ => glyphs.flatMap(_ => sent).left.map(SolfegeError.GfxFailed(_)))
 
   /** UI を諦めた後に出す画面 (SPEC §15.3)。wasm にも登録したフォントにも頼らない。 */
   private def unavailable(e: SolfegeError): Unit =

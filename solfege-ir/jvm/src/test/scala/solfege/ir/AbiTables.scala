@@ -169,7 +169,9 @@ object AbiTables:
     val (lo, hi) = (num(PropTable.minOf(id)), num(PropTable.maxOf(id)))
     PropTable.typeOf(id) match
       case PropTable.TF32   => s"f32 $lo〜$hi"
-      case PropTable.TDim   => s"dim ${if PropTable.minOf(id) < 0f then "±" else "0〜"}$hi${if PropTable.allowsAuto(id) then "、auto 可" else ""}"
+      case PropTable.TDim   =>
+        val units = if PropTable.allowsUnit(id, Dim.UnitAuto) then "、auto 可" else if PropTable.allowsUnit(id, Dim.UnitPercent) then "" else "、px のみ"
+        s"dim ${if PropTable.minOf(id) < 0f then "±" else "0〜"}$hi$units"
       case PropTable.TColor => "color"
       case PropTable.TInt   => codeName(PropTable.nameOf(id), 0L).fold(s"int $lo〜$hi")(_ => s"enum ${enumName(PropTable.nameOf(id))}")
       case PropTable.TBool  => "bool"
