@@ -112,7 +112,7 @@ val nativeSettings = Seq(
 /** 画面を持つアプリ (Solfege を組み込んだゲーム) の設定。wasmtime に加えて描画のライブラリをつなぐ。 */
 val gameSettings = nativeSettings ++ Seq(
   nativeConfig ~= { c =>
-    val includes = Seq("sokol", "stb").map(n => s"-I${vendor(n)}")
+    val includes = Seq("sokol", "stb", "freetype/include", "freetype", "harfbuzz/src").map(n => s"-I${vendor(n)}")
     // Windows の d3d11 / dxgi は sokol のヘッダが自分でリンクを指示する
     c.withCompileOptions(_ ++ includes).withLinkingOptions(_ ++ (if (isWindows) Nil else Seq("-lGL")))
   }
@@ -156,17 +156,26 @@ lazy val gfx = crossProject(NativePlatform, JVMPlatform)
   .jvmSettings(testDeps)
   .nativeSettings(gameSettings)
 
-// ---- ゲームに組み込む入口 (公開 API)。host・レイアウト・描画を束ねる ----
+lazy val text = crossProject(NativePlatform, JVMPlatform)
+  .crossType(CrossType.Full)
+  .in(file("solfege-text"))
+  .dependsOn(ir, gfx)
+  .settings(name := "solfege-text")
+  .settings(commonScala3)
+  .jvmSettings(testDeps)
+  .nativeSettings(gameSettings)
+
+// ---- ゲームに組み込む入口 (公開 API)。host・レイアウト・テキスト・描画を束ねる ----
 lazy val game = crossProject(NativePlatform, JVMPlatform)
   .crossType(CrossType.Full)
   .in(file("solfege-game"))
-  .dependsOn(host, layout, gfx)
+  .dependsOn(host, layout, gfx, text)
   .settings(name := "solfege-game")
   .settings(commonScala3)
   .jvmSettings(testDeps)
   .jvmSettings(Test / parallelExecution := false)
   .nativeSettings(gameSettings)
-lazy val gameJVM    = game.jvm.dependsOn(ui.jvm % Test, hostJVM % "test->test")
+lazy val gameJVM    = game.jvm.dependsOn(ui.jvm % Test, hostJVM % "test->test", text.jvm % "test->test")
 lazy val gameNative = game.native
 
 // ---- examples の共通部品 (検査の集計と分位点) ----
@@ -221,10 +230,27 @@ lazy val i2 = project
   .settings(commonScala3)
   .settings(stageSettings)
 
+// ---- examples/i3: 文字の検査 (シェーピングの既知答案・ゴールデン画像・別の実装との比較) と計測 ----
+lazy val i3Ui = project
+  .in(file("examples/i3/ui"))
+  .enablePlugins(ScalaJSPlugin)
+  .dependsOn(ui.js)
+  .settings(name := "i3-ui", Compile / mainClass := Some("solfege.i3.ui.Main"))
+  .settings(commonScala3)
+  .settings(uiAppSettings)
+
+lazy val i3 = project
+  .in(file("examples/i3/app"))
+  .enablePlugins(ScalaNativePlugin)
+  .dependsOn(stage)
+  .settings(name := "i3", Compile / mainClass := Some("solfege.i3.Main"))
+  .settings(commonScala3)
+  .settings(stageSettings)
+
 // ---- まとめ (`sbt test` などの対象)。負例は入れない ----
 lazy val root = project
   .in(file("."))
   .settings(name := "solfege", publish / skip := true)
   .aggregate(ir.js, ir.native, ir.jvm, uiAbi, ui.js, ui.jvm, host.native, hostJVM)
-  .aggregate(layout.native, layout.jvm, gfx.native, gfx.jvm, gameNative, gameJVM)
-  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2)
+  .aggregate(layout.native, layout.jvm, gfx.native, gfx.jvm, text.native, text.jvm, gameNative, gameJVM)
+  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2, i3Ui, i3)
