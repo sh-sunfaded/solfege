@@ -1,5 +1,5 @@
 # でたらめに作った例 (手で直さない)。`scripts/flex_answers.js --random 300 5` で作った 300 例から、`i5 prune` で、
-# Yoga と CSS の考え方の違い (SPEC §6、differs.txt) に当たる 84 例を除いたもの。番号は元のまま。
+# Yoga と CSS の考え方の違い (SPEC §6.1、differs.txt) に当たる 84 例を除いたもの。番号は元のまま。
 # 答えは Chromium 159.0.8154.112。書き方は scripts/flex_answers.js にある。
 
 = #1

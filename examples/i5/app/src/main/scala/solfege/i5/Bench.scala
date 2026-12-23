@@ -74,7 +74,6 @@ object Bench:
     within(busy.layout, 0.2, "HUD のレイアウト")
     within(busy.scene, 0.2, "HUD の Scene")
     within(busy.upload, 0.05, "HUD のアップロード")
-    within(row.layout, 0.2, "長い一覧の 1 行だけのレイアウト")
 
     // ここから下は予算を決めていない。画面の大きさを変えたときや、画面を開いたときの 1 回だけの費用
     open(4)

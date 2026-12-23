@@ -1,4 +1,4 @@
-# 画像の大きさ (SPEC §6)。決まりが CSS と違う (引き伸ばさない) ので、答えは手で書いたもの。
+# 画像の大きさ (SPEC §6.1)。決まりが CSS と違う (引き伸ばさない) ので、答えは手で書いたもの。
 # 書き方は scripts/flex_answers.js と同じで、`image 20x10` は切り出しの大きさが 20×10 の画像。
 
 = 指定がなければ切り出しの大きさ。入れ物の幅まで引き伸ばさない
@@ -30,6 +30,10 @@ box width=200 height=100               | 0 0 200 100
   image 20x10 aspectRatio=1            | 0 0 20 20
   image 20x10 width=30 aspectRatio=3   | 0 20 30 10
   image 20x10 height=30 aspectRatio=2  | 0 30 60 30
+
+= 最大や最小の大きさに当たると、縦横比は保たない (限界。大きさは幅か高さの片方で指定する)
+box width=200 height=100       | 0 0 200 100
+  image 20x10 maxWidth=10      | 0 0 10 10
 
 = 中央に寄せる
 box width=200 height=100 alignItems=center justifyContent=center  | 0 0 200 100
