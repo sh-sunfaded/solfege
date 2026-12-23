@@ -16,7 +16,7 @@ object Start:
     val broken = args.flag("broken")
     val times  = args.int("times", if broken then 3 else 10)
     val stage  = Main.stage(args, 1280, 720, validate = false)
-    val cfg    = Game.config(1280, 720)
+    val cfg    = Main.config(args, 1280, 720)
     Check.section(if broken then "起動: .cwasm が化けているとき" else "起動の内訳")
     val laps = mutable.LinkedHashMap.empty[String, Vector[Long]]
     def lap[A](name: String)(f: => A): A =
