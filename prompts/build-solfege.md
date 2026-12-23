@@ -1,8 +1,8 @@
-# Solfege 実装プロンプト v0.12 (2026-12-23)
+# Solfege 実装プロンプト v0.13 (2026-12-23)
 
 このファイルは、別セッションのAIエージェントに Solfege の実装を依頼するときに貼るプロンプトです。repo: https://github.com/sh-sunfaded/solfege
 
-対応する仕様: **SPEC.md v0.12**。§1〜§5 が現行の指示で、§6 以降は版ごとの差分記録。古い版の記述と食い違うときは新しい版 (§11 > §10 > §9 > §8 > §7 > §6) が優先する。
+対応する仕様: **SPEC.md v0.13**。§1〜§5 が現行の指示で、§6 以降は版ごとの差分記録。古い版の記述と食い違うときは新しい版 (§12 > §11 > §10 > §9 > §8 > §7 > §6) が優先する。
 
 ## 1. 最初にやること
 
@@ -28,12 +28,12 @@
 - wasmtime: StoreLimiter (memoryLimitMiB) と init 用 epoch deadline は必須設定。フレーム deadline の既定は 20 ms (暴走検出用、予算監視は p99)。作ったばかりのインスタンスの組み立てフレームだけは init と同じ制限を使う (SPEC §5.4)。host 関数は unchecked 系 (SPEC §5.4/§15.1)
 - **wasm 側で循環参照を作らない** (既定の collector は循環を回収しない、SPEC §15.3 A16)。循環 soak を CI に入れ、`recycleUi()` を実装する
 - sokol は @2d763a0。`sg_update_image` 等は存在しない。動的アトラスは staging buffer + `sg_copy_buffer_to_image` (SPEC §18)。`sg_setup` / `sg_shutdown` とレンダーパスの開始・終了はゲームの持ち物で、Solfege は触らない (SPEC §6)
-- **見た目を変えたらゴールデン画像を直す前に目で確かめる**。画像は `scripts/run-i2.sh golden` で作り直し、変わった理由を記録に書く。シェーダを直したら `scripts/shaders.sh` で変換し直す
+- **見た目を変えたらゴールデン画像を直す前に目で確かめる**。画像は `scripts/run-i2.sh golden` (図形) と `scripts/run-i3.sh golden` (文字) で作り直し、変わった理由を記録に書く。シェーダを直したら `scripts/shaders.sh` で変換し直す
 - コミットは conventional commits。SHA-256 object format の repo なので push 前に `git status` で確認
 
 ## 3. 作業の進め方 (リスク順)
 
-SPEC §11 の順に進めること。**I0a・I1・I2 は完了** (`docs/increments/`)。次は I3。I0c は macOS とともに v1.1 へ延期した (`docs/review/2026-12-15-macos-v1-decision.md`)。S1〜S4 の進め方の採決は `docs/review/2026-12-23-large-impl-decision.md` (increment ごとに自己検証と別 PR)。以下は I0a 時点の指示 (記録): まず **I0a** (数値のみのHello wasm を wasmtime C API で往復)。計画は `docs/increments/2026-12-13-i0a-plan.md`、最小形は `spikes/2026-12-14-round4/glue213/`。I0b (Airstream リンク試験) は round4 で実施済み (リンク不可) なので記録の転記だけでよい。
+SPEC §11 の順に進めること。**I0a・I1・I2・I3 は完了** (`docs/increments/`)。次は I4。I0c は macOS とともに v1.1 へ延期した (`docs/review/2026-12-15-macos-v1-decision.md`)。S1〜S4 の進め方の採決は `docs/review/2026-12-23-large-impl-decision.md` (increment ごとに自己検証と別 PR)。以下は I0a 時点の指示 (記録): まず **I0a** (数値のみのHello wasm を wasmtime C API で往復)。計画は `docs/increments/2026-12-13-i0a-plan.md`、最小形は `spikes/2026-12-14-round4/glue213/`。I0b (Airstream リンク試験) は round4 で実施済み (リンク不可) なので記録の転記だけでよい。
 
 - I0a の合格条件: SPEC §11 の I0a 行。ビルド成立 = wasm 側 Scala 3.10.1+ (境界のみ 2.13.18) + Scala.js 1.23.x + sbt 2.1.x、host 側 Scala 3.10.1 + Scala Native 0.5.13。往復が決定どおり動く、StoreLimiter/epoch/fuel 下で制限どおりに trap する、呼び出しコスト実測を記録、wasm-objdump で export/import/wasm-features をダンプ、epoch deadline の既定値を校正 (GC 停止が deadline に入るため)
 - 各Incrementの結果は `docs/increments/` に実測値つきで記録すること
@@ -122,12 +122,23 @@ I1 実装結果 (`docs/increments/2026-12-23-i1.md`) と 2026-12-15 の採決の
 
 ---
 
-## 11. SPEC v0.12 差分 (2026-12-23) — このプロンプトは v0.12
+## 11. SPEC v0.12 差分 (2026-12-23、記録)
 
 I2 実装結果 (`docs/increments/2026-12-23-i2.md`) の反映:
 - 公開 API の入口は `solfege-game` (`Launcher` / `Solfege`)。`solfege-host` は描画に依存させない。文字・入力・アニメーションの部品もここで束ねる
 - 呼ぶ順は `beginFrame` → `topics.put` → `endFrame` (パスの外) → パスの中で `draw` → `sg_commit` (SPEC §6)
 - 図形は `Scene` に描く順に渡せばよい。まとめ描きは `Scene` が重なりを調べて行うので、順序の規約を足さない
 - 文字は `Scene.KindText` として同じ 56 バイトの並びに載せる (パイプラインは図形・画像と文字の 2 本)
-- 描画の検査は `scripts/run-i2.sh`。ゴールデン画像はバックエンドごと (`examples/i2/golden/{gl,d3d11}/`)。Windows の分は CI から取り込む。検査に落ちると描いた画像がログに書かれるので、`scripts/images.py load <ログ> <置き場所>` で戻し、目で確かめてから置く (成果物 `logs-windows-2025` の `i2/d3d11/` も同じ画像)
+- 描画の検査は `scripts/run-i2.sh`。ゴールデン画像はバックエンドごと (`examples/i2/golden/{gl,d3d11}/`)。Windows の分は CI から取り込む。検査に落ちると描いた画像がログに書かれるので、`scripts/images.py load <ログ> <i2 など> <置き場所>` で戻し、目で確かめてから置く (成果物 `logs-windows-2025` の `i2/d3d11/` も同じ画像)
 - 描画を持つ increment の画面は、`position: absolute` と px だけで書けば Yoga を入れても絵が変わらない
+
+## 12. SPEC v0.13 差分 (2026-12-23) — このプロンプトは v0.13
+
+I3 実装結果 (`docs/increments/2026-12-23-i3.md`) の反映:
+- 文字は `solfege-text` の `TextEngine` が測って描く。測るときは枠を含まない大きさを返す。Yoga (I5) の measure もここへつなぎ、フォントが変わったら `LayoutEngine.invalidate()` で全部のテキストを測り直す
+- AA と SDF の境界は 32 px (`GlyphStore.Boundary`)。見え方の数字 (基準の大きさ、縁の幅、痩せる字の判定) を変えるときは、`i3 verify` の輪郭との比較の表と、目で見た比べを記録に書く
+- SDF をフレームの中で作らない。頼むだけにして、できあがりは次のフレームの始めに受け取る
+- 文字列の整形を呼ぶ前に必ず `Shaper` のキャッシュを通す。ノードごと・幅ごとの組んだ結果も覚えてあるので、同じものを組み直さない
+- 画面に出すだけの長い文章は `Topic[Utf8Text]` で配る。wasm の `String` は 1 文字ごとに 3 個のオブジェクトを作る
+- HarfBuzz・FreeType の設定 (`slf_harfbuzz.h`、`slf_freetype.h`) を変えたら、`scripts/run-i3.sh` で既知答案まで確かめる。内蔵フォントと答案は `scripts/builtin_font.py` / `scripts/shaping_answers.py` で作り直す (fontTools と uharfbuzz が要る。版は CI の手順にある)
+- 同梱してよいフォントは OFL だけ。利用者のフォントは `setFont` で受け取る
