@@ -18,7 +18,8 @@ native=target/out/native0.5/scala-3.10.1
 wasm=target/out/sjs1/scala-3.10.1/i6-ui/i6-ui-opt/main.wasm
 exe=$native/i6/i6
 game=$native/i6-game/i6-game
-[ -x "$exe" ] || { exe="$exe.exe"; game="$game.exe"; }
+# Windows の bash は、i6 があるかと聞くと i6.exe でも「ある」と答える。Python には通じないので、拡張子まで書く
+[ -f "$exe.exe" ] && { exe="$exe.exe"; game="$game.exe"; }
 
 build() {
   python3 -I deps/fetch.py
@@ -68,7 +69,7 @@ needs() {
   echo "## 配布するゲームが要るもの"
   echo "$game: $(wc -c <"$game") バイト"
   if [ "$(uname -s)" != Linux ]; then
-    llvm-readobj --needed-libs "$game" || echo "llvm-readobj がないので調べられません"
+    llvm-readobj --needed-libs "$game" || objdump -p "$game" | grep "DLL Name"
     return
   fi
   objdump -p "$game" | sed -n 's/^ *NEEDED */  /p'
@@ -91,7 +92,7 @@ check() {
   "$exe" soak --frames "${SOLFEGE_SOAK_FRAMES:-60000}" --deadline "$deadline" >"$out/soak.log" 2>&1 || failed=1
   "$exe" bench --frames 1000 --deadline "$deadline" >"$out/bench.log" 2>&1 || failed=1
   "$exe" start --deadline "$deadline" >"$out/start.log" 2>&1 || failed=1
-  break_cwasm "$out/i6-broken.exe"
+  break_cwasm "$out/i6-broken.exe" || failed=1
   "$out/i6-broken.exe" start --broken --deadline "$deadline" >"$out/start-broken.log" 2>&1 || failed=1
   rm -f "$out/i6-broken.exe"
   needs >"$out/needs.log" 2>&1 || failed=1
