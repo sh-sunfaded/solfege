@@ -66,11 +66,17 @@ def checkout(url: str, commit: str, into: Path) -> Path:
     git("-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD")
     if git("rev-parse", "HEAD") != commit:
         sys.exit(f"commit が違います: {url}")
+    # git は取得物を読み取り専用で置く。Windows ではそのままだと消せない
+    for p in (into / ".git").rglob("*"):
+        p.chmod(0o700)
     shutil.rmtree(into / ".git")
     return into
 
 
 def main() -> None:
+    # Windows の既定の文字コードでは日本語を出力できない
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     here, wanted = target(), set(sys.argv[1:])
     rows = [e for e in entries() if (e[0] in wanted and e[1] in (here, "all", "tools")) or (not wanted and e[1] in (here, "all"))]
     if missing := wanted - {r[0] for r in rows}:
