@@ -8,6 +8,7 @@ import solfege.gfx.*
 import solfege.host.*
 import solfege.ir.*
 import solfege.layout.AbsoluteLayout
+import solfege.text.{FakeEngine, TextEngine}
 import solfege.ui.Element
 
 /** 呼び出しを記録するだけの偽の GPU。 */
@@ -19,6 +20,12 @@ final class FakeGfx extends Gfx:
     refuse.toLeft(())
   def loadAtlas(atlas: Int, image: ImageData): Either[String, Unit] = did(s"load $atlas")
   def unloadAtlas(atlas: Int): Unit = did(s"unload $atlas"): Unit
+  /** 何か変わったときだけ記録する。 */
+  def uploadGlyphs(pages: GlyphPages): Either[String, Unit] =
+    if !pages.dirty then Right(())
+    else
+      pages.clean()
+      did("glyphs")
   def upload(scene: Scene): Either[String, Unit] = did("upload")
   def draw(scene: Scene, width: Int, height: Int): Either[String, Int] = did("draw").map(_ => scene.batchCount)
   def close(): Unit = did("close"): Unit
@@ -30,8 +37,10 @@ final case class Quad(x: Float, y: Float, w: Float, h: Float, fill: Int, border:
 final class Rig(module: UiModule, val cfg: HostConfig = HostConfig(surfaceWidth = 320, surfaceHeight = 240)):
   var now = 1_000_000_000L
   val gpu = FakeGfx()
-  val layout = AbsoluteLayout()
-  val ui = Solfege(SolfegeHost(module, cfg, () => now), layout, gpu, () => now)
+  val fonts = FakeEngine()
+  val text = TextEngine(fonts)
+  val layout = AbsoluteLayout((n, w) => text.measure(n, w))
+  val ui = Solfege(SolfegeHost(module, cfg, () => now), layout, text, gpu, () => now)
   assertEquals(ui.init(), Right(()))
 
   def frame(dtMs: Long = 16)(body: => Unit = ()): Result[SolfegeError, FrameInfo] =
@@ -42,10 +51,22 @@ final class Rig(module: UiModule, val cfg: HostConfig = HostConfig(surfaceWidth 
     assertEquals(ui.draw(), Right(()))
     r
 
-  def quads: Vector[Quad] = (0 until ui.scene.count).map { i =>
+  /** 種類 kind の図形の番号。 */
+  private def shapes(kind: Int): Vector[Int] =
+    val t = ui.scene.batches
+    (0 until ui.scene.batchCount).map(_ * Scene.BatchWords).filter(t(_) == kind).flatMap(b => t(b + 2) until t(b + 2) + t(b + 3)).toVector
+
+  /** 文字のほかの図形。 */
+  def quads: Vector[Quad] = shapes(Scene.KindShape).map { i =>
     val (x, y, w, h) = ui.scene.rectAt(i)
     Quad(x, y, w, h, ui.scene.fillAt(i), ui.scene.borderAt(i), ui.scene.paramAt(i, 0), ui.scene.paramAt(i, 1), ui.scene.paramAt(i, 2))
-  }.toVector
+  }
+
+  /** 文字 1 つずつの矩形・色・不透明度。偽のフォントでは、全角が大きさどおりの正方形、半角がその半分の幅になる。 */
+  def letters: Vector[(Float, Float, Float, Float, Int, Float)] = shapes(Scene.KindText).map { i =>
+    val (x, y, w, h) = ui.scene.rectAt(i)
+    (x, y, w, h, ui.scene.fillAt(i), ui.scene.paramAt(i, 3))
+  }
 
 object Rig:
   def of(v: => Element): Rig = Rig(DirectModule.of(v))
