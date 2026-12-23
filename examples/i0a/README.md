@@ -1,5 +1,7 @@
 # examples/i0a — 数値のみ Hello wasm の wasmtime 往復 (I0a)
 
+> **記録**: 2026-12-14 時点の実装をそのまま残したもの。本実装はルートの `solfege-*` モジュールと [examples/i1](../i1/) 以降にあり、このディレクトリはルートのビルドにも CI にも含まれない。
+
 SPEC v0.9 §11 の I0a。Scala.js 1.23 の bare WasmModule で作った UI 計算層を、Scala Native ホストが wasmtime v51 C API で埋め込み、数値のみの ABI (§17) で往復させる。計測結果は `docs/increments/2026-12-14-i0a.md`。
 
 ## 構成 (SPEC §3 / §19)
