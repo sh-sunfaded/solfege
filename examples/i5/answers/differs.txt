@@ -97,3 +97,24 @@ box height=20 padding=10                                     | 0 0 400 20
 box height=100                                               | 0 0 400 100
   box position=absolute                                      | 0 0 0 0
     box flexBasis=40                                         | 0 0 0 0
+
+= 中身から大きさが決まる入れ物は、中の要素を、中身ではなく flexBasis で数える
+row alignItems=start                                         | 0 0 400 10
+  row                                                        | 0 0 20 10
+    box flexGrow=1 flexBasis=0                               | 0 0 0 10
+      box width=60 height=10                                 | 0 0 60 10
+    box width=20 height=10                                   | 0 0 20 10
+
+= 高さのない行の中では、幅が auto の要素が、使える幅いっぱいになる
+row width=200 alignItems=center                              | 0 0 200 0
+  box                                                        | 0 0 200 0
+    box                                                      | 0 0 200 0
+
+= 最大の大きさが余白より小さい要素は、最大の大きさで計算した位置に置かれる
+row width=200 height=20 justifyContent=center                | 0 0 200 20
+  box maxWidth=40 paddingX=40                                | 80 0 80 20
+
+= はみ出すときの alignContent も、間を負にして重ねる
+row width=60 height=30 flexWrap=wrap alignItems=start alignContent=spaceAround | 0 0 60 30
+  box width=40 height=20                                     | 0 -5 40 20
+  box width=40 height=20                                     | 0 15 40 20
