@@ -174,7 +174,7 @@ private final class WasmInstance(engine: WasmtimeShim.Engine, inst: WasmtimeShim
   private val logDecoder = UiLogDecoder()
   private var rc = 0
   private var closed = false
-  private val deadlineTicks = (cfg.frameDeadlineMs / ec.epochIntervalMs).toLong
+  private var fuelGiven = 0L
 
   // §17 の表と同じ並び (slf_wasmtime.c の enum)
   private inline def call(inline idx: Int): Boolean =
@@ -227,7 +227,10 @@ private final class WasmInstance(engine: WasmtimeShim.Engine, inst: WasmtimeShim
       case _ => FaultKind.EngineError
     SolfegeError.UiFault(kind, fromCString(slf_message(inst)))
 
-  def arm(): Unit = slf_frame_arm(engine, inst, deadlineTicks, cfg.fuelPerFrame)
+  def arm(building: Boolean): Unit =
+    val ms = if building then math.max(cfg.initDeadlineMs, cfg.frameDeadlineMs) else cfg.frameDeadlineMs
+    fuelGiven = if building then math.max(cfg.initFuel, cfg.fuelPerFrame) else cfg.fuelPerFrame
+    slf_frame_arm(engine, inst, (ms / ec.epochIntervalMs).toLong, fuelGiven)
   def patches: PatchSource =
     patchView.at = slf_patches(inst)
     patchView.length = slf_patch_len(inst)
@@ -247,7 +250,7 @@ private final class WasmInstance(engine: WasmtimeShim.Engine, inst: WasmtimeShim
       while i < n do
         logDecoder.push(p(i)).foreach(f)
         i += 1
-  def fuelUsed: Long = if ec.fuel then cfg.fuelPerFrame - slf_fuel_left(engine, inst) else 0L
+  def fuelUsed: Long = if ec.fuel then fuelGiven - slf_fuel_left(engine, inst) else 0L
   def close(): Unit =
     if !closed then
       closed = true

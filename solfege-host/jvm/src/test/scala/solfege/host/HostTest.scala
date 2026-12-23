@@ -277,6 +277,33 @@ class HostTest extends FunSuite:
     assertEquals(r.used.toList, List((2, 1)))
   }
 
+  test("作ったばかりのインスタンスが画面を組み立てるフレームだけ、init と同じ制限になる") {
+    var trap = false
+    val r = Rig(n => if n == "end_frame" && trap then Some(Flaky.trap()) else None)
+    r.ok(r.host.init())
+    r.ok(r.host.topics.put(Wire.point, Array(1L, 2L, 7L)))
+    r.ok(r.host.topics.put(Wire.late, Array(5L)))
+    r.ok(r.frame()()): Unit
+    assertEquals(r.flaky.arms.toList, List(true, true)) // 途中で購読した topic の 2 巡目も組み立てのうち
+    r.flaky.arms.clear()
+    r.ok(r.host.topics.put(Wire.point, Array(1L, 3L, 7L)))
+    r.ok(r.frame()()): Unit
+    assertEquals(r.flaky.arms.toList, List(false))
+    // 止まったら作り直したインスタンスで組み立て直す。それもやり遂げられなければ、次のインスタンスでも同じ
+    r.flaky.arms.clear()
+    trap = true
+    r.ok(r.host.topics.put(Wire.point, Array(1L, 4L, 7L)))
+    assert(r.frame()().isLeft)
+    assert(r.frame()().isLeft)
+    assertEquals(r.flaky.arms.toList, List(false, true))
+    trap = false
+    r.ok(r.frame(1_100)()): Unit
+    r.ok(r.host.topics.put(Wire.point, Array(1L, 5L, 7L)))
+    r.ok(r.frame()()): Unit
+    assertEquals(r.flaky.arms.toList, List(false, true, true, true, false)) // 作り直した後も 2 巡目まで
+    assertEquals(r.texts(1), "1,5")
+  }
+
   test("再起動は 0 / 1 / 5 秒の間隔で 3 回まで。60 秒以内に 4 回目が来たら諦める") {
     var failNext = false
     val r = Rig(plan = n => if failNext && n == "end_frame" then { failNext = false; Some(Flaky.trap(10)) } else None)

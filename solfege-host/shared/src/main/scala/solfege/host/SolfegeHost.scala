@@ -61,6 +61,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
   private var needFull = true
   private var wantsNext = false
   private var opened = false    // このフレームで solfege_begin_frame を呼んだか
+  private var settled = false   // 今のインスタンスが 1 フレームをやり遂げたか
   private var broken = false    // このフレームの途中で UI が止まった
   private var dtUs = 0L         // 前回の solfege_begin_frame からの経過
   private var virtualUs = 0L
@@ -137,6 +138,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
             needFull = true
             wantsNext = false
             opened = false
+            settled = false
             dtUs = 0L
             tree.expectInstance(gen)
             topics.repushAll()
@@ -148,7 +150,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
     case Phase.InFrame | Phase.Delivering => Left(SolfegeError.InvalidState("Idle", phaseNow.toString))
     case _ =>
       ui.foreach { u =>
-        u.arm()
+        u.arm(building = false)
         u.shutdown()
         u.close()
       }
@@ -246,7 +248,8 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
   private def open(u: UiInstance): Boolean =
     if opened then true
     else
-      u.arm()
+      // 作り直した直後は画面全体を組み立てる。ふだんの制限時間のままだと、一度止まった重い画面は何度作り直しても止まる
+      u.arm(building = !settled)
       if cfg.virtualClock then u.setClock(virtualUs / 1000L)
       frameNo += 1
       val ok = u.beginFrame(dtUs, if needFull then Abi.FrameFlag.FullSnapshot else 0)
@@ -325,7 +328,9 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
           val k = deliver(u)
           if fresh && !second then
             run(u, second = true).map(f => f.copy(patches = f.patches + n, snapshot = f.snapshot || full, events = f.events + k))
-          else Right(FrameInfo(wantsNext, true, n, full, k, false))
+          else
+            settled = true
+            Right(FrameInfo(wantsNext, true, n, full, k, false))
 
   /** Delivering 相: UI が送ったイベントをゲームへ渡す。この間の Solfege.* の呼び出しは次のフレームに回る。 */
   private def deliver(u: UiInstance): Int =

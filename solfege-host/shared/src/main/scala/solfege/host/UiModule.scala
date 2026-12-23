@@ -33,8 +33,12 @@ trait UiInstance:
   /** 直前に失敗した呼び出しの理由。 */
   def fault: SolfegeError
 
-  /** フレームの始まり: 出力を空にし、制限時間と命令数を満たし直す。 */
-  def arm(): Unit
+  /** フレームの始まり: 出力を空にし、制限時間と命令数を満たし直す。
+    *
+    * `building` は、作ったばかりのインスタンスがまだ 1 フレームもやり遂げていないとき true。
+    * 画面全体をこのフレームで組み立てるので、制限は init と同じにする。
+    */
+  def arm(building: Boolean): Unit
   /** 溜まったパッチ (end_frame の後に読む)。 */
   def patches: PatchSource
   /** 上限を超えて受け取れなかったパッチの数。 */
