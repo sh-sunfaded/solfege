@@ -268,7 +268,7 @@ object Scene:
 
   /** 四角・角丸・枠・画像。パラメータは 角の半径, 枠の幅, 不透明度, 画像なら 1。 */
   inline val KindShape = 0
-  /** 文字。 */
+  /** 文字。切り出しは字形の板 (`GlyphPages`) の中の画素。パラメータは 板の番号, 線の縁にあたる値, 値の差 1 が何 px か, 不透明度。 */
   inline val KindText  = 1
 
   inline val NoTexture = -1

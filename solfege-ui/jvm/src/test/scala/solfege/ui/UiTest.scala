@@ -312,6 +312,20 @@ class UiTest extends munit.FunSuite:
     assert(h.notices.exists { case Notice.UiError(n, UiErrorSite.Handler, _, _) => n == b; case _ => false })
   }
 
+  private def push(topic: Int, ver: Int, words: Array[Long], len: Int): Int =
+    val b = UiRuntime.stateBegin(topic, ver, len)
+    if b != Abi.StateResult.Ok then b
+    else
+      words.grouped(4).foreach { g =>
+        val x = g.padTo(4, 0L)
+        assertEquals(UiRuntime.stateChunk(x(0), x(1), x(2), x(3)), 0)
+      }
+      UiRuntime.stateCommit()
+  private def payload[A](t: Topic[A], a: A): (Array[Long], Int) =
+    val w = StateWriter()
+    t.codec.write(w, a)
+    (Array.tabulate((w.byteLength + 7) / 8)(w.word), w.byteLength)
+
   test("topic: 型付き・数値だけ・版の逆行・購読前の値・壊れた payload") {
     final case class Party(names: Vector[String], gold: Long) derives StateCodec
     val party = Topic[Party](3, Party(Vector.empty, 0L))
@@ -329,20 +343,7 @@ class UiTest extends munit.FunSuite:
     }
     h.frame()()
     assertEquals(Port.subscriptions, (1 << 3) | (1 << 5))
-    def push(topic: Int, ver: Int, words: Array[Long], len: Int): Int =
-      val b = UiRuntime.stateBegin(topic, ver, len)
-      if b != Abi.StateResult.Ok then b
-      else
-        words.grouped(4).foreach { g =>
-          val x = g.padTo(4, 0L)
-          assertEquals(UiRuntime.stateChunk(x(0), x(1), x(2), x(3)), 0)
-        }
-        UiRuntime.stateCommit()
-    def payload(p: Party): (Array[Long], Int) =
-      val w = StateWriter()
-      party.codec.write(w, p)
-      (Array.tabulate((w.byteLength + 7) / 8)(w.word), w.byteLength)
-    val (ws, len) = payload(Party(Vector("アリス", "ボブ"), 777L))
+    val (ws, len) = payload(party, Party(Vector("アリス", "ボブ"), 777L))
     val ns = Array.tabulate(40)(i => if i == 0 then Bits.double.to(1.5) else i.toLong)
     h.frame() {
       assertEquals(push(3, 1, ws, len), Abi.StateResult.Ok)
@@ -365,6 +366,24 @@ class UiTest extends munit.FunSuite:
     h.frame()(late.foreach(_.set(false)))
     h.frame()(assertEquals(push(5, 8, ns.map(_ + 1), 320), Abi.StateResult.Ok))
     assertEquals(h.texts().last.takeWhile(_ != ' '), "40")
+  }
+
+  test("topic: Utf8Text はそのまま出し、同じ内容なら何も送らない") {
+    final case class Line(speaker: String, words: Utf8Text) derives StateCodec
+    val line = Topic[Line](4, Line("", Utf8Text.empty))
+    val h = Harness {
+      val words = line.signal.map(_.words)
+      column(text(words), text(fmt"「$words」"))
+    }
+    h.frame()()
+    assertEquals(h.texts(), Vector("", "「」"))
+    def say(ver: Int, s: String): Unit =
+      val (ws, len) = payload(line, Line("アリス", Utf8Text.of(s)))
+      assertEquals(push(4, ver, ws, len), Abi.StateResult.Ok)
+    h.frame()(say(1, "寿司 🍣 と\nお茶"))
+    assertEquals(h.texts(), Vector("寿司 🍣 と\nお茶", "「寿司 🍣 と\nお茶」"))
+    h.frame()(say(2, "寿司 🍣 と\nお茶"))
+    assertEquals(h.lastPatches.count { case _: Patch.SetString => true; case _ => false }, 0)
   }
 
   test("Ticker: 購読している間だけ次のフレームを要求する") {

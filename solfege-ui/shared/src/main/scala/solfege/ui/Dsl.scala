@@ -52,6 +52,9 @@ def text(content: TextFormat, mods: Mod[Props.TextKind]*): Element =
   bindText(n, Props.TextContent.id, content)
   finish(n, mods)
 def text(content: Signal[String], mods: Mod[Props.TextKind]*): Element = text(TextFormat.of(content), mods*)
+/** 画面に出すだけの文章 (`Topic[Utf8Text]`)。長さによらず、変わったときに作るオブジェクトは数個で済む。 */
+@annotation.targetName("textUtf8")
+def text(content: Signal[Utf8Text], mods: Mod[Props.TextKind]*): Element = text(TextFormat.of(content), mods*)
 /** 登録済みアトラスの一部を描く。大きさを指定しなければ切り出しの大きさになる。 */
 def image(atlas: AtlasRef, srcPos: Vec2, srcSize: Vec2, mods: Mod[Props.ImageKind]*): Element =
   val n = Tree.create(NodeKind.Image.code)

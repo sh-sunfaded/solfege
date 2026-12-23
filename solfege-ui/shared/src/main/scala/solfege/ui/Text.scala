@@ -1,6 +1,6 @@
 package solfege.ui
 
-import solfege.ir.{Bits, F32, Limits, UiErrorSite, Utf8}
+import solfege.ir.{Bits, F32, Limits, UiErrorSite, Utf8, Utf8Text}
 
 /** 文字列を組み立てる作業領域。UTF-8 を i64 に詰めながら書くので、String も配列も作らない (SPEC §16 数値特化)。 */
 object TextBuf:
@@ -72,6 +72,11 @@ object TextBuf:
     var i = 0
     while i < bs.length do
       byte(bs(i).toInt)
+      i += 1
+  def utf8(t: Utf8Text): Unit =
+    var i = 0
+    while i < t.length do
+      byte(t.byteAt(i))
       i += 1
 
   private val digits = new Array[Byte](24)
@@ -145,6 +150,9 @@ object TextArg:
   final class OfString(s: Source[String]) extends TextArg:
     def write(): Unit = TextBuf.str(s.generic)
     def linkTo(step: Int): Int = link(s, step)
+  final class OfUtf8(s: Source[Utf8Text]) extends TextArg:
+    def write(): Unit = TextBuf.utf8(s.generic)
+    def linkTo(step: Int): Int = link(s, step)
 
   // 数値の Signal は型が確定した場所で作る限り数値表現 (isNum) になる。そうでなければ文字列にしてから書く
   def whole[A](s: Signal[A], group: Boolean): TextArg = if s.isNum then Whole(s, group) else text(s)
@@ -163,6 +171,7 @@ object TextArg:
   given ofDoubleSignal: Conversion[Signal[Double], TextArg] = s => double(s, 1, false)
   given ofFloatSignal: Conversion[Signal[Float], TextArg] = s => float(s, 1, false)
   given ofStringSignal: Conversion[Signal[String], TextArg] = s => OfString(s)
+  given ofUtf8Signal: Conversion[Signal[Utf8Text], TextArg] = s => OfUtf8(s)
 
 /** 桁の整え方を選ぶ。どれも String を作らない。`grouped` は 3 桁ごとに `,` を入れる。 */
 extension (s: Signal[Double])
@@ -186,12 +195,14 @@ abstract class TextFormat:
 object TextFormat:
   def of(s: String): TextFormat         = One(TextArg.Fixed(s))
   def of(s: Signal[String]): TextFormat = One(TextArg.OfString(s))
+  @annotation.targetName("ofUtf8")
+  def of(s: Signal[Utf8Text]): TextFormat = One(TextArg.OfUtf8(s))
   private final class One(arg: TextArg) extends TextFormat:
     def write(): Unit = arg.write()
     def linkTo(step: Int): Int = arg.linkTo(step)
 
 extension (inline sc: StringContext)
-  /** `fmt"HP $hp / $max"`。差し込めるのは Signal (Int / Long / Double / Float / String) と固定値。 */
+  /** `fmt"HP $hp / $max"`。差し込めるのは Signal (Int / Long / Double / Float / String / Utf8Text) と固定値。 */
   inline def fmt(inline args: TextArg*): TextFormat = ${ FmtMacro.expand('sc, 'args) }
 
 /** 数値 → 文字列の変換結果を覚えておく直接写像のキャッシュ (独自の書式を毎フレーム作り直さないため)。 */

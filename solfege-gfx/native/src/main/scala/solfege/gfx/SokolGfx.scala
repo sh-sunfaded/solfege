@@ -26,6 +26,20 @@ final class SokolGfx private (handle: GfxShim.Handle) extends Gfx:
 
   def unloadAtlas(atlas: Int): Unit = slf_gfx_unload_atlas(handle, atlas)
 
+  def uploadGlyphs(pages: GlyphPages): Either[String, Unit] =
+    if !pages.dirty then Right(())
+    else
+      val n      = pages.count
+      val ranges = stackalloc[CInt](GlyphPages.Max * 2)
+      val pixels = stackalloc[Ptr[Byte]](GlyphPages.Max)
+      var i = 0
+      while i < n do
+        ranges(i * 2) = pages.dirtyFrom(i)
+        ranges(i * 2 + 1) = pages.dirtyUntil(i)
+        pixels(i) = pages.page(i).at(0)
+        i += 1
+      result(slf_gfx_upload_glyphs(handle, n, ranges, pixels)).map(_ => pages.clean())
+
   def upload(scene: Scene): Either[String, Unit] = result(slf_gfx_upload(handle, scene.data.at(0), scene.count))
 
   def draw(scene: Scene, width: Int, height: Int): Either[String, Int] =

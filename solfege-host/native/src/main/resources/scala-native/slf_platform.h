@@ -9,8 +9,8 @@ extern "C" {
 
 // 単調増加の時計 (ナノ秒)
 int64_t slf_now_ns(void);
-// プロセスの常駐メモリ (KiB)。計測用
-int64_t slf_rss_kb(void);
+// プロセスが使っているメモリ (KiB)。増え続けていないかを見るためのもの
+int64_t slf_memory_kb(void);
 
 // Scala のヒープに触れない C だけのスレッド (Boehm GC に登録しない)
 typedef struct slf_thread slf_thread;
