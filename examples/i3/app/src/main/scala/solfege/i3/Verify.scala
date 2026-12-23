@@ -168,7 +168,7 @@ object Verify:
     val long  = Rig()
     val first = long.draw(0)
     var full  = -1
-    var bad   = 0
+    var worst = Diff(0, 0, stage.width * stage.height)
     val total = 160
     for k <- 1 until total do
       val im = long.draw(k)
@@ -176,10 +176,12 @@ object Verify:
       if k % 16 == 15 then
         // 同じ場面を、何も描いたことのない側でも描いて比べる
         val fresh = Rig()
-        if Diff.of(im, fresh.draw(k), 0).pixels != 0 then bad += 1
+        val d = Diff.of(im, fresh.draw(k), Golden.Tolerance)
+        if d.max > worst.max then worst = d
         fresh.close()
     Check(full > 0 && full < total * 3 / 4, s"$full 枚目で板 ${GlyphPages.Max} 枚を使い切り、その後は古い板から入れ替えた (字形 ${long.text.renderedCount} 種)")
-    Check(bad == 0, "入れ替えながら描いた絵は、新しく描き始めたものと同じ")
+    // 字が板のどこにあるかで、読み取る位置の丸めが変わる。Direct3D では、となりの画素がわずかに混ざることがある
+    Check(worst.pixels == 0, s"入れ替えながら描いた絵は、新しく描き始めたものと同じ (差 ${Golden.Tolerance} まで許容: $worst)")
     Check(Diff.of(first, long.draw(0), 0).pixels == 0, "最初の画面に戻っても同じ絵になる")
     long.close()
     noProblems(stage, "板の入れ替え")

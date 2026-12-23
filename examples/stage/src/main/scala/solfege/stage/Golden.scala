@@ -37,7 +37,7 @@ final class Golden(dir: String, out: String, backend: String, update: Boolean):
 
 object Golden:
   /** 成分の差がこれ以下なら同じ色とみなす (0〜255)。 */
-  private val Tolerance = 2
+  val Tolerance = 2
   /** 違ってよい画素の割合。 */
   private val MaxRatio = 0.0005
 
