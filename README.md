@@ -8,7 +8,7 @@ Scala Native 製のゲームに、WebView を使わず Scala 3 だけで UI を�
 
 仕様の正本は [SPEC.md](SPEC.md)、進み具合は [docs/stages.md](docs/stages.md)、increment ごとの結果は [docs/increments/](docs/increments/) にあります。
 
-> 開発中です。いま動くのは UI の計算層、host 側の橋渡し (I1)、四角・角丸・枠・画像の描画 (I2) までです。文字、フレックスボックスのレイアウト、入力はこれからです。
+> 開発中です。いま動くのは UI の計算層、host 側の橋渡し (I1)、四角・角丸・枠・画像の描画 (I2)、日本語の文字 (I3) までです。入力とフレックスボックスのレイアウトはこれからです。
 
 ## UI の書き方
 
@@ -27,16 +27,17 @@ object Main extends SolfegeApp:
     )
 ```
 
-`:=` は決まった値、`<--` は値が変わるたびに更新される束縛です。変わった値だけがゲーム側へ送られます。
+`:=` は決まった値、`<--` は値が変わるたびに更新される束縛です。変わった値だけがゲーム側へ送られます。会話のような長い文章は、`Topic[Utf8Text]` で受けて `text(...)` に渡すと、UI 側の GC の負担になりません。
 
 ## ゲームへの組み込み
 
 `sg_setup` を済ませた後に起動し、毎フレームこの順に呼びます。
 
 ```scala
-Launcher.start(HostConfig(surfaceWidth = 1280, surfaceHeight = 720), wasm) match
+Launcher.start(HostConfig(fonts = Vector("main"), surfaceWidth = 1280, surfaceHeight = 720), wasm) match
   case Left(e) => println(e.message)      // 起動できなかった理由
   case Right(ui) =>
+    ui.setFont("main", fontFile)          // TTF / OTF の中身 (Array[Byte])。Solfege には英数字だけの字形しか入っていない
     // ここから毎フレーム
     ui.beginFrame(dtUs)                   // 前のフレームからの時間 (マイクロ秒)
     ui.topics.put(hp, Array(80L, 100L))   // ゲームの状態を渡す
@@ -65,12 +66,13 @@ wasmtime などの C ライブラリは `deps/lock` に書かれた版とハッ�
 python3 deps/fetch.py      # C ライブラリの取得 (初回だけ)
 scripts/run-i1.sh          # UI の計算層と host: ビルド、単体テスト、ABI 検証、検査・計測・soak・fuzz
 scripts/run-i2.sh          # 描画: ゴールデン画像との比較、参照実装との比較、計測 (GPU も画面も要りません)
+scripts/run-i3.sh          # 文字: 整形の既知答案、輪郭との比較、ゴールデン画像、計測
 ```
 
 個別に動かす場合:
 
 ```sh
-sbt "irJVM/testFull; uiJVM/testFull; hostJVM/testFull; layoutJVM/testFull; gfxJVM/testFull; gameJVM/testFull"   # JVM で動く単体テスト (test は変わった所だけ)
+sbt "irJVM/testFull; uiJVM/testFull; hostJVM/testFull; layoutJVM/testFull; gfxJVM/testFull; textJVM/testFull; gameJVM/testFull"   # JVM で動く単体テスト (test は変わった所だけ)
 sbt "irNegative/checkNegative"                           # コンパイルできてはいけないコードの検査
 ```
 
@@ -86,7 +88,8 @@ CI は同じ検査を Linux x64 と Windows x64 で回します。
 | `solfege-host/` | ゲーム側: wasm の実行、フレームの調停、停止からの復旧 |
 | `solfege-layout/` | 要素の位置と大きさの計算 |
 | `solfege-gfx/` | 図形をまとめて GPU で描く部分 (sokol_gfx) と画像の管理 |
-| `solfege-game/` | ゲームに組み込む入口 (`Launcher` と `Solfege`)。上の 3 つを束ねる |
+| `solfege-text/` | 文字: 整形 (HarfBuzz)、行分割と禁則、字形の絵 (FreeType) |
+| `solfege-game/` | ゲームに組み込む入口 (`Launcher` と `Solfege`)。上の 4 つを束ねる |
 | `examples/` | increment ごとの検査とサンプル。`examples/i0a/` は最初の実証の記録 |
 
 ## 制限 (v1)
