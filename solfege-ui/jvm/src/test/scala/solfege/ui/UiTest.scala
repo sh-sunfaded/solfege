@@ -53,6 +53,13 @@ class UiTest extends munit.FunSuite:
     do assert(code.nonEmpty)
   }
 
+  test("flex は、伸びる比・縮む・中身の大きさを数えない、の 3 つをまとめたもの") {
+    val h = Harness(row(box(flex := 2f), box(flex := 1f, flexShrink := 0f), text("a", flex := 1f)))
+    h.frame()()
+    def all(i: Int) = { val n = h.base.child(i); (n.get(Props.FlexGrow), n.get(Props.FlexShrink), n.get(Props.FlexBasis)) }
+    assertEquals((0 to 2).map(all).toList, List((2f, 1f, 0.px), (1f, 0f, 0.px), (1f, 1f, 0.px)), "後から書いたものが勝つ")
+  }
+
   test("値は if や match で選んで、どこにでも書ける") {
     val Red   = Color.rgb(0xff0000)
     val Blue  = Color.rgb(0x0000ff)
