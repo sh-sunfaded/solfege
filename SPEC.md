@@ -1,6 +1,6 @@
 # Solfege 仕様書 (SPEC)
 
-版: v0.11 (2026-12-23)
+版: v0.12 (2026-12-23)
 
 改訂履歴:
 - v0.1 (2026-12-12): 設計書を仕様書化して初版を配置
@@ -14,6 +14,7 @@
 - v0.9 (2026-12-14): 第4回精査 (I0a 前倒し実験、`docs/review/2026-12-14-review-round4.md` §2〜§7) と第5回実測 (同 §8) を反映。言語版を「本体 Scala 3.10.1 以上 + wasm の export/import 宣言だけ Scala 2.13.18 の境界モジュール `solfege-ui-abi`、Scala 3.11.0 で撤去」に (F1/F2)、route (b) を削除して (a) 単独で確定 (F3)、emit_patch は unchecked の C shim でバッファに積む (F4/F5)、host→wasm はスカラーのみを実測で確定、init deadline と StoreLimiter を必須化、trap 分類 (code なし = Scala 例外)、§18 の版と sokol 新 API (staging buffer + `sg_copy_buffer_to_image`) への書き換え、公証 entitlement の第一候補、性能実測 (C6/C9〜C11) にもとづく設計規約、§20.4/§13/§21 の食い違い修正。対応表は §20.8
 - v0.10 (2026-12-14): I0a 実装結果 (`docs/increments/2026-12-14-i0a.md`) の反映提案 1〜5 を推奨案どおり採用。循環参照の禁止と循環 soak の CI 化、`recycleUi()` 必須化 (§15.3/§16)、フレーム deadline の既定を 20 ms (暴走検出用) へ (§5.4)、trap 分類を 4 つへ (§15.3)、ABI 検証の方法 (§19)、set_config key / op code / event kind の暫定数値表 (§17、I1 で確定)。対応表は §20.9
 - v0.11 (2026-12-23): I1 の結果 (`docs/increments/2026-12-23-i1.md`) を反映。§17 の数値表を確定 (ABI 1.0)、§4 の IR を実物に合わせて書き直し、自前コアの実装方式と割り当ての規約 (§16)、組み立てフレームの制限時間 (§5.4)、フェーズと UI の状態の分離 (§5.3)、wasm の GC の費用の性質 (§15.3)、エラーの全列挙 (§15.2)、依存の取得方法 (§18)、実際の repo 構成と CI (§19)。macOS を v1.1 へ移す採決 (`docs/review/2026-12-15-macos-v1-decision.md`) を本文に反映し、v1 は Linux x64 / Windows x64 の 2 ターゲットに。対応表は §20.10
+- v0.12 (2026-12-23): I2 の結果 (`docs/increments/2026-12-23-i2.md`) を反映。公開 API の入口になるモジュール `solfege-game` (§3)、呼ぶ順と `draw()` (§6)、まとめ描きの方式と色・縁・不透明度の決まり (§6)、画像プール (§16)、シェーダの変換とライセンス表記 (§18)、描画の検査方法 (§12/§19)。対応表は §20.11
 
 構成の狙い (v0.5): §1〜§4 が契約 (スコープ/根拠/構造/IR)、§5〜§10 が成立させる仕組み (ブリッジ/描画/テキスト/入力/セキュリティ/配布)、§11〜§16 が計測と運用 (テスト/予算/決定/best-of/スレッド・trap/描画詳細)、§17〜§19 が具体物 (ABI/依存/実装構造)、§20〜§21 が精査記録と次の精査
 
@@ -37,17 +38,18 @@
 
 ## 3. アーキテクチャとモジュール
 
-構造: game → host (Scala Native) → wasm (Scala.js UI) → IR → host → Yoga → Scene → テキスト → sokol_gfx
+構造: ゲーム → `solfege-game` → host (Scala Native) → wasm (Scala.js UI) → IR → host → Yoga → Scene → テキスト → sokol_gfx
 
 | モジュール | プラットフォーム | 役割 |
 |---|---|---|
 | `solfege-ir` | JS/Native/JVM共通 | IR の契約。ABI の数値表、`Patch` / `Event` / `Notice` の sealed ADT とコーデック、デコーダ、検証しながら当てる保持型ツリー (`RetainedTree`)、宣言的な木の差分 (`TreeDiff`) |
 | `solfege-ui` | Scala.js (wasm出力) / JVM (単体テスト) | UI計算層。**自前最小リアクティブコア** (A9/B4、§16) と要素の DSL、topic の受信。Zag.jsは廃案 |
 | `solfege-ui-abi` | Scala.js (Scala 2.13.18) | **暫定 (v0.9)**: wasm の `@WasmExport`/`@WasmImport` 宣言だけを置く薄い境界モジュール。本体ロジックは持たず `solfege-ui` (Scala 3) へ数値で委譲する。Scala 3.10.x のコンパイラが wasm 注釈を出力しないための回避策で、**Scala 3.11.0 (上流 PR #27630 収録予定) で撤去**し宣言を `solfege-ui` へ戻す |
-| `solfege-host` | shared (Native/JVM) + native | shared: フレームの調停、停止からの復旧、topic の配布、入力ルーティング。native: wasmtime の埋め込み、`.cwasm` の照合と読み込み |
-| `solfege-layout` | shared + native | shared: 絶対配置の計算と差分の伝播。native: Yoga C API の FFI |
+| `solfege-host` | shared (Native/JVM) + native | shared: フレームの調停、停止からの復旧、topic の配布。native: wasmtime の埋め込み、`.cwasm` の照合と読み込み。描画には依存しない |
+| `solfege-layout` | shared + native | shared: レイアウトの部品の決まり (`LayoutEngine`) と計算済みの矩形、位置をそのまま読む絶対配置。native: Yoga C API の FFI |
 | `solfege-text` | shared + native | shared: 行分割、アトラスの配置とキャッシュ。native: HarfBuzz/FreeType の FFI |
-| `solfege-gfx` | shared + native | shared: Scene の構築とバッチ化。native: sokol_gfx の FFI、sokol-shdc で事前コンパイルしたシェーダ |
+| `solfege-gfx` | shared + native | shared: Scene の構築とまとめ描き、画像プール。native: sokol_gfx を呼ぶ C の層、sokol-shdc で変換済みのシェーダ、PNG の読み込み |
+| `solfege-game` (v0.12) | shared + native | **ゲームに組み込む入口** (公開 API の `Solfege` と `Launcher`)。host・レイアウト・テキスト・描画を束ね、保持型ツリーから Scene を作る。入力ルーティングとホスト側アニメーションもここに置く |
 | `examples/` | Scala Native | I0a〜I6 の検査・計測ランナー兼サンプル |
 
 shared の部分は Native と JVM の両方に向けてビルドする (v0.11)。FFI を持たない論理は JVM の単体テスト・プロパティテスト・fuzz で確かめ、native に残るのは C ライブラリとの境界だけにする。
@@ -145,12 +147,15 @@ object Node:
 ## 6. レンダリングパイプライン (GPUI 3フェーズ)
 
 1. **Layout**: 差分適用済みツリーをYogaへ。差分の無いノードは再計算しない
-2. **Paint**: Scene (四角/角丸/グリフ/画像) をバッチ構築。同一テクスチャ+同一シェーダの連続ノードを1ドローコールに
+2. **Paint**: Scene (四角/角丸/グリフ/画像) をバッチ構築。同一テクスチャ+同一シェーダのノードを1ドローコールに (v0.12: 重なりがなければ、連続していなくてもまとめる)
 3. **Present**: ゲームのレンダーパス内にサブミット
 - クリップ: overflow=hidden は scissor、入れ子は矩形交差。角丸クリップはv2
 - 無効化: ノード単位dirty。wasm の begin/end スキップは「入力なし・state push なし・transition なし・end_frame 戻り bit0 wantsNextFrame=0」のときのみ (A4)。`Solfege.endFrame()` は `FrameInfo(needsNextFrame)` を返す
 - **ホスト側アニメーション**: Style.transition(duration, easing) と hover/active/focus 差分は host が wasm 往復なしで適用 (離散化によるガタつき対策)。transition 実行中に SetStyle が来た場合は「現在値から新目標へ再起動」とする (N13)。hover/active/focus/disabled は SET_PROP の state ビットで表し、`SET_TRANSITION(id, propId, duration_ms<<8|easing)` で指定 (A19)。GPU 状態は premultiplied alpha、depth 無効、scissor、2 パイプラインと明記 (A11: v0.3 §17.6 から復元)。Linux v1 バックエンドは GL に固定 (Vulkan は experimental のため v1 対象外、A18)
 - フレーム調停: ゲーム側が `Solfege.beginFrame()` / `Solfege.endFrame()`
+- **呼ぶ順 (v0.12)**: `beginFrame(dtUs)` → `topics.put(...)` → `endFrame()` → `sg_begin_pass` → ゲームの描画 → `draw(幅, 高さ)` → `sg_end_pass` → `sg_commit`。`endFrame` は UI の計算・レイアウト・Scene・アップロードまでを行うのでパスの外で、`draw` は描画命令を出すだけなのでパスの中で呼ぶ。`sg_setup` / `sg_shutdown` とパスの開始・終了はゲームの持ち物で、Solfege は自分の資源しか触らない。順序の誤りは sokol に渡す前に見つけて `GfxFailed` を返す。画面が変わらないフレームでも `endFrame` は要る (毎フレーム書き換える頂点バッファは、使うフレームごとに書き直すのが sokol の決まり)
+- **まとめ描き (v0.12)**: 図形は描く順に受け取り、同じシェーダ・同じテクスチャの前のバッチへ、間に挟まる図形と重ならない限りさかのぼって足す (最大 16 バッチ)。重なりは画面を 64 × (高さ / 8 px) の格子に分けたビット表で判定し、同じマスに触れたら重なりとみなす。だから見た目は変わらず、まとめ損なうことだけがある。はみ出さない図形には scissor を使わないので、クリップの境目でもバッチは切れない
+- **色と縁 (v0.12)**: 色はフレームバッファに入っている値のまま混ぜる (CSS と同じ。sRGB 形式のフレームバッファは対象外)。`opacity` は図形ごとに掛け合わせ、部分木を 1 枚にしてから薄くすることはしない (重なった子どうしは透けて見える)。四角の縁は画素を覆う面積、角丸は線までの距離を 1px の幅でぼかす。枠は内側に引き、地は枠の下まで塗る。画像は切り出しの内側で止め、隣の絵をにじませない
 
 ## 7. テキストパイプライン
 
@@ -205,7 +210,7 @@ object Node:
 | I0a | 数値のみHello wasmのwasmtime往復 | 往復決定性、制限下trap、クラッシュ耐性、wasm-objdumpでexport/import/wasm-features検証 (GC + function-references + exceptions + tail-call、memory なし、start 関数あり)、ビルド成立 = **wasm 側 Scala 3.10.1 以上 (境界 `solfege-ui-abi` のみ 2.13.18) + Scala.js 1.23.x + sbt 2.1.x、host 側 Scala 3.10.1 + Scala Native 0.5.13** (v0.9、round4/5 で確認済み)、import は solfege モジュール分のみ (C4/W7)、**数値目標 (F7改訂, A1, v0.9)**: スカラー往復 ≤2µs/回 (100万回平均)、route (a) 1000パッチ ≤0.15ms (C1、実測 0.006ms)、.cwasm deserialize ≤20ms、Hello wasm ≤1MB (実測 47KB)、100万フレーム soak で GC ヒープ増分 ±5% 以内、trap復旧完了 ≤50ms、fuel両方有効 vs epochのみ の比較 (N9) **v0.10: 完了、全項目合格** (`docs/increments/2026-12-14-i0a.md`、ABI 検証の方法は §19) |
 | I0b | Airstream 17.2.0 のbare WasmModuleリンク試験 | **確認のみ** (A9/B4: 自前コアが本線、予測は失敗)。二値で記録し、失敗箇所一覧は docs/increments/ へ。**round4 で先行実施済み: リンク不可** (C5) |
 | I1 | 最小IR契約 + route (a) の実測確定 | ラウンドトリップ、コンパイル時契約違反デモ、デコーダfuzz開始、route (a) を実際の op 表で再計測。あわせて §17 の数値表の確定、循環 soak の CI 化、`recycleUi()` (v0.10) **v0.11: 完了、全項目合格** (`docs/increments/2026-12-23-i1.md`、Linux x64 / Windows x64) |
-| I2 | 最小描画 (sokol四角) | ピクセルスモーク、バックエンドごとのゴールデン画像+許容閾値 |
+| I2 | 最小描画 (sokol四角) | ピクセルスモーク、バックエンドごとのゴールデン画像+許容閾値 **v0.12: 完了、全項目合格** (`docs/increments/2026-12-23-i2.md`、Linux x64 = OpenGL / Windows x64 = Direct3D 11) |
 | I3 | 日本語テキスト | CJKシェーピング既知答案 + ハイブリッド方式ゴールデン |
 | I4 | M0 ボタン往復 | 入力→イベント→差分→描画スモーク |
 | I5 | M1 Yoga統合 | 回帰テスト一式、冪等性プロパティテスト (差分適用=全置換) |
@@ -222,7 +227,7 @@ object Node:
 
 - 4シナリオ (idle / hover / HUD 100ノード / トランジション中) ごとに p99 を計測して予算化。idleフレームはwasm呼び出しをスキップするのでほぼ0
 - 予算表暫定値 (A14、C13で確定): idle 0ms、hover ≤0.2ms、HUD 100ノード更新 ≤0.8ms (内訳: wasm 0.2 / パッチ適用 0.1 / レイアウト 0.2 / Scene 0.2 / アップロード+描画 0.1)、transition 中 ≤0.3ms (host のみ)。p99 で評価
-- bench ハーネス (A11: v0.3 §17.11 から復元): clock_gettime MONOTONIC、p50/p99、フェーズ分離、固定シーン。GPU-less CI は Linux のソフトウェア GL (llvmpipe 等) を golden 正本とし、Windows は閾値つきスモークのみ。ロジックテストは sokol dummy backend (A18)
+- bench ハーネス (A11: v0.3 §17.11 から復元): clock_gettime MONOTONIC、p50/p99、フェーズ分離、固定シーン。GPU-less CI は Linux のソフトウェア GL (llvmpipe 等) を golden 正本とし、Windows は閾値つきスモークのみ。ロジックテストは sokol dummy backend (A18)。**v0.12**: 描画の検査は 4 段にした。(1) 位置ごとの期待色 (スモーク)、(2) バックエンドごとのゴールデン画像 (成分の差 2 まで、違ってよい画素 0.05%)。Windows も WARP の画像を持ち、互いの画像とも見比べる、(3) 図形を 1 つずつ CPU で塗る参照実装と、でたらめな場面の比較、(4) sokol 自身の検査と GL のエラーが 0 件。ロジックのテストは dummy backend の代わりに JVM の偽の GPU (`Gfx` の実装) で行う
 - **部品ごとの先行実測 (v0.9、round5、Linux x86_64 の CPU のみ。予算表は I6 まで変えない)**: HUD 100 ノード相当で、wasm (自前コアの素朴実装) 全行更新 p50 0.9 ms / p99 1.3 ms (予算 0.2 の 4〜6 倍)、数値のみの束縛なら p50 0.10 ms。Yoga (211 ノード) は 1 テキストだけ dirty で p50 0.065 ms、全体再計算 p50 0.46 ms (予算 0.2)。HarfBuzz で 100 行シェーピング p50 0.115 ms。sokol GL の CPU 送出 (2000 クワッド、アトラス更新 10 グリフ) p50 0.22 ms。予算を守るには下の設計規約が要る
 - **予算のための設計規約 (v0.9)**: (1) 自前コアは数値の束縛を基本とし、文字列はフレームごとに作らない (書式化はキャッシュ、配列なし UTF-8)、(2) Yoga は増分レイアウト前提 (全体再計算は画面遷移時のみ)、(3) シェーピング結果は文字列キャッシュ必須 (§7)、(4) SDF 生成はフレーム外 (§7)、(5) 全行が同時に変わる HUD は予算外として I6 で別シナリオ扱いにするかを決める
 - **I1 の実測 (v0.11、`docs/increments/2026-12-23-i1.md`)**: HUD 100 ノードがすべて変わるフレーム (121 パッチ) で wasm p99 0.096 ms (予算 0.2)、検証と適用 p99 0.017 ms (予算 0.1)。全行が同時に変わっても予算内なので、(5) の別シナリオ扱いは不要になった。大きな画面を 1 フレームで開く時間は 1 ノード約 6 µs で、840 ノードなら p50 5.4 ms / 最大 8.4 ms (フレーム deadline 20 ms の内)。これを 0.8 ms の予算に収めることは求めない (画面遷移の 1 フレームだけの費用)
@@ -285,10 +290,10 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 - リアクティブ層は自前最小コアが本線 (A9/B4、§3 と同じ)。Airstream 互換 API の最小サブセット (Var / Signal / EventStream / Observer / Owner / split) で書き、I0b はリンク可否の確認のみ
 - **ツリー差分との書き分け (F6)**: ノードの生成・破棄・親子関係の変更はツリー差分、既存ノードのプロパティ変更は細粒度バインディング。入れ替えは「破棄+生成」としてツリー差分側に倒す (§19 の記述もこちらに合わせる)
 - **スクロールの所有権 (F3)**: オフセットは host が所有し wasm は購読のみ、慣性も host 側で完結、wasm には確定オフセットのみ渡す。wasm→host に `SetScroll(id, x, y, animated)` を追加し (N5)、host→wasm の Scroll は絶対オフセットとする。ビューポート/コンテンツサイズは Layout イベントで購読ノードのみに通知
-- バッチング: 「描画島」をツリー構築時に記録
-- アトラスVRAM: スプライトアトラスはLRUプール (最終使用フレーム番号管理、既定64MB)
+- バッチング: ~~「描画島」をツリー構築時に記録~~ → v0.12: Scene を作るときに重なりを調べ、さかのぼってまとめる (§6)。木の作り方や書く順序に規約を足さずに、同じ効果が得られる
+- アトラスVRAM: スプライトアトラスはLRUプール (最終使用フレーム番号管理、既定64MB)。v0.12: 画素は CPU 側に持ち続け、その画像が画面に出るフレームで GPU へ送る。上限を超えたら使っていないものから降ろし、今の画面が使うものは降ろさない。1 画面だけで上限を超えるときは、入らない画像を描かずに `GfxFailed` で知らせる
 - ゴールデン画像テスト (閾値以下で合格)、冪等性プロパティテスト
-- 公開API: `Solfege.init/beginFrame/endFrame/injectEvent/pushState/recycleUi`。sbtプラグイン `sbt-solfege` は v1.0 同時公開から外し、v1 は手動ビルド手順で足りる (N14)
+- 公開API: `Launcher.start` で作り、`Solfege.beginFrame/topics/endFrame/draw/setAtlas/recycleUi/shutdown` (v0.12)。`injectEvent` / `handleInput` / `takeConsumed` は I4。状態の受け渡しは `pushState` ではなく `topics.put(topic, 値)` (最新の値だけが残り、次の `endFrame` で届く)。sbtプラグイン `sbt-solfege` は v1.0 同時公開から外し、v1 は手動ビルド手順で足りる (N14)
 - 自前リアクティブコア (I0b失敗時の本線, Q5/F9): Signal/Var/Observer/split に Owner (購読の寿命スコープ。ノード Remove で自動解除しリーク防止)、グリッチフリーな伝播順序 (ダイヤモンド依存で中間状態を見せない)、キー付き split (キーごとに子 Owner)、時間源として begin_frame の `dt` を Ticker で公開 (JSタイマー不可)、ユーザーコールバックの例外で伝播が壊れないこと、を要件に追加する
 - **自前コアの実測 (v0.9、round5 C6)**: グリッチフリー伝播は素朴実装で成立 (ダイヤモンドで中間状態 0 件)。ただし 1 ノードあたり約 1 µs (ジェネリクスと boxing) と文字列生成の GC 停止で HUD 100 ノード予算 0.2 ms を満たさない。数値特化の Var/Signal (Long/Double 専用、boxing なし)、書式化文字列のキャッシュ、配列なし UTF-8 emit を I1 の設計に含める
 - **循環参照の禁止 (v0.10、§15.3 A16)**: 自前コアは Signal→Observer と Observer→Signal の双方向参照を作りがちなので、依存グラフを「上流が下流を数値 Id で引く表」で持つ等で、オブジェクト参照の循環を作らない設計にする。I1 の受け入れ条件に循環 soak を含める
@@ -593,7 +598,7 @@ class `0x80` 以上は知らなければ読み飛ばす。それ以外の未知 
 | GC (host) | bdwgc | Scala Native の GC (boehm) が使う。Linux は配布パッケージ libgc-dev、Windows は vcpkg の x64-windows-static-md |
 | UIリアクティブ | 自前最小コア (§16) | Airstream 17.2.0 は**不採用** (round4 C5 で bare WasmModule にリンク不可を確認)。設計は MIT 帰属のうえ参照可 |
 | wasmホスト | wasmtime v51.0.0 C API静的lib | **フルビルド (JIT可)** で確定 (N6)。C API で GC collector は選べない (A16)。Pulley ターゲットも同梱 (§10) |
-| 描画 | sokol @2d763a0 (2026-12-07) + sokol-shdc、stb_image v2.34 | VulkanはexperimentalのためGLフォールバック維持。**v0.9: この版では `sg_update_image` / `sg_update_buffer` / `sg_append_buffer` と dynamic/stream usage が削除済み** (2026-10-04 の変更)。動的アトラスは staging buffer (`.usage = {.staging_buffer, .write_transient, .copy_src}`) へ `sg_write_buffer_transient` し、パスの外で `sg_copy_buffer_to_image` (dst.x/y + size で部分領域) を何回でも呼ぶ。同じ staging buffer への書き込みは、そのフレームで最初の copy より前に済ませる。D3D11 は copy 元が staging buffer に限られる。毎フレームの頂点は `.write_transient` バッファ。旧「1画像1フレーム1回」の制約は該当しなくなった |
+| 描画 | sokol @2d763a0 (2026-12-07) + sokol-shdc (sokol-tools-bin @4f5b279)、stb_image v2.34 (stb @2186693) | **v0.12**: シェーダは `scripts/shaders.sh` (Linux) が GLSL 430 / HLSL 5 / MSL へ変換し、できたヘッダを repo に入れる (ふだんのビルドに変換器は要らない。CI が元と一致するか確かめる)。Linux で変換した HLSL はソースのまま入り、Windows では起動時に OS 付属の d3dcompiler_47.dll がコンパイルする。stb_image は PNG だけを有効にする。書き出しの stb_image_write v1.19 は検査ランナーだけで使う。VulkanはexperimentalのためGLフォールバック維持。**v0.9: この版では `sg_update_image` / `sg_update_buffer` / `sg_append_buffer` と dynamic/stream usage が削除済み** (2026-10-04 の変更)。動的アトラスは staging buffer (`.usage = {.staging_buffer, .write_transient, .copy_src}`) へ `sg_write_buffer_transient` し、パスの外で `sg_copy_buffer_to_image` (dst.x/y + size で部分領域) を何回でも呼ぶ。同じ staging buffer への書き込みは、そのフレームで最初の copy より前に済ませる。D3D11 は copy 元が staging buffer に限られる。毎フレームの頂点は `.write_transient` バッファ。旧「1画像1フレーム1回」の制約は該当しなくなった |
 | レイアウト/テキスト | Yoga v3.0.2、HarfBuzz 15.1.0、FreeType 2.15.0 | 3 つとも実在・静的ビルド可を確認 (round5)。Yoga は `yoga/` サブディレクトリを直接 CMake する (最上位は googletest を取りに行く)。C++ ランタイムのため `-lstdc++` でリンク。measure は C shim 経由で Scala `CFuncPtr` を呼んでも C と同等 (round5 C11)。新版あり: Yoga v3.2.2、HarfBuzz 15.2.0 (四半期評価で検討) |
 | フォント | Noto Sans JP + M PLUS 1p (OFL-1.1) | サブセット化、RFNをCIで静的チェック |
 
@@ -601,7 +606,7 @@ class `0x80` 以上は知らなければ読み飛ばす。それ以外の未知 
 
 ## 19. 実装構造
 
-- repoツリー (v0.11): `solfege-ir` / `solfege-ui` / `solfege-ui-abi` / `solfege-host` / (I2 以降) `solfege-gfx` / `solfege-text` / `solfege-layout`、`examples/iN` (increment ごとの UI とランナー) と `examples/kit` (計測・検査の共通部品)、`deps` (lock と取得スクリプト)、`scripts` (検査一式と ABI 検証)、`docs`、`prompts`、`.github/workflows`。`examples/i0a` は当時の構成のまま残した記録で、ルートのビルドには含めない
+- repoツリー (v0.12): `solfege-ir` / `solfege-ui` / `solfege-ui-abi` / `solfege-host` / `solfege-layout` / `solfege-gfx` / (I3) `solfege-text` / `solfege-game`、`examples/iN` (increment ごとの UI とランナー)、`examples/kit` (計測・検査の共通部品)、`examples/stage` (画面のない環境で sokol を動かす舞台と画素の比較)、`deps` (lock と取得スクリプト)、`scripts` (検査一式と ABI 検証)、`docs`、`prompts`、`.github/workflows`。`examples/i0a` は当時の構成のまま残した記録で、ルートのビルドには含めない
 - build.sbt骨格: ルート 1 つ。crossProject (JS / Native / JVM のうち要るもの)、WasmModule 設定。`solfege-ui-abi` (Scala 2.13) は Scala 3 側へ成果物として載せる。負例 (`irNegative / checkNegative`) は狙った理由で落ちることを検査する
 - FFI規約: C関数は @extern object に1ライブラリ1ファイル、Result変換は薄いラッパ
 - host初期化: Engine → Store+limiter → Module (.cwasm優先+SHA-256検証) → Linker (capability importのみ) → Instance → solfege_init
@@ -753,13 +758,27 @@ topicのu32 enum化、consumedビット、setConfig、reentrancy禁止+状態機
 | macOS の v1.1 移行 | 2026-12-15 の採決を本文へ | §1, §10, §11, §19 |
 | shared + native の構成 | FFI を持たない論理は JVM でも試験する | §3, §19 |
 
-## 21. 未決一覧 (v0.11時点)
+### 20.11 I2 の結果の対応表 (v0.12反映)
+
+- 結果: `docs/increments/2026-12-23-i2.md`、実装: `solfege-gfx` / `solfege-layout` / `solfege-game`、`examples/i2/` と `examples/stage/`。SPEC §11 の I2 行はすべて合格
+
+| 項目 | 内容 | 反映先 |
+|---|---|---|
+| 公開 API の入口 | host を描画に依存させないため、束ねる側を `solfege-game` に分けた。入力ルーティングの置き場所も host からここへ | §3, §16, §19 |
+| 呼ぶ順と `draw()` | アップロードはパスの外、描画命令はパスの中。順序の誤りは `GfxFailed` | §6 |
+| まとめ描き | 「描画島」の記録をやめ、重なりを調べてさかのぼる方式に | §6, §16 |
+| 見た目の決まり | 色の混ぜ方・不透明度・縁・枠・画像の切り出し | §6 |
+| 描画の検査 | スモーク・ゴールデン・参照実装・検査の 4 段。JVM の偽の GPU | §12 |
+| シェーダと画像 | 変換済みのヘッダを repo に入れる。HLSL は実行時コンパイル。sokol-shdc は MIT (NOTICE の誤りを訂正) | §18 |
+
+## 21. 未決一覧 (v0.12時点)
 
 第3回精査 (v0.7対象) も完了 (返答: `docs/review/2026-12-13-claude-review-response-v0.7.md`、内部精査 round3: `docs/review/2026-12-13-vibe-review-round3.md`)。v0.8 で A1〜A20 と B決定を反映済み (§20.7)。v0.9 で第4回精査と第5回実測を反映 (§20.8)。残る未決:
 - **v0.9 で残る実測**: C8 (公証済み macOS での wasmtime 実行と entitlement、I0c)、C9 の GPU 実機 (Metal/D3D11/実 GPU の GL。round5 は Linux llvmpipe の CPU 側のみ)、C10 (正式な SDF 実装でのゴールデン、I3)、C13/C14 (実ゲームでのフレーム予算と Delivering の制約、I6)、Scala 3.11.0 公開後の境界モジュール撤去の確認
 - **v0.9 で残る設計判断**: 自前コアを予算内に収める数値特化 API の形 (v0.11 で確定、§16)、SDF 生成の方式 (I3)。epoch deadline の既定値は v0.10 で 20 ms に確定 (I0a)
 - **v0.10 で残る実測**: I0a は Linux x86_64 のみ。Windows x86_64 / macOS arm64 での I0a と、埋め込み .cwasm の SHA-256 検証、入力キューの coalesce、文字列転送は I1 以降
 - **v0.11 (I1) で閉じたもの**: Windows x86_64 での実行、文字列転送、.cwasm の SHA-256 照合と fallback、数値特化コアの形、循環 soak の CI、`recycleUi()`。**残るもの**: 入力キューの coalesce (I4 の入力ルーティングと一緒に作る)、.cwasm の exe への埋め込み (I6)、C9/C10/C13/C14、C8 (v1.1)、Scala 3.11.0 公開後の境界モジュール撤去
+- **v0.12 (I2) で残るもの**: C9 のうち実物の GPU での計測 (I2 は両 OS とも CPU で動くドライバ。ランナーの `--hardware` で実物を使える)、sRGB 形式のフレームバッファ、角丸のクリップと部分木単位の不透明度 (どちらも v2)
 - **B 群**: B1〜B6 すべて決定済み (docs/review/2026-12-13-b-items-decision.md)
 - **C 群**: C1〜C14。C1/C2/C4/C5/C12 は round4、C6/C11 と C9/C10 の一部は round5 で先行計測済み。残りは I0c (C8) → I2〜I6 で計測し `docs/increments/` へ
 - 机上の未決は解消済み (host→wasm はスカラーのみで確定、N6 はフルビルドで確定)。かつての主な問い:
