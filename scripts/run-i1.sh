@@ -17,7 +17,7 @@ exe=target/out/native0.5/scala-3.10.1/i1/i1
 
 build() {
   python3 -I deps/fetch.py wasmtime
-  sbt "irJVM/test; uiJVM/test; hostJVM/test; irNegative/checkNegative; i1Ui/fullLinkJS; i1Ui/fastLinkJS; i1/nativeLink"
+  sbt "irJVM/testFull; uiJVM/testFull; hostJVM/testFull; irNegative/checkNegative; i1Ui/fullLinkJS; i1Ui/fastLinkJS; i1/nativeLink"
   python3 -I scripts/abi_check.py "$wasm" --release --max-bytes 1048576
 }
 

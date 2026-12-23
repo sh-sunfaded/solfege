@@ -8,7 +8,7 @@ on:
   pull_request:
   workflow_dispatch:
   push:
-    branches: [claude/busy-curie-7n8x8r] # 試運転用。PR を出すときに外す
+    branches: [main]
 
 permissions:
   contents: read
@@ -35,7 +35,7 @@ jobs:
           cache: sbt
       - uses: sbt/setup-sbt@2d98761b02a153b0c275caec4789da651da234dd # v1.6.1
       - name: 単体テスト・負例・wasm のリンク
-        run: sbt "irJVM/test; uiJVM/test; hostJVM/test; irNegative/checkNegative; i1Ui/fullLinkJS; i1Ui/fastLinkJS"
+        run: sbt "irJVM/testFull; uiJVM/testFull; hostJVM/testFull; irNegative/checkNegative; i1Ui/fullLinkJS; i1Ui/fastLinkJS"
       - name: ABI 検証
         run: python3 -I scripts/abi_check.py target/out/sjs1/scala-3.10.1/i1-ui/i1-ui-opt/main.wasm --release --max-bytes 1048576
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
