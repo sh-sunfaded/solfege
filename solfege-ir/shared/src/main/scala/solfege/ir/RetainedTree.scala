@@ -226,7 +226,11 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
 
   private def installRoots(): Unit =
     count = 0
-    Layer.values.foreach(l => nodes(l.code) = TreeNode(Id.layer(instanceGen, l), NodeKind.Box.code))
+    Layer.values.foreach { l =>
+      val r = TreeNode(Id.layer(instanceGen, l), NodeKind.Box.code)
+      nodes(l.code) = r
+      markDirty(r, TreeNode.DirtyChildren) // 中身が空の snapshot でも、変わったとわかるように
+    }
     structureRev += 1
 
   /** 1 フレームぶんを適用する。frame は host 側のフレーム番号 (バッチの連続性検査、F5)。

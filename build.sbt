@@ -109,6 +109,23 @@ val nativeSettings = Seq(
   }
 )
 
+/** 画面を持つアプリ (Solfege を組み込んだゲーム) の設定。wasmtime に加えて描画のライブラリをつなぐ。 */
+val gameSettings = nativeSettings ++ Seq(
+  nativeConfig ~= { c =>
+    val includes = Seq("sokol", "stb").map(n => s"-I${vendor(n)}")
+    // Windows の d3d11 / dxgi は sokol のヘッダが自分でリンクを指示する
+    c.withCompileOptions(_ ++ includes).withLinkingOptions(_ ++ (if (isWindows) Nil else Seq("-lGL")))
+  }
+)
+
+/** 画面のない舞台 (examples/stage) を使う検査ランナーの設定。sokol の組み込み方をそろえるヘッダは solfege-gfx のものを使う。 */
+val stageSettings = gameSettings ++ Seq(
+  nativeConfig ~= { c =>
+    val header = file("solfege-gfx/native/src/main/resources/scala-native").getAbsoluteFile.toPath.normalize.toString.replace('\\', '/')
+    c.withCompileOptions(_ :+ s"-I$header").withLinkingOptions(_ ++ (if (isWindows) Nil else Seq("-lEGL")))
+  }
+)
+
 // ---- host: wasmtime の埋め込み・フレームの調停・復旧。OS に依存しない部分は JVM で単体テストする ----
 lazy val host = crossProject(NativePlatform, JVMPlatform)
   .crossType(CrossType.Full)
@@ -121,6 +138,36 @@ lazy val host = crossProject(NativePlatform, JVMPlatform)
   .nativeSettings(nativeSettings)
 lazy val hostJVM    = host.jvm.dependsOn(ui.jvm % Test)
 lazy val hostNative = host.native
+
+// ---- レイアウトと描画。計算は JVM で単体テストし、native に残すのは C ライブラリとの境界だけにする ----
+lazy val layout = crossProject(NativePlatform, JVMPlatform)
+  .crossType(CrossType.Full)
+  .in(file("solfege-layout"))
+  .dependsOn(ir)
+  .settings(name := "solfege-layout")
+  .settings(commonScala3)
+  .jvmSettings(testDeps)
+
+lazy val gfx = crossProject(NativePlatform, JVMPlatform)
+  .crossType(CrossType.Full)
+  .in(file("solfege-gfx"))
+  .settings(name := "solfege-gfx")
+  .settings(commonScala3)
+  .jvmSettings(testDeps)
+  .nativeSettings(gameSettings)
+
+// ---- ゲームに組み込む入口 (公開 API)。host・レイアウト・描画を束ねる ----
+lazy val game = crossProject(NativePlatform, JVMPlatform)
+  .crossType(CrossType.Full)
+  .in(file("solfege-game"))
+  .dependsOn(host, layout, gfx)
+  .settings(name := "solfege-game")
+  .settings(commonScala3)
+  .jvmSettings(testDeps)
+  .jvmSettings(Test / parallelExecution := false)
+  .nativeSettings(gameSettings)
+lazy val gameJVM    = game.jvm.dependsOn(ui.jvm % Test, hostJVM % "test->test")
+lazy val gameNative = game.native
 
 // ---- examples の共通部品 (検査の集計と分位点) ----
 lazy val kit = project
@@ -148,8 +195,36 @@ lazy val i1 = project
   .settings(commonScala3)
   .settings(nativeSettings)
 
+// ---- examples/stage: 画面のない環境で sokol を動かす舞台 (GL は EGL surfaceless、Windows は D3D11) と、画素の比較 ----
+lazy val stage = project
+  .in(file("examples/stage"))
+  .enablePlugins(ScalaNativePlugin)
+  .dependsOn(kit, gameNative)
+  .settings(name := "solfege-example-stage")
+  .settings(commonScala3)
+  .settings(stageSettings)
+
+// ---- examples/i2: 描画の検査 (参照実装・ゴールデン画像) と計測 ----
+lazy val i2Ui = project
+  .in(file("examples/i2/ui"))
+  .enablePlugins(ScalaJSPlugin)
+  .dependsOn(ui.js)
+  .settings(name := "i2-ui", Compile / mainClass := Some("solfege.i2.ui.Main"))
+  .settings(commonScala3)
+  .settings(uiAppSettings)
+
+lazy val i2 = project
+  .in(file("examples/i2/app"))
+  .enablePlugins(ScalaNativePlugin)
+  .dependsOn(stage)
+  .settings(name := "i2", Compile / mainClass := Some("solfege.i2.Main"))
+  .settings(commonScala3)
+  .settings(stageSettings)
+
 // ---- まとめ (`sbt test` などの対象)。負例は入れない ----
 lazy val root = project
   .in(file("."))
   .settings(name := "solfege", publish / skip := true)
-  .aggregate(ir.js, ir.native, ir.jvm, uiAbi, ui.js, ui.jvm, host.native, hostJVM, kit, i1Ui, i1)
+  .aggregate(ir.js, ir.native, ir.jvm, uiAbi, ui.js, ui.jvm, host.native, hostJVM)
+  .aggregate(layout.native, layout.jvm, gfx.native, gfx.jvm, gameNative, gameJVM)
+  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2)

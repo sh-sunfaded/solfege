@@ -152,6 +152,7 @@ export Props.{
   TextAlign as textAlign, TextWrap as textWrap, MaxLines as maxLines, TextOverflow as textOverflow,
   LetterSpacing as letterSpacing, BackgroundColor as backgroundColor, BorderColor as borderColor,
   CornerRadius as cornerRadius, Opacity as opacity, TextColor as textColor, ImageTint as imageTint,
+  ImageAtlas as imageAtlas, ImageSrcPos as imageSrcPos, ImageSrcSize as imageSrcSize,
   Focusable as focusable, Disabled as disabled, PointerEvents as pointerEvents, Modal as modal, Key as key, Role as role,
   ScrollAxis as scrollAxis, Label as label
 }

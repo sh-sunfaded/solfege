@@ -1,7 +1,11 @@
 # 依存の版と取得元の正本 (SPEC §18)。deps/fetch.py が読む。
 # 種類 archive: 配布物。ハッシュは SHA-256。先頭のフォルダを 1 段はがして deps/vendor/<名前> に置く。
 # 種類 git:     ソース。ハッシュは commit。deps/vendor/<名前> に置く。
-# 対象は linux-x64 / windows-x64 / all。
+# 種類 file:    ファイル 1 つ。ハッシュは SHA-256。deps/vendor/<名前>/ に置く。
+# 対象は linux-x64 / windows-x64 / all。tools は開発の道具で、名前を指定したときだけ取得する。
 # 名前            対象         種類     ハッシュ                                                          取得元
 wasmtime          linux-x64    archive  515694e57d8b376f536280a7343a69b976e83d1ce6fb57bdb87c658b18b356d3  https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.0/wasmtime-v51.0.0-x86_64-linux-c-api.tar.xz
 wasmtime          windows-x64  archive  223aa083396c4501783e0013237620bc62afb37e0c695f7deea727123d649e2c  https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.0/wasmtime-v51.0.0-x86_64-windows-c-api.zip
+sokol             all          git      2d763a065df28fed223bd75011034fce45518bbb                          https://github.com/floooh/sokol
+stb               all          git      21866938dc8288aec83f31bb02e655a0d3847cd7                          https://github.com/nothings/stb
+sokol-shdc        tools        file     2554534631a7c7c6c2261dc6d20a603cdabf0cc1390e293f5ca06d345bb48c13  https://raw.githubusercontent.com/floooh/sokol-tools-bin/4f5b2796806875dcf0a5a5dfa9f9dab462726a5e/bin/linux/sokol-shdc
