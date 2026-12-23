@@ -28,6 +28,7 @@ object Theme:
 
 /** ウィジェットが見せて、変える値。`Var` はそのまま渡せる。ゲームが持つ値なら、変えたいことの届け先を添える。
   *
+  * ゲームが持つ値の表示は、ゲームが topic を変えてから変わる (ゲームが認めなければ変わらない)。
   * 例: `slider(Editable(volume.map(_ / 100f), v => setVolume.emit((v * 100f).toInt)), 0f, 1f, 0.05f)`
   */
 into final class Editable[A](val value: Signal[A], val change: Observer[A])
@@ -76,7 +77,8 @@ def slider(value: Editable[Float], min: Float, max: Float, step: Float, mods: Mo
   /** 範囲に収めて、刻みに乗せる。数でない値は min にする。 */
   def fit(v: Float): Float =
     val x = if v > min then math.min(max, v) else min
-    if step > 0f then min + math.min(math.round((x - min) / step), last).toFloat * step else x
+    // math.round は JS を使うので、この wasm にはリンクできない
+    if step > 0f then min + math.min(math.floor((x - min) / step + 0.5).toInt, last).toFloat * step else x
   val ratio = value.value.map(v => share((v - min) / span))
   def put(v: Float): Unit =
     val to = fit(v)

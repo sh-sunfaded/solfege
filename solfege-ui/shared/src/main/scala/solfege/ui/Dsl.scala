@@ -174,6 +174,13 @@ val marginY  = PropGroup(Props.MarginTop, Props.MarginBottom)
 /** 四辺からの距離 (`position := Position.Absolute` と使う)。 */
 val inset    = PropGroup(Props.Left, Props.Top, Props.Right, Props.Bottom)
 
+/** 残りの場所を、この比で分け合う (CSS の `flex: 1` と同じで、grow = 比、shrink = 1、basis = 0)。
+  *
+  * 中身の大きさを数えないので、入れ物の大きさが決まっている所で使う。中身から大きさが決まる入れ物の中では `flexGrow` だけを使うこと。
+  */
+object flex:
+  def :=(share: Float): Mod[NodeKind] = style(Props.FlexGrow := share, Props.FlexShrink := 1f, Props.FlexBasis := Dim.px(0f))
+
 /** 要素への参照を受け取る。 */
 object ref:
   def :=(r: NodeRef): Mod[NodeKind] = node => r.bind(node)
