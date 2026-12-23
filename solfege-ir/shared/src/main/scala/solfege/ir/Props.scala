@@ -43,8 +43,9 @@ object Props:
   val MaxHeight      = layout[AnyKind, Dim](17, "MaxHeight", dim(0f, auto = true), AutoRaw)
   /** 0 は「指定なし」。 */
   val AspectRatio    = layout[AnyKind, Float](18, "AspectRatio", f32(0f, 1.0e4f))
-  val RowGap         = layout[BoxKind, Dim](19, "RowGap", dim(0f, auto = false))
-  val ColumnGap      = layout[BoxKind, Dim](20, "ColumnGap", dim(0f, auto = false))
+  /** 間隔は px だけ (Yoga 3.0.2 に割合の間隔が無い)。 */
+  val RowGap         = layout[BoxKind, Dim](19, "RowGap", px(0f))
+  val ColumnGap      = layout[BoxKind, Dim](20, "ColumnGap", px(0f))
   val PaddingLeft    = layout[AnyKind, Dim](21, "PaddingLeft", dim(0f, auto = false))
   val PaddingTop     = layout[AnyKind, Dim](22, "PaddingTop", dim(0f, auto = false))
   val PaddingRight   = layout[AnyKind, Dim](23, "PaddingRight", dim(0f, auto = false))
@@ -119,7 +120,7 @@ private[ir] object PropRegistry:
   val groups = new Array[Int](MaxId)
   val minV   = new Array[Float](MaxId)
   val maxV   = new Array[Float](MaxId)
-  val autoOk = new Array[Boolean](MaxId)
+  val units  = new Array[Int](MaxId) // 長さに使える単位 (1<<単位)
   val kinds  = new Array[Int](MaxId) // 付けられる NodeKind (1<<code)
   val names  = Array.fill(MaxId)("")
   val dflt   = new Array[Long](MaxId)
@@ -131,17 +132,20 @@ private[ir] object PropRegistry:
   var nPaints = 0
   var nProps  = 0
 
-  /** 値の型と範囲。 */
-  final class Spec (val vtype: Int, val min: Float, val max: Float, val auto: Boolean)
+  /** 値の型と範囲。units は長さに使える単位 (1<<単位)。 */
+  final class Spec(val vtype: Int, val min: Float, val max: Float, val units: Int = 0)
 
-  def f32(min: Float, max: Float): Spec      = Spec(TF32, min, max, false)
-  def dim(min: Float, auto: Boolean): Spec   = Spec(TDim, min, Limits.MaxAbsFloat, auto)
-  def vec2(min: Float, max: Float): Spec     = Spec(TVec2, min, max, false)
-  def int(min: Int, max: Int): Spec          = Spec(TInt, min.toFloat, max.toFloat, false)
-  def enumOf(c: CodedCompanion[?]): Spec     = Spec(TInt, 0f, (c.all.length - 1).toFloat, false)
-  val color: Spec = Spec(TColor, 0f, 0f, false)
-  val bool: Spec  = Spec(TBool, 0f, 1f, false)
-  val i64: Spec   = Spec(TI64, 0f, 0f, false)
+  private inline val PxOnly  = 1 << Dim.UnitPx
+  private inline val Lengths = PxOnly | (1 << Dim.UnitPercent)
+  def f32(min: Float, max: Float): Spec      = Spec(TF32, min, max)
+  def dim(min: Float, auto: Boolean): Spec   = Spec(TDim, min, Limits.MaxAbsFloat, if auto then Lengths | (1 << Dim.UnitAuto) else Lengths)
+  def px(min: Float): Spec                   = Spec(TDim, min, Limits.MaxAbsFloat, PxOnly)
+  def vec2(min: Float, max: Float): Spec     = Spec(TVec2, min, max)
+  def int(min: Int, max: Int): Spec          = Spec(TInt, min.toFloat, max.toFloat)
+  def enumOf(c: CodedCompanion[?]): Spec     = Spec(TInt, 0f, (c.all.length - 1).toFloat)
+  val color: Spec = Spec(TColor, 0f, 0f)
+  val bool: Spec  = Spec(TBool, 0f, 1f)
+  val i64: Spec   = Spec(TI64, 0f, 0f)
 
   inline val KindsAll   = 0x0e // Box | Text | Image
   inline val KindsText  = 0x04
@@ -153,7 +157,7 @@ private[ir] object PropRegistry:
     groups(id) = group
     minV(id) = spec.min
     maxV(id) = spec.max
-    autoOk(id) = spec.auto
+    units(id) = spec.units
     kinds(id) = kindMask
     names(id) = name
     dflt(id) = default
@@ -196,7 +200,7 @@ private[ir] object PropRegistry:
     register(id, name, spec, GInteraction, k.mask, default)
     Prop[K, V](id, name)
   def str[K <: NodeKind](id: Int, name: String)(using k: KindMask[K]): StrProp[K] =
-    register(id, name, Spec(TStr, 0f, 0f, false), GText | GLayout, k.mask, 0L)
+    register(id, name, Spec(TStr, 0f, 0f), GText | GLayout, k.mask, 0L)
     StrProp[K](id, name)
 
 /** propId → 型・範囲・既定値の表。host の検証 (A10) と保持型ツリーが使う。
@@ -232,7 +236,7 @@ object PropTable:
   private val groups      = PropRegistry.groups
   private val minV        = PropRegistry.minV
   private val maxV        = PropRegistry.maxV
-  private val autoOk      = PropRegistry.autoOk
+  private val units       = PropRegistry.units
   private val kinds       = PropRegistry.kinds
   private val names       = PropRegistry.names
   private val dflt        = PropRegistry.dflt
@@ -260,8 +264,9 @@ object PropTable:
   /** 値の範囲 (端を含む)。数値・長さ・列挙で意味を持つ。 */
   def minOf(propId: Int): Float = if inRange(propId) then minV(propId) else 0f
   def maxOf(propId: Int): Float = if inRange(propId) then maxV(propId) else 0f
-  /** 長さに auto を指定できるか。 */
-  def allowsAuto(propId: Int): Boolean = inRange(propId) && autoOk(propId)
+  /** 長さに、この単位 (`Dim.UnitPx` など) を使えるか。 */
+  def allowsUnit(propId: Int, unit: Int): Boolean =
+    inRange(propId) && unit >= Dim.UnitPx && unit <= Dim.UnitAuto && (units(propId) & (1 << unit)) != 0
   def propOfSlot(slot: Int): Int   = slotToProp(slot)
   def propOfPaint(p: Int): Int     = paintToProp(p)
   def default(propId: Int): Long   = dflt(propId)
@@ -281,12 +286,11 @@ object PropTable:
         else PatchError.BadValue
       case TDim =>
         val unit = (raw >>> 32).toInt
-        if unit == Dim.UnitAuto then
-          if autoOk(propId) && raw == AutoRaw then PatchError.Ok else PatchError.BadValue
-        else if unit == Dim.UnitPx || unit == Dim.UnitPercent then
+        if !allowsUnit(propId, unit) then PatchError.BadValue
+        else if unit == Dim.UnitAuto then if raw == AutoRaw then PatchError.Ok else PatchError.BadValue
+        else
           val v = F32.unpack(raw)
           if v >= minV(propId) && v <= maxV(propId) then PatchError.Ok else PatchError.BadValue
-        else PatchError.BadValue
       case TColor => if (raw >>> 32) == 0L then PatchError.Ok else PatchError.BadValue
       case TInt | TBool =>
         if raw == raw.toInt.toLong && raw >= minV(propId).toLong && raw <= maxV(propId).toLong then PatchError.Ok
