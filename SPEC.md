@@ -482,8 +482,8 @@ class `0x80` 以上は知らなければ読み飛ばす。それ以外の未知 
 | 16 | MaxWidth | dim 0〜1000000、auto 可 | すべて | レイアウト | auto |
 | 17 | MaxHeight | dim 0〜1000000、auto 可 | すべて | レイアウト | auto |
 | 18 | AspectRatio | f32 0〜10000 | すべて | レイアウト | 0 |
-| 19 | RowGap | dim 0〜1000000 | Box | レイアウト | 0 |
-| 20 | ColumnGap | dim 0〜1000000 | Box | レイアウト | 0 |
+| 19 | RowGap | dim 0〜1000000、px のみ | Box | レイアウト | 0 |
+| 20 | ColumnGap | dim 0〜1000000、px のみ | Box | レイアウト | 0 |
 | 21 | PaddingLeft | dim 0〜1000000 | すべて | レイアウト | 0 |
 | 22 | PaddingTop | dim 0〜1000000 | すべて | レイアウト | 0 |
 | 23 | PaddingRight | dim 0〜1000000 | すべて | レイアウト | 0 |
