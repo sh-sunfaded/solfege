@@ -24,13 +24,16 @@ build() {
 check() {
   local out=${1:-out/i1} deadline=${SOLFEGE_DEADLINE:-20} failed=0
   mkdir -p "$out"
+  # verify 以外は、出荷時と同じく事前コンパイル済みの .cwasm で動かす
+  local pre=("$wasm" --cwasm "$out/main.cwasm")
+  "$exe" precompile "$wasm" --out "$out/main.cwasm"
   # 時間を測るものは単独で、長く回すだけのものは並べて動かす
   "$exe" verify "$wasm" --dev "$dev" --fixtures examples/i1/testdata >"$out/verify.log" 2>&1 || failed=1
-  "$exe" bench "$wasm" --frames 10000 >"$out/bench.log" 2>&1 || failed=1
+  "$exe" bench "${pre[@]}" --frames 10000 >"$out/bench.log" 2>&1 || failed=1
   local pids=()
-  "$exe" soak "$wasm" --frames "${SOLFEGE_SOAK_FRAMES:-200000}" --deadline "$deadline" >"$out/soak.log" 2>&1 & pids+=($!)
-  "$exe" fuzz "$wasm" --frames 20000 --seed 1 --deadline "$deadline" >"$out/fuzz-1.log" 2>&1 & pids+=($!)
-  "$exe" fuzz "$wasm" --frames 20000 --seed 2 --deadline "$deadline" >"$out/fuzz-2.log" 2>&1 & pids+=($!)
+  "$exe" soak "${pre[@]}" --frames "${SOLFEGE_SOAK_FRAMES:-200000}" --deadline "$deadline" >"$out/soak.log" 2>&1 & pids+=($!)
+  "$exe" fuzz "${pre[@]}" --frames 20000 --seed 1 --deadline "$deadline" >"$out/fuzz-1.log" 2>&1 & pids+=($!)
+  "$exe" fuzz "${pre[@]}" --frames 20000 --seed 2 --deadline "$deadline" >"$out/fuzz-2.log" 2>&1 & pids+=($!)
   for p in "${pids[@]}"; do wait "$p" || failed=1; done
   cat "$out"/{verify,bench,soak,fuzz-1,fuzz-2}.log
   return $failed
