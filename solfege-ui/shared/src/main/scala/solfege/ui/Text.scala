@@ -9,7 +9,6 @@ object TextBuf:
   var words: Array[Long] = new Array[Long](max / 8 + 4)
   private var n = 0
   private var cur = 0L
-  private var charStart = 0
   private var over = false
 
   def length: Int = n
@@ -21,12 +20,10 @@ object TextBuf:
   def begin(): Unit =
     n = 0
     cur = 0L
-    charStart = 0
     over = false
 
   def byte(b: Int): Unit =
     if !over then
-      if (b & 0xc0) != 0x80 then charStart = n
       if n < max then
         cur |= (b & 0xffL) << ((n & 7) << 3)
         n += 1
@@ -35,13 +32,40 @@ object TextBuf:
           cur = 0L
       else over = true
 
+  /** 1〜8 バイトをまとめて足す (`fmt` の固定部分)。w の余りのバイトは 0 であること。 */
+  def lit(w: Long, count: Int): Unit =
+    if !over then
+      if n + count > max then
+        var i = 0
+        while i < count do
+          byte((w >>> (i << 3)).toInt & 0xff)
+          i += 1
+      else
+        val at = n & 7
+        cur |= w << (at << 3)
+        if at + count >= 8 then
+          words(n >> 3) = cur
+          cur = if at == 0 then 0L else w >>> ((8 - at) << 3)
+        n += count
+
   /** 書き終わり。上限で切れたら文字の途中を捨てて報告する。 */
   def end(node: Int): Unit =
     if (n & 7) != 0 then words(n >> 3) = cur
     if over then
-      n = math.min(charStart, n)
+      n = wholeChars(n)
       if (n & 7) != 0 then words(n >> 3) &= (1L << ((n & 7) * 8)) - 1L
       UiErrors.report(UiErrorSite.TextTooLong, node, new IllegalArgumentException(s"文字列が上限 $max バイトを超えたので切りました"))
+
+  /** 先頭から len バイトのうち、最後の文字が途中で切れていない長さ。 */
+  private def wholeChars(len: Int): Int =
+    def at(i: Int): Int = (words(i >> 3) >>> ((i & 7) << 3)).toInt & 0xff
+    var i = len - 1
+    while i >= 0 && (at(i) & 0xc0) == 0x80 do i -= 1
+    if i < 0 then 0
+    else
+      val c = at(i)
+      val size = if c < 0x80 then 1 else if c < 0xe0 then 2 else if c < 0xf0 then 3 else 4
+      if i + size <= len then len else i
 
   def str(s: String): Unit = Utf8.foreachByte(s)(b => byte(b))
   def bytes(bs: Array[Byte]): Unit =
@@ -96,27 +120,31 @@ object TextBuf:
 /** `fmt"HP $hp"` の差し込み。 */
 into sealed abstract class TextArg:
   def write(): Unit
-  /** 依存する Signal。固定値なら None。 */
-  def source: Option[Source[?]]
+  /** 差し込んだ Signal を step の上流につなぐ。つないだ数を返す (固定値なら 0)。 */
+  def linkTo(step: Int): Int
 
 object TextArg:
+  private def link(s: Source[?], step: Int): Int =
+    Rx.link(s.id, s.gen, step)
+    1
+
   final class Fixed(s: String) extends TextArg:
     private val bs = Utf8.encode(s)
     def write(): Unit = TextBuf.bytes(bs)
-    def source: Option[Source[?]] = None
+    def linkTo(step: Int): Int = 0
   /** Int と Long は同じ表現 (符号拡張した i64) なので 1 つで足りる。 */
   final class Whole(s: Source[?], group: Boolean) extends TextArg:
     def write(): Unit = TextBuf.long(Rx.num(s.id), group)
-    def source: Option[Source[?]] = Some(s)
+    def linkTo(step: Int): Int = link(s, step)
   final class OfDouble(s: Source[?], decimals: Int, group: Boolean) extends TextArg:
     def write(): Unit = TextBuf.fixed(java.lang.Double.longBitsToDouble(Rx.num(s.id)), decimals, group)
-    def source: Option[Source[?]] = Some(s)
+    def linkTo(step: Int): Int = link(s, step)
   final class OfFloat(s: Source[?], decimals: Int, group: Boolean) extends TextArg:
     def write(): Unit = TextBuf.fixed(F32.unpack(Rx.num(s.id)).toDouble, decimals, group)
-    def source: Option[Source[?]] = Some(s)
+    def linkTo(step: Int): Int = link(s, step)
   final class OfString(s: Source[String]) extends TextArg:
     def write(): Unit = TextBuf.str(s.generic)
-    def source: Option[Source[?]] = Some(s)
+    def linkTo(step: Int): Int = link(s, step)
 
   // 数値の Signal は型が確定した場所で作る限り数値表現 (isNum) になる。そうでなければ文字列にしてから書く
   def whole[A](s: Signal[A], group: Boolean): TextArg = if s.isNum then Whole(s, group) else text(s)
@@ -149,25 +177,22 @@ extension (s: Signal[Long])
   @annotation.targetName("groupedLong")
   def grouped: TextArg = TextArg.whole(s, true)
 
-/** 固定部分と差し込みの並び。値が変わるたびに `TextBuf` へ直接書く。 */
-final class TextFormat(parts: Array[Array[Byte]], args: Array[TextArg]):
-  def sources: List[Source[?]] = args.toList.flatMap(_.source.toList)
-  def write(): Unit =
-    TextBuf.bytes(parts(0))
-    var i = 0
-    while i < args.length do
-      args(i).write()
-      TextBuf.bytes(parts(i + 1))
-      i += 1
+/** 文字列の組み立て方。値が変わるたびに `TextBuf` へ直接書く。`fmt"..."` が呼び出し箇所ごとに実装を作る。 */
+abstract class TextFormat:
+  def write(): Unit
+  /** 差し込んだ Signal をすべて step の上流につなぐ。つないだ数を返す。 */
+  def linkTo(step: Int): Int
 
 object TextFormat:
-  def of(s: String): TextFormat = TextFormat(Array(Utf8.encode(s)), Array.empty)
-  def of(s: Signal[String]): TextFormat = TextFormat(Array(new Array[Byte](0), new Array[Byte](0)), Array(TextArg.OfString(s)))
+  def of(s: String): TextFormat         = One(TextArg.Fixed(s))
+  def of(s: Signal[String]): TextFormat = One(TextArg.OfString(s))
+  private final class One(arg: TextArg) extends TextFormat:
+    def write(): Unit = arg.write()
+    def linkTo(step: Int): Int = arg.linkTo(step)
 
-extension (sc: StringContext)
+extension (inline sc: StringContext)
   /** `fmt"HP $hp / $max"`。差し込めるのは Signal (Int / Long / Double / Float / String) と固定値。 */
-  def fmt(args: TextArg*): TextFormat =
-    TextFormat(sc.parts.map(p => Utf8.encode(StringContext.processEscapes(p))).toArray, args.toArray)
+  inline def fmt(inline args: TextArg*): TextFormat = ${ FmtMacro.expand('sc, 'args) }
 
 /** 数値 → 文字列の変換結果を覚えておく直接写像のキャッシュ (独自の書式を毎フレーム作り直さないため)。 */
 final class StringCache(slots: Int, make: Long => String):

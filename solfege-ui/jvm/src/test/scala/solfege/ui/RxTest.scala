@@ -1,5 +1,6 @@
 package solfege.ui
 
+import scala.compiletime.testing.typeCheckErrors
 import scala.util.Random
 
 import solfege.ir.*
@@ -269,6 +270,34 @@ class TextTest extends munit.FunSuite:
     assertEquals(render { val d = Var(Double.NegativeInfinity); fmt"$d" }, "-∞")
     assertEquals(render { val d = Var(1e300); fmt"$d" }, 1e300.toString)
     assertEquals(render(TextFormat.of("")), "")
+  }
+
+  test("fmt の固定部分: エスケープ・8 バイトの境目・差し込みの評価は 1 回だけ") {
+    assertEquals(render(fmt"改行\n引用\"\\ \u3042 $$1"), "改行\n引用\"\\ あ $1")
+    assertEquals(render(fmt""), "")
+    // 前の長さを 0〜9 バイトずらし、固定部分の継ぎ目があらゆる位置に来るようにする
+    for pad <- 0 to 9 do
+      val head = "x" * pad
+      assertEquals(render(fmt"${head}0123456789あいう🎮${7}いろはにほへと"), s"${head}0123456789あいう🎮7いろはにほへと")
+    var made = 0
+    def next(): Int =
+      made += 1
+      made
+    render { val f = fmt"${next()}-${next()}"; f.write(); f }: Unit
+    assertEquals(made, 2)
+    assert(typeCheckErrors("val x: Option[Int] = None; fmt\"$x\"").nonEmpty, "差し込めない型はコンパイルエラー")
+  }
+
+  test("上限の手前で固定部分が切れるときも文字の境目で切る") {
+    for n <- 4070 to 4100 do
+      val s = render(fmt"${"a" * n}日本語テキスト🎮")
+      val want = ("a" * n + "日本語テキスト🎮").codePoints.toArray.foldLeft((new StringBuilder, 0)) { case ((sb, len), cp) =>
+        val c = new String(Character.toChars(cp))
+        val k = c.getBytes("UTF-8").length
+        // 1 文字でも入らなくなったら、そこで終わり
+        if len < 0 || len + k > 4096 then (sb, -1) else (sb.append(c), len + k)
+      }._1.toString
+      assertEquals(s, want, s"n=$n")
   }
 
   test("整数と小数の書式は JDK と一致する") {

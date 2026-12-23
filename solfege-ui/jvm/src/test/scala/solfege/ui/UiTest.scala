@@ -1,5 +1,6 @@
 package solfege.ui
 
+import scala.compiletime.testing.typeCheckErrors
 import scala.util.Random
 
 import solfege.ir.*
@@ -37,6 +38,37 @@ class UiTest extends munit.FunSuite:
     h.frame()(v.foreach { x => x.set(21); x.set(20) })
     assertEquals(h.lastPatches, Vector.empty) // 元に戻れば送らない
     h.checkSnapshotEquals()
+  }
+
+  test("ノードの種類と合わない指定はコンパイルが通らない") {
+    assertEquals(typeCheckErrors("box(width := 3.px); text(\"a\", fontSize := 3f)"), Nil)
+    for code <- List(
+        typeCheckErrors("box(fontSize := 3f)"),                 // 文字の指定を Box に
+        typeCheckErrors("text(\"a\", flexDirection := FlexDirection.Row)"), // 子の並べ方を Text に
+        typeCheckErrors("box(width := Color.White)"),            // 型違い
+        typeCheckErrors("box(width := 3f)"),                     // 単位なし
+        typeCheckErrors("box(hover(width := 3.px))"),            // レイアウト系に状態
+        typeCheckErrors("text(\"a\", box())")                    // Text の中に要素
+      )
+    do assert(code.nonEmpty)
+  }
+
+  test("長さの変わり続ける文字列: 詰め直しても中身が混ざらない") {
+    val rnd = Random(5)
+    def word(): String = "あaé🎮".repeat(rnd.nextInt(60)).drop(rnd.nextInt(3) * 5) + rnd.nextInt(1000)
+    var set: Vector[(Int, String)] => Unit = _ => ()
+    val h = Harness {
+      val rows = Var(Vector.empty[(Int, String)])
+      set = rows.set(_)
+      column(children <-- rows.split(_._1)((k, r) => box(text(r.map(_._2)), text(fmt"$k:${r.map(_._2.length)}"))))
+    }
+    var now = Vector.tabulate(40)(i => (i, word()))
+    for f <- 0 until 300 do
+      h.frame()(set(now))
+      assertEquals(h.texts(), now.flatMap((k, s) => Vector(s, s"$k:${s.length}")), s"frame $f")
+      if f % 50 == 0 then h.checkSnapshotEquals()
+      now = rnd.shuffle(now).drop(rnd.nextInt(4)).map((k, s) => if rnd.nextInt(3) == 0 then (k, word()) else (k, s))
+      while now.size < 40 && rnd.nextInt(5) > 0 do now = now :+ (1000 * (f + 1) + now.size, word())
   }
 
   test("範囲外の値は送らず、前の値を保って報告する") {
