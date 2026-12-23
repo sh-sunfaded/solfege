@@ -125,6 +125,18 @@ class RetainedTreeTest extends munit.ScalaCheckSuite:
       Patch.Add(id(2 + 3), base, 0, NodeKind.Box)), PatchError.TooManyNodes)
   }
 
+  test("full snapshot は、中身が空でも「変わった」と印が付く (読む側が前の画面を残さないように)") {
+    val t = treeOf(1, Vector(Node.Box(id(3), Vector.empty)))
+    t.clearDirty()
+    val b = new PatchBuffer
+    snapshot(1, 2, Vector.empty, b)
+    assertEquals(t.apply(b, 2), PatchError.Ok)
+    assertEquals(t.nodeCount, 0)
+    val roots = Layer.values.map(l => t.dirtyBitsOf(t.root(l))).toVector
+    assertEquals(roots, Vector.fill(Layer.Count)(TreeNode.DirtyChildren))
+    assertEquals(t.dirtyCount, Layer.Count)
+  }
+
   test("バッチの決まり: 先頭の制御 op・フレーム番号・snapshot の過不足") {
     val t = RetainedTree()
     t.expectInstance(1)

@@ -12,6 +12,8 @@ object Check:
   def apply(ok: Boolean, what: String): Unit =
     println(s"CHECK ${if ok then "PASS" else "FAIL"} $what")
     if ok then passed += 1 else failures = failures :+ what
+  /** 何度も確かめるもの。合格なら黙って進む。 */
+  def quiet(ok: Boolean, what: => String): Unit = if !ok then apply(false, what)
   /** 時間のしきい値。`SOLFEGE_PERF=report` なら結果を書くだけで不合格にしない (他の仕事と相乗りする CI の計測は当てにならないため)。 */
   def perf(ok: Boolean, what: String): Unit =
     if ok || !reportOnly then apply(ok, what) else println(s"CHECK 参考 $what (しきい値を超えたが、この環境では判定しない)")

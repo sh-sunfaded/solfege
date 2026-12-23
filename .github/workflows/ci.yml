@@ -35,9 +35,16 @@ jobs:
           cache: sbt
       - uses: sbt/setup-sbt@2d98761b02a153b0c275caec4789da651da234dd # v1.6.1
       - name: 単体テスト・負例・wasm のリンク
-        run: sbt "irJVM/testFull; uiJVM/testFull; hostJVM/testFull; irNegative/checkNegative; i1Ui/fullLinkJS; i1Ui/fastLinkJS"
+        run: >-
+          sbt "irJVM/testFull; uiJVM/testFull; hostJVM/testFull; layoutJVM/testFull; gfxJVM/testFull; gameJVM/testFull;
+          irNegative/checkNegative; i1Ui/fullLinkJS; i1Ui/fastLinkJS; i2Ui/fullLinkJS"
       - name: ABI 検証
-        run: python3 -I scripts/abi_check.py target/out/sjs1/scala-3.10.1/i1-ui/i1-ui-opt/main.wasm --release --max-bytes 1048576
+        run: |
+          for m in i1-ui i2-ui; do
+            python3 -I scripts/abi_check.py "target/out/sjs1/scala-3.10.1/$m/$m-opt/main.wasm" --release --max-bytes 1048576
+          done
+      - name: 変換済みのシェーダが元と合っているか
+        run: scripts/shaders.sh --check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm
@@ -73,7 +80,10 @@ jobs:
           path: target/out/sjs1/scala-3.10.1
       - name: ネイティブの道具 (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends clang libgc-dev
+        # Mesa の llvmpipe (CPU で描く OpenGL) と EGL で、GPU も画面もなしに描画を検査する
+        run: >-
+          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends
+          clang libgc-dev libgl-dev libegl-dev libegl-mesa0 libgl1-mesa-dri
       - name: ネイティブの道具 (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -84,9 +94,12 @@ jobs:
       - name: 依存の取得
         run: python3 -I deps/fetch.py || python -I deps/fetch.py
       - name: ランナーのビルド
-        run: sbt "i1/nativeLink"
+        run: sbt "i1/nativeLink; i2/nativeLink"
       - name: I1 の検査
         run: scripts/run-i1.sh check out/i1
+      - name: I2 の検査 (描画)
+        if: ${{ !cancelled() }}
+        run: scripts/run-i2.sh check out/i2
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
