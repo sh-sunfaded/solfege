@@ -13,7 +13,12 @@
 #define STRIDE_WORDS 14
 #define BATCH_WORDS 8
 #define KIND_SHAPE 0
+#define KIND_TEXT 1
 #define ATLAS_SLOTS 256
+
+// ---- GlyphPages.scala と同じ値 ----
+#define PAGE_SIZE 1024
+#define PAGE_MAX 16
 
 // ---- SokolGfx.scala の PassFormat と同じ値 ----
 _Static_assert(SG_PIXELFORMAT_NONE == 1 && SG_PIXELFORMAT_RGBA8 == 23 && SG_PIXELFORMAT_BGRA8 == 28 &&
@@ -24,14 +29,24 @@ typedef struct slf_texture {
   sg_view view;
 } slf_texture;
 
+// 2 種類のシェーダは、画像とサンプラを同じ番号で受け取る
+_Static_assert(VIEW_slf_atlas == VIEW_slf_glyphs && SMP_slf_atlas_sampler == SMP_slf_glyphs_sampler, "slf_ui.glsl の binding をそろえること");
+
 typedef struct slf_gfx {
   sg_shader shape_shader;
+  sg_shader text_shader;
   sg_pipeline shape_pipeline;
+  sg_pipeline text_pipeline;
   sg_sampler linear;
   sg_buffer instances;
   int32_t capacity;          // instances に入る図形の数
   slf_texture blank;         // 透明な 1 画素。画像を使わない図形と、登録されていない画像に使う
   slf_texture atlases[ATLAS_SLOTS];
+  slf_texture glyphs;        // 字形の板 (R8 の配列テクスチャ)。最初の文字が来るまで作らない
+  int32_t glyph_slices;      // その枚数
+  sg_buffer staging;         // 板へ送る前に画素を置く所
+  size_t staging_size;
+  int staged;                // 今の sokol フレームで staging から写したか
   int uploaded;              // 今の sokol フレームで upload を済ませたか
   int drawn;                 // 今の sokol フレームで描いたか
   char error[160];
@@ -39,6 +54,7 @@ typedef struct slf_gfx {
 
 static void slf_gfx_on_commit(void* p) {
   slf_gfx* g = p;
+  g->staged = 0;
   g->uploaded = 0;
   g->drawn = 0;
 }
@@ -78,10 +94,14 @@ void slf_gfx_free(slf_gfx* g) {
     sg_remove_commit_listener((sg_commit_listener){.func = slf_gfx_on_commit, .user_data = g});
     for (int i = 0; i < ATLAS_SLOTS; i++) slf_texture_free(&g->atlases[i]);
     slf_texture_free(&g->blank);
+    slf_texture_free(&g->glyphs);
+    sg_destroy_buffer(g->staging);
     sg_destroy_buffer(g->instances);
     sg_destroy_sampler(g->linear);
     sg_destroy_pipeline(g->shape_pipeline);
+    sg_destroy_pipeline(g->text_pipeline);
     sg_destroy_shader(g->shape_shader);
+    sg_destroy_shader(g->text_shader);
   }
   free(g);
 }
@@ -113,12 +133,13 @@ slf_gfx* slf_gfx_new(int32_t color_format, int32_t depth_format, int32_t sample_
     return NULL;
   }
   g->shape_shader = sg_make_shader(slf_shape_shader_desc(sg_query_backend()));
+  g->text_shader = sg_make_shader(slf_text_shader_desc(sg_query_backend()));
   // 色は premultiplied。depth は使わず、書かない
   const sg_blend_state over = {
     .enabled = true,
     .src_factor_rgb = SG_BLENDFACTOR_ONE, .dst_factor_rgb = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
     .src_factor_alpha = SG_BLENDFACTOR_ONE, .dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA};
-  g->shape_pipeline = sg_make_pipeline(&(sg_pipeline_desc){
+  sg_pipeline_desc desc = {
     .shader = g->shape_shader,
     .layout = {
       .buffers[0] = {.stride = STRIDE_WORDS * 4, .step_func = SG_VERTEXSTEP_PER_INSTANCE},
@@ -133,13 +154,23 @@ slf_gfx* slf_gfx_new(int32_t color_format, int32_t depth_format, int32_t sample_
     .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
     .cull_mode = SG_CULLMODE_NONE,
     .sample_count = sample_count,
-    .label = "solfege-shape"});
+    .label = "solfege-shape"};
+  g->shape_pipeline = sg_make_pipeline(&desc);
+  desc.shader = g->text_shader;
+  desc.label = "solfege-text";
+  memset(desc.layout.attrs, 0, sizeof desc.layout.attrs);
+  desc.layout.attrs[ATTR_slf_text_i_rect] = (sg_vertex_attr_state){.offset = 0, .format = SG_VERTEXFORMAT_FLOAT4};
+  desc.layout.attrs[ATTR_slf_text_i_uv] = (sg_vertex_attr_state){.offset = 16, .format = SG_VERTEXFORMAT_FLOAT4};
+  desc.layout.attrs[ATTR_slf_text_i_fill] = (sg_vertex_attr_state){.offset = 32, .format = SG_VERTEXFORMAT_UBYTE4N};
+  desc.layout.attrs[ATTR_slf_text_i_param] = (sg_vertex_attr_state){.offset = 40, .format = SG_VERTEXFORMAT_FLOAT4};
+  g->text_pipeline = sg_make_pipeline(&desc);
   g->linear = sg_make_sampler(&(sg_sampler_desc){
     .min_filter = SG_FILTER_LINEAR, .mag_filter = SG_FILTER_LINEAR,
     .wrap_u = SG_WRAP_CLAMP_TO_EDGE, .wrap_v = SG_WRAP_CLAMP_TO_EDGE, .label = "solfege-linear"});
   static const uint8_t transparent[4] = {0, 0, 0, 0};
   g->blank = slf_texture_new(1, 1, transparent);
   if (sg_query_pipeline_state(g->shape_pipeline) != SG_RESOURCESTATE_VALID ||
+      sg_query_pipeline_state(g->text_pipeline) != SG_RESOURCESTATE_VALID ||
       sg_query_sampler_state(g->linear) != SG_RESOURCESTATE_VALID || !slf_texture_ok(&g->blank)) {
     snprintf(errbuf, (size_t)errcap, "シェーダかパイプラインを作れません (理由は sokol のログ)");
     slf_gfx_free(g);
@@ -186,6 +217,66 @@ void slf_gfx_unload_atlas(slf_gfx* g, int32_t slot) {
   slf_texture_free(&g->atlases[slot]);
 }
 
+// 字形の板を n 枚にする。作り直したら *fresh を 1 にする (中身は送り直しになる)
+static int slf_gfx_reserve_glyphs(slf_gfx* g, int32_t n, int* fresh) {
+  if (n <= g->glyph_slices) return 0;
+  // 作り直すと全部の板を送り直すことになるので、4 枚で足りなければいきなり上限まで増やす
+  const int32_t slices = n <= 4 ? 4 : PAGE_MAX;
+  slf_texture_free(&g->glyphs);
+  g->glyph_slices = 0;
+  g->glyphs.image = sg_make_image(&(sg_image_desc){
+    .type = SG_IMAGETYPE_ARRAY, .width = PAGE_SIZE, .height = PAGE_SIZE, .num_slices = slices,
+    .pixel_format = SG_PIXELFORMAT_R8, .usage.copy_dst = true, .label = "solfege-glyphs"});
+  g->glyphs.view = sg_make_view(&(sg_view_desc){.texture.image = g->glyphs.image, .label = "solfege-glyphs"});
+  if (!slf_texture_ok(&g->glyphs)) {
+    slf_texture_free(&g->glyphs);
+    return slf_gfx_fail(g, "字形の板を GPU に置けません");
+  }
+  g->glyph_slices = slices;
+  *fresh = 1;
+  return 0;
+}
+
+// 字形の板のうち、書き換わった行を送る。ranges は板ごとの始まりと終わり。レンダーパスの外で、draw より前に呼ぶ
+int32_t slf_gfx_upload_glyphs(slf_gfx* g, int32_t n, const int32_t* ranges, const uint8_t* const* pages) {
+  if (sg_query_pass_state() != SG_PASSSTATE_NONE) return slf_gfx_fail(g, "upload はレンダーパスの外で行うこと (endFrame は sg_begin_pass の前に呼ぶ)");
+  int fresh = 0;
+  if (slf_gfx_reserve_glyphs(g, n, &fresh)) return 1;
+  size_t total = 0;
+  for (int32_t i = 0; i < n; i++)
+    if (fresh || ranges[i * 2] < ranges[i * 2 + 1]) total += (size_t)(fresh ? PAGE_SIZE : ranges[i * 2 + 1] - ranges[i * 2]) * PAGE_SIZE;
+  if (total == 0) return 0;
+  // 同じフレームでは、写し始めた後の staging に書き足せない。2 度目なら作り直す
+  if (total > g->staging_size || g->staged) {
+    size_t size = g->staging_size ? g->staging_size : 256 * 1024;
+    while (size < total) size *= 2;
+    sg_destroy_buffer(g->staging);
+    g->staging = sg_make_buffer(&(sg_buffer_desc){
+      .size = size, .usage = {.staging_buffer = true, .write_transient = true, .copy_src = true}, .label = "solfege-staging"});
+    g->staging_size = sg_query_buffer_state(g->staging) == SG_RESOURCESTATE_VALID ? size : 0;
+    if (!g->staging_size) return slf_gfx_fail(g, "字形を送るバッファを作れません");
+  }
+  // 書き込みをすべて済ませてから、板へ写す
+  for (int step = 0; step < 2; step++) {
+    size_t at = 0;
+    for (int32_t i = 0; i < n; i++) {
+      const int32_t y0 = fresh ? 0 : ranges[i * 2], y1 = fresh ? PAGE_SIZE : ranges[i * 2 + 1];
+      if (y0 >= y1) continue;
+      const size_t bytes = (size_t)(y1 - y0) * PAGE_SIZE;
+      if (step == 0)
+        sg_write_buffer_transient(&(sg_write_buffer_desc){
+          .src.data = {.ptr = pages[i] + (size_t)y0 * PAGE_SIZE, .size = bytes}, .dst = {.buffer = g->staging, .offset = (int)at}, .size = bytes});
+      else
+        sg_copy_buffer_to_image(&(sg_copy_buffer_to_image_desc){
+          .src = {.buffer = g->staging, .offset = (int)at, .bytes_per_row = PAGE_SIZE, .bytes_per_slice = (int)bytes},
+          .dst = {.image = g->glyphs.image, .y = y0, .slice = i}, .size = {.width = PAGE_SIZE, .height = y1 - y0, .num_slices = 1}});
+      at += bytes;
+    }
+  }
+  g->staged = 1;
+  return 0;
+}
+
 int32_t slf_gfx_upload(slf_gfx* g, const int32_t* words, int32_t count) {
   if (sg_query_pass_state() != SG_PASSSTATE_NONE) return slf_gfx_fail(g, "upload はレンダーパスの外で行うこと (endFrame は sg_begin_pass の前に呼ぶ)");
   if (g->drawn) return slf_gfx_fail(g, "このフレームではもう描いています (次の endFrame は sg_commit の後に呼ぶ)");
@@ -205,22 +296,26 @@ int32_t slf_gfx_draw(slf_gfx* g, const int32_t* batches, int32_t n, int32_t surf
   if (sg_query_pass_state() != SG_PASSSTATE_RENDER) return -slf_gfx_fail(g, "draw は描画用のレンダーパスの中で呼ぶこと");
   g->drawn = 1;
   sg_apply_viewport(0, 0, width, height, true);
-  sg_apply_pipeline(g->shape_pipeline);
-  const slf_shape_screen_t screen = {.to_clip = {2.0f / (float)surface_w, -2.0f / (float)surface_h, -1.0f, 1.0f}};
-  sg_apply_uniforms(UB_slf_shape_screen, &SG_RANGE(screen));
+  const slf_screen_t screen = {.to_clip = {2.0f / (float)surface_w, -2.0f / (float)surface_h, -1.0f, 1.0f}};
   // UI の論理ピクセルと描画先の画素は、v1 では 1 対 1 (SPEC §1 DPR=1)。違う大きさに描くときだけ拡大縮小になる
   const float sx = (float)width / (float)surface_w, sy = (float)height / (float)surface_h;
-  int32_t calls = 0;
+  int32_t calls = 0, kind = -1;
   int clip[4] = {-1, -1, -1, -1};
   for (int32_t b = 0; b < n; b++) {
     const int32_t* t = batches + (size_t)b * BATCH_WORDS;
     const int32_t texture = t[1], first = t[2], count = t[3];
-    if (count == 0 || t[0] != KIND_SHAPE) continue;
+    if (count == 0 || (t[0] == KIND_TEXT && !g->glyphs.view.id)) continue;
+    if (t[0] != kind) {
+      kind = t[0];
+      sg_apply_pipeline(kind == KIND_TEXT ? g->text_pipeline : g->shape_pipeline);
+      sg_apply_uniforms(UB_slf_screen, &SG_RANGE(screen));
+    }
     if (memcmp(clip, t + 4, sizeof clip) != 0) {
       memcpy(clip, t + 4, sizeof clip);
       sg_apply_scissor_rectf((float)clip[0] * sx, (float)clip[1] * sy, (float)clip[2] * sx, (float)clip[3] * sy, true);
     }
-    const slf_texture* tex = texture >= 0 && texture < ATLAS_SLOTS && g->atlases[texture].view.id ? &g->atlases[texture] : &g->blank;
+    const slf_texture* tex = kind == KIND_TEXT ? &g->glyphs
+      : texture >= 0 && texture < ATLAS_SLOTS && g->atlases[texture].view.id ? &g->atlases[texture] : &g->blank;
     sg_apply_bindings(&(sg_bindings){
       .vertex_buffers[0] = g->instances, .vertex_buffer_offsets[0] = first * STRIDE_WORDS * 4,
       .views[VIEW_slf_atlas] = tex->view, .samplers[SMP_slf_atlas_sampler] = g->linear});
