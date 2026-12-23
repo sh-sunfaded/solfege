@@ -129,9 +129,16 @@ val sokolSettings = gameSettings ++ Seq(
 val stageSettings = sokolSettings ++ Seq(
   nativeConfig ~= { c => if (isWindows) c else c.withLinkingOptions(_ :+ "-lEGL") }
 )
-/** sokol_app でウィンドウを開くゲームの設定。Windows のライブラリは sokol_app.h が自分で指示する。 */
+/** sokol_app でウィンドウを開き、配布もするゲームの設定。Windows のライブラリは sokol_app.h が自分で指示する。
+  *
+  * Boehm GC の共有ライブラリは入っていない Linux が多いので、実行ファイルに入れる (Windows は vcpkg の時点で静的)。
+  * Scala Native は `-lgc` と書いてリンクするので、静的なほうを選ばせる指示書 (deps/link) を先に見つけさせる。
+  */
 val windowSettings = sokolSettings ++ Seq(
-  nativeConfig ~= { c => if (isWindows) c else c.withLinkingOptions(_ ++ Seq("-lX11", "-lXi", "-lXcursor")) }
+  nativeConfig ~= { c =>
+    if (isWindows) c
+    else c.withLinkingOptions(_ ++ Seq("-lX11", "-lXi", "-lXcursor", s"-L${file("deps/link").getAbsoluteFile.toPath.normalize}"))
+  }
 )
 
 // ---- host: wasmtime の埋め込み・フレームの調停・復旧。OS に依存しない部分は JVM で単体テストする ----
