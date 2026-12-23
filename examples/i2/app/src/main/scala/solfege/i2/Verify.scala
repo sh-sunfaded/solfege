@@ -1,7 +1,5 @@
 package solfege.i2
 
-import java.nio.file.{Files, Paths}
-
 import scala.util.Random
 
 import solfege.game.Solfege
@@ -13,11 +11,6 @@ import solfege.stage.*
 
 object Verify:
   import Check.{must, section}
-
-  /** 成分の差がこれ以下なら同じ色とみなす (0〜255)。 */
-  private val Tolerance = 2
-  /** 違ってよい画素の割合。 */
-  private val MaxRatio = 0.0005
 
   private val scenes = Vector(1 -> "shapes", 2 -> "clips", 3 -> "order", 4 -> "images", 5 -> "hud")
 
@@ -51,9 +44,8 @@ object Verify:
   // ---- ピクセルスモークとゴールデン画像 ----
   private def drawings(s: Screen, args: Args): Unit =
     val stage = s.stage
-    val dir = s"${args.get("golden").getOrElse("examples/i2/golden")}/${stage.backend}"
-    val out = args.get("out").getOrElse("out/i2")
-    section(s"wasm の UI → 画素 (ゴールデン画像 $dir、許容: 成分の差 $Tolerance、画素の ${MaxRatio * 100}%)")
+    val golden = Golden.of(args, "i2", stage.backend)
+    section(s"wasm の UI → 画素 (${golden.rule})")
     val hud = new Array[Long](60)
     for i <- 0 until 20 do
       hud(i * 3) = i * 5L
@@ -66,29 +58,8 @@ object Verify:
       val im = stage.read()
       println(s"$name: ノード ${s.ui.host.tree.nodeCount}, 図形 ${s.ui.scene.count}, 描画命令 ${s.ui.drawCalls}")
       Smoke(name, im)
-      Io.write(s"$out/${stage.backend}/$name.png", Png.encode(im))
-      val golden = Paths.get(s"$dir/$name.png")
-      if args.flag("update") then
-        Io.write(golden.toString, Png.encode(im))
-        println(s"保存しました: $golden")
-      else if !Files.exists(golden) then Check(false, s"$name: ゴールデン画像 $golden がありません")
-      else
-        val want = Png.decode(Files.readAllBytes(golden)).fold(e => throw IllegalStateException(e), identity)
-        val d = Diff.of(im, want, Tolerance)
-        Check(d.ratio <= MaxRatio, s"$name: ゴールデン画像と一致 ($d)")
-        if d.pixels > 0 && d.ratio <= 1 then Io.write(s"$out/${stage.backend}/$name.diff.png", Png.encode(Diff.image(im, want)))
-      crossCheck(stage.backend, args, name, im)
+      golden(name, im)
       noProblems(stage, name)
-
-  /** もう一方のバックエンドのゴールデン画像との差。混ぜ方の規則は同じなので、大きく違えばどちらかがおかしい。 */
-  private def crossCheck(backend: String, args: Args, name: String, im: ImageData): Unit =
-    val other = if backend == "gl" then "d3d11" else "gl"
-    val p = Paths.get(s"${args.get("golden").getOrElse("examples/i2/golden")}/$other/$name.png")
-    if Files.exists(p) then
-      Png.decode(Files.readAllBytes(p)).foreach { want =>
-        val d = Diff.of(im, want, 4)
-        Check(d.ratio <= 0.005, s"$name: $other のゴールデン画像ともほぼ同じ (差 4 まで許容: $d)")
-      }
 
   private def idle(s: Screen): Unit =
     section("変化のないフレーム")
