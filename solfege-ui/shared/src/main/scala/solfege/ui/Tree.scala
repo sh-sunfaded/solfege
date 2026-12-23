@@ -46,8 +46,13 @@ object Tree:
   private var eNext: Array[Int]    = new Array[Int](0)
   private var eVal: Array[Long]    = new Array[Long](0)
   private var eDirty: Array[Boolean] = new Array[Boolean](0)
-  /** 文字列エントリの中身 (UTF-8 を詰めた i64 の列)。`eVal` はバイト数。 */
-  private var eText: Array[Array[Long]] = Array.empty
+  // 文字列エントリの中身 (UTF-8 を詰めた i64 の列) は 1 本の配列に詰め、位置と確保した語数だけを覚える
+  // (文字列ごとに配列を作らないため)。`eVal` はバイト数
+  private var eAt: Array[Int]      = new Array[Int](0)
+  private var eRoom: Array[Int]    = new Array[Int](0)
+  private var texts: Array[Long]   = new Array[Long](0)
+  private var textTop  = 0 // ここから後ろは空き
+  private var textDead = 0 // 使われなくなった語の数
   private var freeE = -1
   private var topE  = 0
   private var dirty: Array[Int] = new Array[Int](0)
@@ -70,8 +75,6 @@ object Tree:
   /** 差分を送ってよいか。full snapshot を返すフレームと init 中は false。 */
   private var emitting = false
   private var opened = false
-
-  private val NoWords = new Array[Long](0)
 
   reset(0)
 
@@ -103,7 +106,11 @@ object Tree:
     eNext = filled(eCap)
     eVal = new Array[Long](eCap)
     eDirty = new Array[Boolean](eCap)
-    eText = Array.fill(eCap)(NoWords)
+    eAt = new Array[Int](eCap)
+    eRoom = new Array[Int](eCap)
+    texts = new Array[Long](1024)
+    textTop = 0
+    textDead = 0
     freeE = -1
     topE = 0
     dirty = new Array[Int](256)
@@ -212,7 +219,8 @@ object Tree:
     while e >= 0 do
       val x = eNext(e)
       eNode(e) = -1
-      eText(e) = NoWords
+      textDead += eRoom(e)
+      eRoom(e) = 0
       if !eDirty(e) then
         eNext(e) = freeE
         freeE = e
@@ -332,9 +340,8 @@ object Tree:
           val d = new Array[Boolean](eCap)
           System.arraycopy(eDirty, 0, d, 0, old)
           eDirty = d
-          val t = Array.fill(eCap)(NoWords)
-          System.arraycopy(eText, 0, t, 0, old)
-          eText = t
+          eAt = grown(eAt, eCap, 0)
+          eRoom = grown(eRoom, eCap, 0)
         topE += 1
         topE - 1
     eKey(e) = key
@@ -389,21 +396,52 @@ object Tree:
   def setText(e: Int): Unit =
     val n = TextBuf.length
     val words = (n + 7) >> 3
-    var cur = eText(e)
     val src = TextBuf.words
     var same = eVal(e) == n.toLong
     if same then
+      val t = texts
+      val at = eAt(e)
       var i = 0
-      while i < words && cur(i) == src(i) do i += 1
+      while i < words && t(at + i) == src(i) do i += 1
       same = i == words
     if !same then
-      if cur.length < words then
-        // 24 バイト単位で読み出すので 3 語の倍数に切り上げ、少し余裕を持たせる
-        cur = new Array[Long](((words + 2) / 3 + 1) * 3)
-        eText(e) = cur
-      System.arraycopy(src, 0, cur, 0, words)
+      if eRoom(e) < words then reserve(e, words)
+      System.arraycopy(src, 0, texts, eAt(e), words)
       eVal(e) = n.toLong
       if live(eNode(e)) then touch(e)
+
+  /** 変わらない文字列を入れる。 */
+  def initText(n: Int, propId: Int, s: String): Unit =
+    TextBuf.begin()
+    TextBuf.str(s)
+    TextBuf.end(n)
+    setText(propEntry(n, propId, 0))
+
+  /** 文字列の置き場所を取り直す。桁が増えるたびに移らなくて済むよう少し余裕を持たせる。 */
+  private def reserve(e: Int, words: Int): Unit =
+    textDead += eRoom(e)
+    eRoom(e) = 0
+    val want = words + 1 + (words >> 2)
+    if textTop + want > texts.length then repack(want)
+    eAt(e) = textTop
+    eRoom(e) = want
+    textTop += want
+
+  /** 使われている文字列だけを新しい配列に詰め直す。 */
+  private def repack(want: Int): Unit =
+    val next = new Array[Long](math.max(1024, (textTop - textDead + want) * 2))
+    var at = 0
+    var e = 0
+    while e < topE do
+      val room = eRoom(e)
+      if room > 0 then
+        System.arraycopy(texts, eAt(e), next, at, room)
+        eAt(e) = at
+        at += room
+      e += 1
+    texts = next
+    textTop = at
+    textDead = 0
 
   /** host 側の transition を指定する。 */
   def setTransition(n: Int, propId: Int, packed: Long): Unit =
@@ -509,8 +547,8 @@ object Tree:
     else if PropTable.typeOf(p) == PropTable.TStr then
       val len = eVal(e).toInt
       Port.emitPatch(Abi.Op.StrBegin, id, p.toLong, len.toLong)
-      val w = eText(e)
-      var i = 0
+      val w = texts
+      var i = eAt(e)
       var left = len
       while left > 0 do
         val b = if left > 8 then w(i + 1) else 0L
