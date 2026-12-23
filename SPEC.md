@@ -1,6 +1,6 @@
 # Solfege 仕様書 (SPEC)
 
-版: v0.13 (2026-12-23)
+版: v0.14 (2026-12-23)
 
 改訂履歴:
 - v0.1 (2026-12-12): 設計書を仕様書化して初版を配置
@@ -16,6 +16,7 @@
 - v0.11 (2026-12-23): I1 の結果 (`docs/increments/2026-12-23-i1.md`) を反映。§17 の数値表を確定 (ABI 1.0)、§4 の IR を実物に合わせて書き直し、自前コアの実装方式と割り当ての規約 (§16)、組み立てフレームの制限時間 (§5.4)、フェーズと UI の状態の分離 (§5.3)、wasm の GC の費用の性質 (§15.3)、エラーの全列挙 (§15.2)、依存の取得方法 (§18)、実際の repo 構成と CI (§19)。macOS を v1.1 へ移す採決 (`docs/review/2026-12-15-macos-v1-decision.md`) を本文に反映し、v1 は Linux x64 / Windows x64 の 2 ターゲットに。対応表は §20.10
 - v0.12 (2026-12-23): I2 の結果 (`docs/increments/2026-12-23-i2.md`) を反映。公開 API の入口になるモジュール `solfege-game` (§3)、呼ぶ順と `draw()` (§6)、まとめ描きの方式と色・縁・不透明度の決まり (§6)、画像プール (§16)、シェーダの変換とライセンス表記 (§18)、描画の検査方法 (§12/§19)。対応表は §20.11
 - v0.13 (2026-12-23): I3 の結果 (`docs/increments/2026-12-23-i3.md`) を反映。§7 を実物に合わせて書き直し (AA / SDF の境界 32 px、SDF は別スレッドで生成、フォントの選び方、整形のキャッシュ、行分割と禁則、省略、字形の板)、画面に出すエラーの番号 (§15.2)、UI を諦めた後の画面 (§15.3)、フォントの登録 (§16)、長い文章の topic (§16)、HarfBuzz / FreeType の組み込み方と検査用の依存 (§18)。対応表は §20.12
+- v0.14 (2026-12-23): I4 の結果 (`docs/increments/2026-12-23-i4.md`) を反映。§8 を実物に合わせて書き直し (ヒットテスト、UI が使ったかの決まり、「押したのを受け取った側が離したのも受け取る」、フォーカスと枠、層とモーダル、捕捉、スクロール、キュー)、入力の渡し方 (§5.3)、ホスト側アニメーションの決まり (§6)、作り直しをまたいで引き継ぐもの (§15.3)。対応表は §20.13
 
 構成の狙い (v0.5): §1〜§4 が契約 (スコープ/根拠/構造/IR)、§5〜§10 が成立させる仕組み (ブリッジ/描画/テキスト/入力/セキュリティ/配布)、§11〜§16 が計測と運用 (テスト/予算/決定/best-of/スレッド・trap/描画詳細)、§17〜§19 が具体物 (ABI/依存/実装構造)、§20〜§21 が精査記録と次の精査
 
@@ -127,7 +128,9 @@ object Node:
 ### 5.3 フレームシーケンスと状態機械
 
 - begin_frame(dt_us, flags) → events (InFrame中は同期処理) → state push → end_frame (差分を転送) → hostが差分適用 → Yoga → Scene → present
-- **入力の同期モデル (A3)**: InFrame 中の入力は同期処理し `solfege_event` の consumed を即座に返す (`Solfege.handleInput(ev): Result[SolfegeError, Boolean]`)。キュー (上限1024、F1) は InFrame 外 (OSコールバック等) に届いた入力のみに使い、begin_frame で順に処理する (consumed は不明扱い、`takeConsumed()` で取得可)。キュー超過時はその入力をゲームへ素通しする (consumed=false、W4)。`Solfege.injectEvent` は生入力を受け、host がヒットテスト・フォーカス判定を行う
+- **入力の同期モデル (A3、v0.14 で確定)**: 入力は生のまま受け取り、host がヒットテストとフォーカスの判定を行って、受け取るハンドラがあるときだけ `solfege_event` を呼ぶ (§8)。渡し方は 2 通り。
+  - `injectEvent(入力)`: いつでも渡せる。InFrame なら同期処理し、InFrame 外 (OS のコールバックなど) ならキュー (上限 1024、F1) に溜めて次の `beginFrame` で届いた順に処理する。UI が使ったかは `takeConsumed()` で (入力, 使ったか) の組として受け取る。キューがいっぱいで受け取れなければ false を返すので、ゲームがその場で使う (W4)
+  - `handleInput(入力)`: InFrame の中だけで使え、UI が使ったかをその場で返す
 - **reentrancy禁止**: hostコールバック中のwasm再入はキューに積む。違反時は SolfegeError
 - **フェーズと UI の状態 (v0.11)**: 実装は 2 つの軸に分ける。`Phase` = Uninit / Idle / InFrame / Delivering / Shutdown はフレームのどこにいるか、`UiHealth` = Running / Restarting / Stopped は UI (wasm) が生きているか。UI が止まってもゲームのフレームは回り続けるので、下の Faulted(Restarting) を 1 本の状態機械に混ぜると「再起動待ちの InFrame」を表せない
 - **状態機械 (Q2 拡張)**: Uninit → Idle → InFrame → Delivering → (trap 時) Faulted(Restarting) → Idle、および Shutdown。Delivering は「end_frame 後に wasm が出したイベントをゲームのコールバックへ配る相」とする。コールバック内の `Solfege.*` 呼び出しは次フレームのキューに積むだけ。InFrame 外の `injectEvent` / `pushState` はキューまたは topic ストアへ積み、begin_frame で反映する。trap 検出時は状態機械を Idle へ強制遷移する (F2)
@@ -153,6 +156,12 @@ object Node:
 - クリップ: overflow=hidden は scissor、入れ子は矩形交差。角丸クリップはv2
 - 無効化: ノード単位dirty。wasm の begin/end スキップは「入力なし・state push なし・transition なし・end_frame 戻り bit0 wantsNextFrame=0」のときのみ (A4)。`Solfege.endFrame()` は `FrameInfo(needsNextFrame)` を返す
 - **ホスト側アニメーション**: Style.transition(duration, easing) と hover/active/focus 差分は host が wasm 往復なしで適用 (離散化によるガタつき対策)。transition 実行中に SetStyle が来た場合は「現在値から新目標へ再起動」とする (N13)。hover/active/focus/disabled は SET_PROP の state ビットで表し、`SET_TRANSITION(id, propId, duration_ms<<8|easing)` で指定 (A19)。GPU 状態は premultiplied alpha、depth 無効、scissor、2 パイプラインと明記 (A11: v0.3 §17.6 から復元)。Linux v1 バックエンドは GL に固定 (Vulkan は experimental のため v1 対象外、A18)
+- **ホスト側アニメーションの決まり (v0.14)**:
+  - 状態ごとの見た目は normal < focus < hover < active < disabled の順に重ねる。自分で操作を受けないノード (ボタンの中の文字など) は、いちばん近い「操作を受ける祖先」の状態を引き継ぐ
+  - 値が変わったら、いま画面に出ている値から動き出し、指定の時間で目標に着く。変わったのと同じフレームから動く。途中でまた変わったら、そこから数え直す (N13)。color は不透明度を掛けた値で混ぜる (透明な色の RGB に引きずられないように)
+  - 現れたばかりの要素と、前の描画に出ていなかった要素は、すぐ目標の値になる
+  - 止まっていた画面が動き出すフレームでは、前のフレームから長く空いていても 16.7 ms ぶんだけ進める (動きの始めを飛ばさない)
+  - `FrameInfo.needsNextFrame` は、動いている途中のもの、溜まった入力、まだ知らせていないこと、できあがりを待つ字形の絵があるときにも true になる
 - フレーム調停: ゲーム側が `Solfege.beginFrame()` / `Solfege.endFrame()`
 - **呼ぶ順 (v0.12)**: `beginFrame(dtUs)` → `topics.put(...)` → `endFrame()` → `sg_begin_pass` → ゲームの描画 → `draw(幅, 高さ)` → `sg_end_pass` → `sg_commit`。`endFrame` は UI の計算・レイアウト・Scene・アップロードまでを行うのでパスの外で、`draw` は描画命令を出すだけなのでパスの中で呼ぶ。`sg_setup` / `sg_shutdown` とパスの開始・終了はゲームの持ち物で、Solfege は自分の資源しか触らない。順序の誤りは sokol に渡す前に見つけて `GfxFailed` を返す。画面が変わらないフレームでも `endFrame` は要る (毎フレーム書き換える頂点バッファは、使うフレームごとに書き直すのが sokol の決まり)
 - **まとめ描き (v0.12)**: 図形は描く順に受け取り、同じシェーダ・同じテクスチャの前のバッチへ、間に挟まる図形と重ならない限りさかのぼって足す (最大 16 バッチ)。重なりは画面を 64 × (高さ / 8 px) の格子に分けたビット表で判定し、同じマスに触れたら重なりとみなす。だから見た目は変わらず、まとめ損なうことだけがある。はみ出さない図形には scissor を使わないので、クリップの境目でもバッチは切れない
@@ -180,16 +189,34 @@ v0.13: I3 で確定した形に書き直した。実装は `solfege-text`。
 
 ## 8. 入力ルーティング
 
-- ヒットテスト: レイアウト済みツリーを逆順に走査 (DPR=1の加算のみ)
-- 消費: UIが消費したらゲームへ渡さない。capture→target→bubbling、wasm側でstopPropagation
-- 入力キューに上限 (既定1024件) を設ける (F1)。超過時の合成は pointer move と wheel のみ (最新/積算に畳む)。key down/up は絶対に捨てない (押しっぱなしになる)。超過時は Event 1 件 (kind = QueueOverflow) を wasm 側へ通知する
-- 入力源は「アクション層」に正規化してから配信 (v1はキーボード+マウス。IRはアクション層経由の設計で、v2でパッド追加)
-- IME/本格テキスト入力はv1非スコープ (TextField 含めず、A20/B3)
-- **フォーカス (A5)**: Tab順=ツリー順、方向移動は v0.3 §17.8 を復元して host が行う (中心間距離最小へ)。focus ring は host 標準。wasm からのフォーカス要求は `SET_FOCUS(id)`。`focusable` プロパティあり
-- **ポインタキャプチャ (A5)**: `CAPTURE(id, on)`。pointer up/cancel で自動解除
-- **wheel 正規化 (A11)**: 行/ピクセル差を吸収して正規化
-- **レイヤー (A5/B6)**: ルートに固定3レイヤー Base / Popup / Tooltip。Popup に `modal` フラグで下層への入力を遮断。`pointerEvents: none|auto` と `disabled` プロパティを追加。ヒットテストは上層優先、フォーカストラップと Esc 閉じあり
-- **文字入力 (A20/B3)**: `CHAR(codepoint)` イベント種別と「フォーカス要素が文字入力を受ける」IR フラグのみ予約
+v0.14: I4 で確定した形に書き直した。実装は `solfege-game` の `InputRouter` (振り分け)、`HitTest` / `FocusSpots` (対象選び)、`Scroller`、`InputQueue`。
+
+- **入力の形**: ゲームは OS から届いたものを `Input` (Move / Down / Up / Leave / Wheel / KeyDown / KeyUp / AppFocus) にして渡す (渡し方は §5.3)。座標は UI サーフェスの論理ピクセル、符号とキーの番号は sokol_app と同じ。位置として扱えない値 (NaN など) は直前の位置のまま、ホイールの量なら 0 とする。ゲームパッドは v2 でここに足す
+- **ヒットテスト**: 描いた順の逆に、手前の層・後の子から調べる。当てる相手は、いま画面に出ているレイアウト (変わるのは `endFrame` の中だけ)。切り取られて見えない部分、`display = none`、完全に透明な要素 (載せると現れるものを除く) には当たらない。見た目もハンドラも持たない入れ物と、ただの文字は素通しする。`pointerEvents = none` は子孫へ引き継ぎ、`auto` と書いた子孫から戻る (CSS と同じ)
+- **UI が使ったか (consumed)**: 次のどれかに当たる入力は UI のもので、ゲームでは使わない
+  1. ハンドラが受け取った (`.passive` を付けたものは数えない)
+  2. 地・枠・画像があるか操作を受ける要素の上 (ハンドラがなくても、後ろのゲームには渡さない)
+  3. `disabled` の要素の上 (押せないが、後ろにも通さない)
+  4. モーダルが開いている間の、ポインタとキーのすべて
+  5. UI が押したのを受け取ったボタン・キーの続き
+- **押したのを受け取った側が、離したのも受け取る**: ゲームが始めたドラッグは、UI の上を通ってもゲームのもの (hover も変わらない)。UI が受け取ったボタンは、外へ出ても離すまで UI のもの。キーと、押し続けている間の繰り返しも同じ。UI が止まっても作り直されても、この決まりは変わらない。離したことが届かないまま同じボタンが押されたとき、ウィンドウが後ろへ回ったとき、押している要素が消えるか `disabled` になったときは、操作を取りやめて `PointerCancel` を送る
+- **配信**: capture → target → bubbling、`stopPropagation` は wasm 側。Enter / Leave / Focus / Blur / Scroll / Layout はその要素だけに届く。**対象か祖先に受け取るハンドラがなければ wasm を呼ばない**。hover などの見た目は host が決めるので (§6)、載せただけのフレームは wasm の計算が 0 になる
+- **クリック**: 左ボタンを押した要素と離した要素の両方を含む、いちばん内側の要素への `Action(Activate)`。ボタンの中の文字を押して枠の上で離しても、ボタンのクリックになる。続けて押した回数は、同じ要素の 4 px 以内を 400 ms 以内に押すと増える
+- **フォーカス (A5)**
+  - Tab は木の順、Shift+Tab は逆順に移る。フォーカスできる要素が画面にあれば、Tab は UI のもの
+  - 方向キーは、その向きの正面 (左右に 45 度まで) にあるもののうち、中心どうしがいちばん近い要素へ移る。正面になければ、その向きの側でいちばん近い要素。それもなければ、外側のスクロールする入れ物を 48 px 動かす
+  - Enter と Space は `Action(Activate)`、Esc は `Action(Cancel)`。Esc を受け取るハンドラがなければ、示しているフォーカスを消して、キーボードをゲームに返す
+  - **画面に示すフォーカスと、示さないフォーカスを分ける** (CSS の `:focus-visible` にあたる)。Tab・方向キー・wasm の指示で移ったものだけを示す。マウスで押しただけのフォーカスは示さず、Enter や方向キーをゲームから奪わない
+  - 示すときは host が枠を描く (白 2 px の外側に暗い 1 px、手前の兄弟に隠れない)。`focus` の見た目を自分で決めている要素には描かない。移った先が入れ物の外なら、見えるところまでスクロールする
+  - Ctrl / Alt / Super を伴うキーには、決まった働きをさせない (ゲームのショートカットに使うため)
+- **キー**: フォーカスのある要素に届き、祖先へ伝わる。フォーカスがなければ開いているモーダル。どちらもなければ UI には送らない
+- **層とモーダル (A5/B6)**: ルートは固定 3 層 Base / Popup / Tooltip。Popup 層の直下の要素に `modal` を付けると、それより奥の要素とゲームは操作を受けない。上の Tooltip 層は押せるが、フォーカスはモーダルの中に残る。モーダルは重ねられる。開くとフォーカスが中へ移り (キーボードで開いたら最初の要素を示し、マウスならキーが押されるまで示さない)、閉じると開く前の要素へ戻る
+- **ポインタキャプチャ (A5)**: `CAPTURE(id, on)`。ボタンを押している間だけ効き、外へ出てもその要素に届き続ける。すべてのボタンを離すと解ける
+- **ホイール (A11)**: 1 目盛り = 72 px、1 行 = 24 px、ピクセルはそのまま、に換算する。Shift を押しながらの縦は横になる。ハンドラが使わなければ、内側の入れ物から順に、その向きにまだ動けるものを動かす
+- **スクロールの動き (§16 F3)**: 位置は host が持つ。目盛りと行では行き先だけを先に進め、見えている位置は残りの距離に比例した速さで追いつく (残りが 1/e になるまで 70 ms。フレームの間隔が変わっても同じ動き)。ピクセル単位で届くもの (タッチパッド) はその場で動かす。ポインタが止まっていても、下に来た要素の hover は変わる
+- **入力キュー (F1)**: 上限は既定 1024 件。いっぱいになったら、ボタンやキーに挟まれた区間ごとに、移動は最後の 1 つ、ホイールは単位と修飾キーごとの合計に畳み、畳んだ件数を `QueueOverflow` で UI に知らせる。ボタンとキーは捨てない (押しっぱなしになる)。それでも空かなければ受け取りを断る (§5.3)
+- **フレームの終わりに気づいたこと**: 木とレイアウトが変わった後で、ポインタの下・フォーカス・押している要素を選び直す。見た目は同じフレームで変わり、UI への知らせ (Enter / Leave / Focus / Blur / Scroll / Layout など) は次の `beginFrame` で送る
+- **文字入力 (A20/B3)**: IME と本格テキスト入力は v1 非スコープ。`CHAR(codepoint)` イベント種別と「フォーカス要素が文字入力を受ける」IR フラグのみ予約
 
 ## 9. セキュリティと脅威モデル
 
@@ -225,7 +252,7 @@ v0.13: I3 で確定した形に書き直した。実装は `solfege-text`。
 | I1 | 最小IR契約 + route (a) の実測確定 | ラウンドトリップ、コンパイル時契約違反デモ、デコーダfuzz開始、route (a) を実際の op 表で再計測。あわせて §17 の数値表の確定、循環 soak の CI 化、`recycleUi()` (v0.10) **v0.11: 完了、全項目合格** (`docs/increments/2026-12-23-i1.md`、Linux x64 / Windows x64) |
 | I2 | 最小描画 (sokol四角) | ピクセルスモーク、バックエンドごとのゴールデン画像+許容閾値 **v0.12: 完了、全項目合格** (`docs/increments/2026-12-23-i2.md`、Linux x64 = OpenGL / Windows x64 = Direct3D 11) |
 | I3 | 日本語テキスト | CJKシェーピング既知答案 + ハイブリッド方式ゴールデン **v0.13: 完了、全項目合格** (`docs/increments/2026-12-23-i3.md`、境界は 32 px) |
-| I4 | M0 ボタン往復 | 入力→イベント→差分→描画スモーク |
+| I4 | M0 ボタン往復 | 入力→イベント→差分→描画スモーク **v0.14: 完了、全項目合格** (`docs/increments/2026-12-23-i4.md`、Linux x64 / Windows x64) |
 | I5 | M1 Yoga統合 | 回帰テスト一式、冪等性プロパティテスト (差分適用=全置換) |
 | I0c (v1.1) | 公証・配布環境の検証 (B1/B2)。v0.11: macOS とともに v1.1 の入口へ | 公証済み macOS バイナリで wasmtime 起動・.cwasm ロード・JIT が動くこと、entitlement 最小構成の確定、Scala Native の Windows ARM64 実状況、Steam 配信での公証要否 (C8) |
 | I6 | M2 実ゲーム接続 | フレームバジェット実測 |
@@ -246,6 +273,7 @@ v0.13: I3 で確定した形に書き直した。実装は `solfege-text`。
 - **I1 の実測 (v0.11、`docs/increments/2026-12-23-i1.md`)**: HUD 100 ノードがすべて変わるフレーム (121 パッチ) で wasm p99 0.096 ms (予算 0.2)、検証と適用 p99 0.017 ms (予算 0.1)。全行が同時に変わっても予算内なので、(5) の別シナリオ扱いは不要になった。大きな画面を 1 フレームで開く時間は 1 ノード約 6 µs で、840 ノードなら p50 5.4 ms / 最大 8.4 ms (フレーム deadline 20 ms の内)。これを 0.8 ms の予算に収めることは求めない (画面遷移の 1 フレームだけの費用)
 - **I2 の実測 (v0.12、`docs/increments/2026-12-23-i2.md`)**: HUD 100 ノードがすべて変わるフレームで、絶対配置 p99 0.037 ms、Scene p99 0.041 ms、アップロードと描画命令を合わせて p99 0.02 ms 未満、`beginFrame` から `draw` までの合計 p99 0.130 ms (文字・Yoga・入力はまだ無い)。描画命令は、CPU で描くドライバだと頂点の計算が混ざるので、命令を捨てるドライバ (`GALLIUM_NOOP=1 GALLIUM_THREAD=0`) で測る
 - **I3 の実測 (v0.13、`docs/increments/2026-12-23-i3.md`)**: HUD 100 ノードがすべて変わるフレーム (文字 40 個のうち 20 個は文字列、20 個は色) で、`beginFrame` から `draw` までの合計 p50 0.14 / p99 0.34 ms。p99 の内訳は wasm 0.16 / 適用 0.03 / レイアウト 0.10 / Scene 0.11 ms (命令を捨てるドライバ)。CPU で描くドライバと同じ CPU を取り合うと、レイアウト 0.17・Scene 0.18 ms は予算内に残るが、wasm は 0.29 ms で予算 0.2 を超える (I6 で実際のゲームと一緒に測って判断する)。初めて出る字の濃さの絵は 1 字 約 0.03 ms、整形は 1 字 約 0.1 µs
+- **I4 の実測 (v0.14、`docs/increments/2026-12-23-i4.md`)**: 100 ノードの HUD で、ポインタが毎フレーム別の要素へ移るときの合計 p99 0.05 ms (予算 0.2)、100 ノードすべての色が移り変わっている間の合計 p99 0.05 ms (予算 0.3)。どちらも wasm は 1 度も呼ばない。押して離すのを wasm が受けて字を書き換えるフレームは p99 0.07 ms
 - **文字の検査 (v0.13)**: 描画の 4 段に加えて、(1) 整形の答案 (別の版の HarfBuzz とフォントの表から作り、repo に置く)、(2) 描いた画素と、別の実装 (stb_truetype) が輪郭の面積どおりに塗ったものとの比較、の 2 つを行う
 
 ## 13. 机上決定事項
@@ -291,7 +319,8 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 - 旧 TrapRecovered は廃止 (v0.11)。UI の停止と復旧は公開 API の戻り値ではなく `onUiFault(error, restartsLeft)` で知らせ、`endFrame()` はそのフレームの失敗を返す。UI の中で捕まえた例外は `onReport` に届き、UI は動き続ける
 
 ### 15.3 trap復旧
-- Moduleは再利用、Store/Instanceは作り直す。trap 検出時は状態機械を Idle へ強制遷移し、未配信の出力バッファと入力イベントキューを破棄する (F2)。host 側の Id キー状態 (スクロール位置・フォーカス・ポインタキャプチャ・hover・進行中 transition) は明示的に破棄する (N2)
+- Moduleは再利用、Store/Instanceは作り直す。trap 検出時は状態機械を Idle へ強制遷移し、未配信の出力バッファを破棄する (F2)。v0.14: 溜まっていた入力は捨てず、UI が使わなかったものとしてゲームに返す (入力を失うと、ゲーム側でキーが押しっぱなしになる)
+- **作り直しをまたいで引き継ぐもの (N2/V7、v0.14)**: 安定キー (`key`) が一致する要素の、スクロール位置とフォーカスだけ。ポインタキャプチャ・押している操作・進行中の transition は破棄する。hover は新しい画面で選び直す。計画的な作り直し (`recycleUi()`) も同じ。新しい UI には、最初の画面が出た次のフレームで、今のフォーカスの場所とウィンドウが後ろにいることを知らせ直す
 - **復旧の数値と手順 (A8)**: 再起動は 60 秒の窓で最大 3 回、待ち 0 / 1 / 5 秒 (壁時計)。超えたら恒久フォールバック (host 内蔵の静的 Scene で「UI unavailable (code N)」を表示、wasm 非依存。内蔵フォントも OFL の最小フォントを同梱、W6。v0.13: 実装済み。N は §15.2 の番号で、無限ループなら 110)。init 時の trap も回数に数える。`onUiFault(SolfegeError, restartsLeft)` をゲームへ通知し、UI 不在中の入力は全てゲームへ素通し (consumed=false)。復旧後の初回フレームは full snapshot + 全 topic 再 push + 購読再確立
 - **エラー分類 (v0.10、round4 C4 + I0a 所見 3)**: host は呼び出し失敗を 4 つに分類する。(1) trap code あり = wasm trap (epoch の INTERRUPT / fuel の OUT_OF_FUEL / STACK_OVERFLOW / ARRAY_OUT_OF_BOUNDS / NULL_REFERENCE など)、(2) code なしの trap = Scala 例外 ("thrown Wasm exception")、(3) wasmtime_error = trap 以外の失敗 (GC ヒープ枯渇 "GC heap out of memory" はここに来る)、(4) host 側上限 (コールバック数・emit_event 数。host 関数が返した trap は error 側で届くことがあるため、host が自分でフラグを立てて判別する)。どれも復旧手順は同じ
 - **snapshot の保証 (A6)**: wasm は保持型ツリー (ノード表) を持ち、バインディングは表とパッチの両方を更新する。snapshot は表の走査で生成。staging が上限超過ならそのフレームを破棄して次 begin_frame に full 要求を立てる。snapshot 自体が上限を超えたら BridgeOverflow (致命、Faulted 扱い) で再要求しない
@@ -307,11 +336,11 @@ GPUI=3フェーズ/Sceneバッチング、egui=呼び出し形API、iced=Elmア�
 - パッチの順序不変条件: 親 Add → 子 Add → Set*、Remove は子孫ごと。同一フレーム内の (id, prop) は後勝ちで畳む。バインディングの寿命はノードの寿命に束縛する
 - リアクティブ層は自前最小コアが本線 (A9/B4、§3 と同じ)。Airstream 互換 API の最小サブセット (Var / Signal / EventStream / Observer / Owner / split) で書き、I0b はリンク可否の確認のみ
 - **ツリー差分との書き分け (F6)**: ノードの生成・破棄・親子関係の変更はツリー差分、既存ノードのプロパティ変更は細粒度バインディング。入れ替えは「破棄+生成」としてツリー差分側に倒す (§19 の記述もこちらに合わせる)
-- **スクロールの所有権 (F3)**: オフセットは host が所有し wasm は購読のみ、慣性も host 側で完結、wasm には確定オフセットのみ渡す。wasm→host に `SetScroll(id, x, y, animated)` を追加し (N5)、host→wasm の Scroll は絶対オフセットとする。ビューポート/コンテンツサイズは Layout イベントで購読ノードのみに通知
+- **スクロールの所有権 (F3)**: オフセットは host が所有し wasm は購読のみ、慣性も host 側で完結、wasm には確定オフセットのみ渡す。v0.14: 慣性は「行き先へ滑らかに追いつく動き」(§8) で、指を離した後も流れ続ける分は OS がタッチパッドの入力として送ってくるので足さない。wasm→host に `SetScroll(id, x, y, animated)` を追加し (N5)、host→wasm の Scroll は絶対オフセットとする。ビューポート/コンテンツサイズは Layout イベントで購読ノードのみに通知
 - バッチング: ~~「描画島」をツリー構築時に記録~~ → v0.12: Scene を作るときに重なりを調べ、さかのぼってまとめる (§6)。木の作り方や書く順序に規約を足さずに、同じ効果が得られる
 - アトラスVRAM: スプライトアトラスはLRUプール (最終使用フレーム番号管理、既定64MB)。v0.12: 画素は CPU 側に持ち続け、その画像が画面に出るフレームで GPU へ送る。上限を超えたら使っていないものから降ろし、今の画面が使うものは降ろさない。1 画面だけで上限を超えるときは、入らない画像を描かずに `GfxFailed` で知らせる。字形の板はこれと別枠で、最大 16 MiB (§7)
 - ゴールデン画像テスト (閾値以下で合格)、冪等性プロパティテスト
-- 公開API: `Launcher.start` で作り、`Solfege.beginFrame/topics/endFrame/draw/setAtlas/setFont/recycleUi/shutdown` (v0.12。`setFont` は v0.13)。`injectEvent` / `handleInput` / `takeConsumed` は I4。状態の受け渡しは `pushState` ではなく `topics.put(topic, 値)` (最新の値だけが残り、次の `endFrame` で届く)。sbtプラグイン `sbt-solfege` は v1.0 同時公開から外し、v1 は手動ビルド手順で足りる (N14)
+- 公開API: `Launcher.start` で作り、`Solfege.beginFrame/topics/endFrame/draw/setAtlas/setFont/recycleUi/shutdown` (v0.12。`setFont` は v0.13)。v0.14: 入力の `injectEvent` / `handleInput` / `takeConsumed` と、面の大きさを変える `resize`。状態の受け渡しは `pushState` ではなく `topics.put(topic, 値)` (最新の値だけが残り、次の `endFrame` で届く)。sbtプラグイン `sbt-solfege` は v1.0 同時公開から外し、v1 は手動ビルド手順で足りる (N14)
 - 自前リアクティブコア (I0b失敗時の本線, Q5/F9): Signal/Var/Observer/split に Owner (購読の寿命スコープ。ノード Remove で自動解除しリーク防止)、グリッチフリーな伝播順序 (ダイヤモンド依存で中間状態を見せない)、キー付き split (キーごとに子 Owner)、時間源として begin_frame の `dt` を Ticker で公開 (JSタイマー不可)、ユーザーコールバックの例外で伝播が壊れないこと、を要件に追加する
 - **自前コアの実測 (v0.9、round5 C6)**: グリッチフリー伝播は素朴実装で成立 (ダイヤモンドで中間状態 0 件)。ただし 1 ノードあたり約 1 µs (ジェネリクスと boxing) と文字列生成の GC 停止で HUD 100 ノード予算 0.2 ms を満たさない。数値特化の Var/Signal (Long/Double 専用、boxing なし)、書式化文字列のキャッシュ、配列なし UTF-8 emit を I1 の設計に含める
 - **循環参照の禁止 (v0.10、§15.3 A16)**: 自前コアは Signal→Observer と Observer→Signal の双方向参照を作りがちなので、依存グラフを「上流が下流を数値 Id で引く表」で持つ等で、オブジェクト参照の循環を作らない設計にする。I1 の受け入れ条件に循環 soak を含める
@@ -542,7 +571,7 @@ class `0x80` 以上は知らなければ読み飛ばす。それ以外の未知 
 | POINTER_ENTER | 4 | 入ったノード | xy (f32×2) | 同上 |
 | POINTER_LEAVE | 5 | 出たノード | xy (f32×2) | 同上 |
 | WHEEL | 6 | ヒットしたノード | 移動量 xy (論理ピクセル) | 位置 xy |
-| KEY_DOWN | 7 | フォーカス中のノード (無ければ 0) | `keycode \| repeat<<32` | mods |
+| KEY_DOWN | 7 | フォーカス中のノード (無ければ開いているモーダル。どちらも無ければ送らない) | `keycode \| repeat<<32` | mods |
 | KEY_UP | 8 | 同上 | keycode | mods |
 | CHAR | 9 | 同上 | codepoint | 0。**予約 (A20)。v1 の host は送らない** |
 | FOCUS | 10 | 得たノード | 理由 (FocusReason) | 0 |
@@ -806,7 +835,21 @@ topicのu32 enum化、consumedビット、setConfig、reentrancy禁止+状態機
 | 文字の検査 | 既知答案・別実装 (stb_truetype) との比較・ゴールデン画像 | §12 |
 | 長い文章の topic | `Utf8Text` のまま配ると wasm の GC の停止が出ない | §12, §16 |
 
-## 21. 未決一覧 (v0.13時点)
+### 20.13 I4 の結果の対応表 (v0.14反映)
+
+- 結果: `docs/increments/2026-12-23-i4.md`、実装: `solfege-game` の入力とアニメーション、`examples/i4/`。SPEC §11 の I4 行はすべて合格
+
+| 項目 | 内容 | 反映先 |
+|---|---|---|
+| 入力の渡し方 | `injectEvent` と `takeConsumed`、`handleInput`。止まった UI が処理しきれなかった入力も必ず返る | §5.3, §15.3 |
+| UI とゲームの分担 | どの入力を UI が使ったことにするか。押したのを受け取った側が、離したのも受け取る | §8 |
+| フォーカス | 示すものと示さないものを分ける。方向移動は正面を優先。モーダルの出入りで移して戻す | §8 |
+| スクロール | 行き先を先に進めて追いつく。作り直しをまたいで続く | §8, §15.3 |
+| キューの coalesce | 移動とホイールだけを、ボタンとキーの順序を保ったまま畳む | §8 |
+| ホスト側アニメーション | 状態の重ね方、動き始め、色の混ぜ方 | §6 |
+| KEY_DOWN の宛先 | フォーカスがなければモーダル。どちらもなければ送らない | §17.6 |
+
+## 21. 未決一覧 (v0.14時点)
 
 第3回精査 (v0.7対象) も完了 (返答: `docs/review/2026-12-13-claude-review-response-v0.7.md`、内部精査 round3: `docs/review/2026-12-13-vibe-review-round3.md`)。v0.8 で A1〜A20 と B決定を反映済み (§20.7)。v0.9 で第4回精査と第5回実測を反映 (§20.8)。残る未決:
 - **v0.9 で残る実測**: C8 (公証済み macOS での wasmtime 実行と entitlement、I0c)、C9 の GPU 実機 (Metal/D3D11/実 GPU の GL。round5 は Linux llvmpipe の CPU 側のみ)、C10 (正式な SDF 実装でのゴールデン、I3)、C13/C14 (実ゲームでのフレーム予算と Delivering の制約、I6)、Scala 3.11.0 公開後の境界モジュール撤去の確認
@@ -814,6 +857,7 @@ topicのu32 enum化、consumedビット、setConfig、reentrancy禁止+状態機
 - **v0.10 で残る実測**: I0a は Linux x86_64 のみ。Windows x86_64 / macOS arm64 での I0a と、埋め込み .cwasm の SHA-256 検証、入力キューの coalesce、文字列転送は I1 以降
 - **v0.11 (I1) で閉じたもの**: Windows x86_64 での実行、文字列転送、.cwasm の SHA-256 照合と fallback、数値特化コアの形、循環 soak の CI、`recycleUi()`。**残るもの**: 入力キューの coalesce (I4 の入力ルーティングと一緒に作る)、.cwasm の exe への埋め込み (I6)、C9/C10/C13/C14、C8 (v1.1)、Scala 3.11.0 公開後の境界モジュール撤去
 - **v0.13 (I3) で閉じたもの**: C10 (AA / SDF の境界は 32 px)、SDF 生成の方式 (専用スレッド)。**残るもの**: 実物の GPU での文字の見え方 (CPU で動くドライバでしか確かめていない)
+- **v0.14 (I4) で閉じたもの**: 入力キューの coalesce、`takeConsumed()`、transition の実装 (N13)。**残るもの**: 本物のウィンドウでの操作 (sokol_app の入力を `Input` に変えるところ。I6)、基本ウィジェット (I5)、.cwasm の exe への埋め込み (I6)
 - **v0.12 (I2) で残るもの**: C9 のうち実物の GPU での計測 (I2 は両 OS とも CPU で動くドライバ。ランナーの `--hardware` で実物を使える)、sRGB 形式のフレームバッファ、角丸のクリップと部分木単位の不透明度 (どちらも v2)
 - **B 群**: B1〜B6 すべて決定済み (docs/review/2026-12-13-b-items-decision.md)
 - **C 群**: C1〜C14。C1/C2/C4/C5/C12 は round4、C6/C11 と C9/C10 の一部は round5 で先行計測済み。残りは I0c (C8) → I2〜I6 で計測し `docs/increments/` へ
