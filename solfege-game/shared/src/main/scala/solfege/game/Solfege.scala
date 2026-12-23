@@ -1,5 +1,7 @@
 package solfege.game
 
+import scala.collection.mutable.ArrayBuffer
+
 import solfege.gfx.{AtlasPool, Gfx, ImageData, Scene}
 import solfege.host.*
 import solfege.ir.*
@@ -10,13 +12,15 @@ import solfege.text.{FontEngine, TextEngine, TextStyle}
   *
   * 1 フレームの流れ:
   * {{{
-  * ui.beginFrame(dtUs)       // 前のフレームからの時間 (マイクロ秒)
+  * ui.beginFrame(dtUs)       // 前のフレームからの時間 (マイクロ秒)。溜まった入力もここで処理する
+  * ui.takeConsumed()         // 溜まった入力の結果。UI が使わなかったものをゲームで使う
   * ui.topics.put(topic, ...) // ゲームの状態を渡す
   * ui.endFrame()             // UI の計算からアップロードまで。レンダーパスの外で呼ぶ
   * // sg_begin_pass、ゲームの描画
   * ui.draw(width, height)    // ゲームのレンダーパスの中で呼ぶ
   * // sg_end_pass、sg_commit
   * }}}
+  * 入力は、OS から届いたらいつでも `injectEvent` で渡す。フレームの中で結果がすぐ要るなら `handleInput` を使う。
   *
   * UI が止まっても例外は投げず、最後に描けた画面を出したまま作り直す (SPEC §15.3)。
   */
@@ -27,12 +31,20 @@ final class Solfege(
   private val pool  = AtlasPool(gfx, cfg.atlasBudgetMiB.toLong << 20)
   private var stale = true // 木は変わっていないが描き直しが要る
 
+  private val scroller    = Scroller(host.tree, layout.rects)
+  private val router      = InputRouter(host, layout.rects, scroller)
+  private val transitions = Transitions(host.tree)
+  private val queue       = InputQueue(cfg.limits.inputQueueCap)
+  private val handled     = ArrayBuffer.empty[Handled]
+  private var frameUs     = 0L    // このフレームの長さ
+  private var animating   = false // 前のフレームの終わりに、動いている途中のものがあった
+
   /** 直近に作った場面。 */
   val scene: Scene = Scene()
-  private val painter = Painter(host.tree, layout.rects, scene, Look.Plain, text)
+  private val painter = Painter(host.tree, layout.rects, scene, text, router, transitions)
 
   // ---- 計測用 (直近のフレーム) ----
-  /** レイアウトにかかった時間。文字の寸法を測る時間を含む。 */
+  /** レイアウトにかかった時間。文字の寸法を測る時間と、入力の対象を選び直す時間を含む。 */
   var layoutNs = 0L
   /** Scene を作るのにかかった時間。新しい字形の絵を描く時間を含む。 */
   var sceneNs = 0L
@@ -78,7 +90,60 @@ final class Solfege(
   /** 別のスレッドで作っている大きな文字の数。0 でない間は代わりの絵で描いていて、できしだい差し替わる。 */
   def lettersPending: Int = text.pending
 
-  def beginFrame(dtUs: Long): Result[SolfegeError, Unit] = host.beginFrame(dtUs)
+  /** フレームを始める。フレームの外で届いた入力をここで処理する (結果は `takeConsumed`)。
+    *
+    * UI が途中で止まっても成功する。残りの入力は、UI が使わなかったものとして返す。
+    */
+  def beginFrame(dtUs: Long): Result[SolfegeError, Unit] =
+    host.beginFrame(dtUs).map { _ =>
+      frameUs = math.max(0L, dtUs)
+      handled.clear()
+      router.begin(frameUs)
+      var e = queue.pop()
+      while e.nonEmpty do
+        e.foreach(x => handled += Handled(x, router.route(x)))
+        e = queue.pop()
+      val merged = queue.takeMerged()
+      if merged > 0 then host.event(Event.QueueOverflow(merged)): Unit
+    }
+
+  // ---- 入力 (SPEC §8) ----
+  /** 入力を 1 つ渡し、UI が使ったかをその場で返す。`beginFrame` と `endFrame` の間で呼ぶ。
+    *
+    * true ならゲームでは使わないこと。UI が止まっている間は false になる (UI が押したのを受け取っていたものを離したときだけ true)。
+    * この入力の処理で UI が止まったら、その理由を返す。false と同じに扱ってよい。
+    */
+  def handleInput(e: Input): Result[SolfegeError, Boolean] = host.phase match
+    case Phase.InFrame =>
+      val used = router.route(e)
+      router.failure.toLeft(used)
+    case Phase.Shutdown => Left(SolfegeError.Shutdown)
+    case p              => Left(SolfegeError.InvalidState("InFrame", p.toString))
+
+  /** 入力を 1 つ渡す。`init` の後ならいつ呼んでもよく、フレームの外で届いたものは次の `beginFrame` で処理する。
+    *
+    * 結果は、途中で UI が止まっても、必ず `takeConsumed` で返る。戻り値が false なら、溜める場所がなく受け取れなかったので、
+    * いまゲームで使ってよい。
+    */
+  def injectEvent(e: Input): Result[SolfegeError, Boolean] = host.phase match
+    case Phase.InFrame =>
+      handled += Handled(e, router.route(e))
+      Right(true)
+    case Phase.Idle | Phase.Delivering => Right(queue.push(e))
+    case Phase.Shutdown                => Left(SolfegeError.Shutdown)
+    case Phase.Uninit                  => Left(SolfegeError.InvalidState("Idle", Phase.Uninit.toString))
+
+  /** このフレームで処理した `injectEvent` の入力を、届いた順に取り出す。UI が使わなかったものはゲームで使ってよい。
+    *
+    * 取り出さないまま次の `beginFrame` になると消える。
+    */
+  def takeConsumed(): Vector[Handled] =
+    val r = handled.toVector
+    handled.clear()
+    r
+
+  /** UI を描く面の大きさ (論理ピクセル) を変える。次の `endFrame` から効く。 */
+  def resize(width: Int, height: Int): Result[SolfegeError, Unit] = host.resize(width, height)
 
   /** ゲームの状態を UI へ渡す。値は最新のものだけが残り、次の `endFrame` で届く。 */
   def topics: Topics = host.topics
@@ -92,26 +157,34 @@ final class Solfege(
     else
       val r = host.endFrame()
       val shown = present()
-      r.flatMap(info => shown.map(_ => info))
+      animating = transitions.moving || scroller.moving
+      // 動いている途中のもの、知らせていないこと、届いていない絵があれば、次のフレームも要る
+      val more = animating || router.hasNews || queue.length > 0 || text.pending > 0
+      r.flatMap(info => shown.map(_ => if more then info.copy(needsNextFrame = true) else info))
 
-  /** レイアウト → Scene → アップロード。 */
+  /** レイアウト → 入力の対象の選び直し → Scene → アップロード。 */
   private def present(): Result[SolfegeError, Unit] =
     val t0 = nowNs()
     val tree = host.tree
     if text.collect() then stale = true
     text.refresh(tree)
-    layout.run(tree, cfg.surfaceWidth.toFloat, cfg.surfaceHeight.toFloat) match
+    layout.run(tree, host.surfaceWidth.toFloat, host.surfaceHeight.toFloat) match
       case Left(e) => Left(SolfegeError.LayoutFailed(e))
       case Right(moved) =>
+        // 止まっていたものが動き出すフレームが長くても、動きの始めを飛ばさない
+        val step = if animating then frameUs else math.min(frameUs, Solfege.FirstStepUs)
+        val changed = moved || tree.dirtyCount > 0
+        router.settle(changed, step)
         val t1 = nowNs()
         layoutNs = t1 - t0
-        repainted = moved || stale || tree.dirtyCount > 0
+        val restyled = router.takeChanged()
+        repainted = changed || stale || restyled || transitions.moving
         val ready =
           if repainted then
             stale = false
             host.gaveUp match
               case Some(e) => unavailable(e)
-              case None    => painter.paint(cfg.surfaceWidth, cfg.surfaceHeight)
+              case None    => painter.paint(host.surfaceWidth, host.surfaceHeight, step)
             pool.prepare(scene).left.map(SolfegeError.GfxFailed(_)).flatMap { _ =>
               if text.missing == 0 then Right(())
               else Left(SolfegeError.LimitExceeded(s"1 画面に出せる字形の数 (${text.missing} 字を描けませんでした)"))
@@ -127,8 +200,9 @@ final class Solfege(
 
   /** UI を諦めた後に出す画面 (SPEC §15.3)。wasm にも登録したフォントにも頼らない。 */
   private def unavailable(e: SolfegeError): Unit =
-    scene.begin(cfg.surfaceWidth, cfg.surfaceHeight)
+    scene.begin(host.surfaceWidth, host.surfaceHeight)
     text.begin()
+    transitions.begin(0L)
     val label = Utf8Text.of(s"UI unavailable (code ${e.displayCode})")
     val size  = text.measure(label, Solfege.notice)
     val _     = scene.box(16f, 16f, size.x + 24f, size.y + 16f, 0x000000cc, 0xffffff66, 6f, 1f, 1f)
@@ -136,7 +210,7 @@ final class Solfege(
     scene.finish()
 
   /** 直近の画面を、今のレンダーパスの width × height (px) に描く。`endFrame` の後、`sg_commit` の前に呼ぶ。 */
-  def draw(width: Int = cfg.surfaceWidth, height: Int = cfg.surfaceHeight): Result[SolfegeError, Unit] =
+  def draw(width: Int = host.surfaceWidth, height: Int = host.surfaceHeight): Result[SolfegeError, Unit] =
     if host.phase == Phase.Shutdown then Left(SolfegeError.Shutdown)
     else
       val t0 = nowNs()
@@ -160,5 +234,7 @@ final class Solfege(
     }
 
 object Solfege:
+  /** 止まっていたアニメーションが動き出すフレームで進める時間の上限 (µs)。 */
+  private inline val FirstStepUs = 16_667L
   /** 内蔵フォント (ASCII だけ) で書くお知らせの文字。 */
   private val notice = TextStyle(font = FontEngine.Builtin, size = 16f)

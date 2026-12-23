@@ -19,7 +19,7 @@ object Verify:
     val stage  = Main.openStage(args, validate = true)
     val golden = Golden.of(args, "i3", stage.backend)
     Outline.run(stage, fonts)
-    noProblems(stage, "輪郭との比較")
+    stage.noProblems("輪郭との比較")
     val s = Screen(stage, Main.start(wasm, fonts))
     drawings(s, golden)
     idle(s)
@@ -28,14 +28,8 @@ object Verify:
     must(s.ui.shutdown(), "shutdown")
     churn(stage, fonts, texts)
     gaveUp(stage, wasm, fonts, golden)
-    noProblems(stage, "全体")
+    stage.noProblems("全体")
     stage.close()
-
-  private def noProblems(stage: Stage, what: String): Unit =
-    val n = stage.problems
-    Check(n == 0, s"$what: sokol の検査と GPU のエラーが 0 件")
-    if n != 0 then println(stage.log)
-    stage.clearLog()
 
   // ---- ゴールデン画像 ----
   private def drawings(s: Screen, golden: Golden): Unit =
@@ -54,7 +48,7 @@ object Verify:
       println(s"$name: ノード ${s.ui.host.tree.nodeCount}, 図形 ${s.ui.scene.count}, 描画命令 ${s.ui.drawCalls}")
       if name == "layout" then placement(im)
       golden(name, im)
-      noProblems(s.stage, name)
+      s.stage.noProblems(name)
 
   /** 背景と違う色の画素がある範囲 (左, 上, 右, 下)。右と下は含まない。なければ None。 */
   private def ink(im: ImageData, x0: Int, y0: Int, x1: Int, y1: Int, ground: Int = Stage.Background): Option[(Int, Int, Int, Int)] =
@@ -112,7 +106,7 @@ object Verify:
     val fine = s.stage.read()
     val d = Diff.of(rough, fine, 64)
     Check(d.pixels > 0 && d.ratio < 0.05, s"差し替えても、形は大きく変わらない (差 64 超: $d)")
-    noProblems(s.stage, "大きな字")
+    s.stage.noProblems("大きな字")
 
   // ---- フォントの入れ替え ----
   private def replace(s: Screen, fonts: Fonts): Unit =
@@ -136,7 +130,7 @@ object Verify:
     must(s.ui.setFont("noto", fonts.noto, weight = 400), "noto 400")
     s.settle()
     Check(Diff.of(before, s.stage.read(), 0).pixels == 0, "太さを戻すと、元と同じ絵になる")
-    noProblems(s.stage, "フォントの入れ替え")
+    s.stage.noProblems("フォントの入れ替え")
 
   // ---- 字形の板の入れ替え ----
   /** 板 16 枚に入りきらない種類の字を順に出し、入れ替えながら正しい絵が出るか。 */
@@ -184,7 +178,7 @@ object Verify:
     Check(worst.pixels == 0, s"入れ替えながら描いた絵は、新しく描き始めたものと同じ (差 ${Golden.Tolerance} まで許容: $worst)")
     Check(Diff.of(first, long.draw(0), 0).pixels == 0, "最初の画面に戻っても同じ絵になる")
     long.close()
-    noProblems(stage, "板の入れ替え")
+    stage.noProblems("板の入れ替え")
 
   // ---- UI を諦めた後 ----
   private def gaveUp(stage: Stage, wasm: Array[Byte], fonts: Fonts, golden: Golden): Unit =
@@ -199,7 +193,7 @@ object Verify:
     golden("stopped", stage.read())
     Check(s.frame()().isRight && !s.ui.repainted, "以後は同じ画面を出し続け、フレームは失敗しない")
     must(s.ui.shutdown(), "shutdown")
-    noProblems(stage, "諦めた後")
+    stage.noProblems("諦めた後")
 
 /** 検査に使う文章。 */
 final class Texts(fonts: Fonts):

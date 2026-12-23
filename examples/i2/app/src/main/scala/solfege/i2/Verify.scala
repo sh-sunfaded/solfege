@@ -25,14 +25,8 @@ object Verify:
     must(s.ui.shutdown(), "shutdown")
     random(stage)
     atlasChurn(stage)
-    noProblems(stage, "全体")
+    stage.noProblems("全体")
     stage.close()
-
-  private def noProblems(stage: Stage, what: String): Unit =
-    val n = stage.problems
-    Check(n == 0, s"$what: sokol の検査と GPU のエラーが 0 件")
-    if n != 0 then println(stage.log)
-    stage.clearLog()
 
   private def png(): Unit =
     section("PNG の読み込み")
@@ -59,7 +53,7 @@ object Verify:
       println(s"$name: ノード ${s.ui.host.tree.nodeCount}, 図形 ${s.ui.scene.count}, 描画命令 ${s.ui.drawCalls}")
       Smoke(name, im)
       golden(name, im)
-      noProblems(stage, name)
+      stage.noProblems(name)
 
   private def idle(s: Screen): Unit =
     section("変化のないフレーム")
@@ -73,10 +67,10 @@ object Verify:
     s.stage.pass()(must(s.ui.draw(320, 240), "draw"))
     s.stage.commit()
     val half = s.stage.read()
-    def at(im: ImageData, x: Int, y: Int) = Smoke.rgb(im, x, y)
-    val same = (for y <- 20 until 220 by 20; x <- 20 until 300 by 20 yield Smoke.near(at(half, x, y), at(before, x * 2, y * 2), 40)).count(identity)
+    def at(im: ImageData, x: Int, y: Int) = Pixel.at(im, x, y)
+    val same = (for y <- 20 until 220 by 20; x <- 20 until 300 by 20 yield Pixel.near(at(half, x, y), at(before, x * 2, y * 2), 40)).count(identity)
     Check(same >= 140 * 9 / 10, s"半分の大きさのパスにも描ける ($same / 140 点が一致)")
-    Check(at(half, 600, 440) == Smoke.background, "パスの外側には描かない")
+    Check(at(half, 600, 440) == Pixel.background, "パスの外側には描かない")
 
   private def survives(s: Screen): Unit =
     section("UI が止まっても画面は消えない (SPEC §15.3)")
@@ -91,7 +85,7 @@ object Verify:
     var tries = 0
     while tries < 5 && s.frame()().isLeft do tries += 1
     Check(tries < 5 && Diff.of(before, s.stage.read(), 0).pixels == 0, "作り直した UI が同じ画面を描く")
-    noProblems(s.stage, "復旧")
+    s.stage.noProblems("復旧")
 
   private def misuse(stage: Stage, ui: Solfege): Unit =
     section("呼ぶ順序の誤り")
@@ -115,7 +109,7 @@ object Verify:
     Check(ui.endFrame().isRight, "次のフレームからは元どおり")
     stage.pass()(must(ui.draw(), "draw"))
     stage.commit()
-    noProblems(stage, "順序の誤り")
+    stage.noProblems("順序の誤り")
 
   // ---- 参照実装との比較 ----
   private def random(stage: Stage): Unit =
@@ -136,7 +130,7 @@ object Verify:
     println(s"バッチは平均 ${batches / 20}")
     Check(worst.ratio <= 0.0005, s"どの場面も参照実装と一致 (成分の差 3 まで許容。いちばん悪い場面: $worst)")
     gfx.close()
-    noProblems(stage, "でたらめな場面")
+    stage.noProblems("でたらめな場面")
 
   /** 上限より多い画像を順に使い、入れ替えながら正しい絵が出るか。 */
   private def atlasChurn(stage: Stage): Unit =
@@ -160,23 +154,14 @@ object Verify:
       stage.pass()(Check.quiet(gfx.draw(scene, stage.width, stage.height).isRight, s"フレーム $f を描く"))
       stage.commit()
       val im = stage.read()
-      for (a, k) <- show.zipWithIndex if Smoke.rgb(im, k * 100 + 45, 45) != colors(a) do bad += 1
+      for (a, k) <- show.zipWithIndex if Pixel.at(im, k * 100 + 45, 45) != colors(a) do bad += 1
     Check(bad == 0 && peak <= (1L << 20), s"64 フレームとも正しい画像が出て、上限を超えない (最大 $peak バイト)")
     gfx.close()
-    noProblems(stage, "画像の入れ替え")
+    stage.noProblems("画像の入れ替え")
 
 /** 位置ごとの色の期待値。UI のコード (examples/i2/ui) の数字から決まるもの。 */
 object Smoke:
-  val background: Int = Stage.Background >>> 8
-
-  def rgb(im: ImageData, x: Int, y: Int): Int =
-    val i = (y * im.width + x) * 4
-    (im.rgba(i) & 0xff) << 16 | (im.rgba(i + 1) & 0xff) << 8 | (im.rgba(i + 2) & 0xff)
-  def near(a: Int, b: Int, tolerance: Int): Boolean =
-    (0 until 3).forall(k => math.abs(((a >> (k * 8)) & 0xff) - ((b >> (k * 8)) & 0xff)) <= tolerance)
-  /** 不透明度 a で over を under に重ねた色。 */
-  private def mix(over: Int, under: Int, a: Double): Int =
-    (0 until 3).map(k => math.round(((over >> (k * 8)) & 0xff) * a + ((under >> (k * 8)) & 0xff) * (1 - a)).toInt << (k * 8)).sum
+  import Pixel.{background, mix, near}
 
   private val Red    = 0xe04040
   private val Green  = 0x40c060
@@ -230,6 +215,6 @@ object Smoke:
   )
 
   def apply(name: String, im: ImageData): Unit =
-    val bad = expected.getOrElse(name, Nil).filterNot((x, y, c, _) => near(rgb(im, x, y), c, 2))
+    val bad = expected.getOrElse(name, Nil).filterNot((x, y, c, _) => near(Pixel.at(im, x, y), c, 2))
     Check(bad.isEmpty, s"$name: ピクセルスモーク ${expected.getOrElse(name, Nil).size} 点")
-    bad.foreach((x, y, c, what) => println(f"    ($x%d, $y%d) $what: 期待 $c%06x、実際 ${rgb(im, x, y)}%06x"))
+    bad.foreach((x, y, c, what) => println(f"    ($x%d, $y%d) $what: 期待 $c%06x、実際 ${Pixel.at(im, x, y)}%06x"))

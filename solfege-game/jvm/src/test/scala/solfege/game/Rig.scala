@@ -51,6 +51,15 @@ final class Rig(module: UiModule, val cfg: HostConfig = HostConfig(surfaceWidth 
     assertEquals(ui.draw(), Right(()))
     r
 
+  /** 入力を渡し、UI が使ったかを返す。`frame` の中で使う。 */
+  def send(e: Input): Boolean = ui.handleInput(e).fold(e => fail(e.message), identity)
+  /** 入力をまとめて渡して 1 フレーム進める。戻り値は、それぞれを UI が使ったか。 */
+  def play(es: Input*): List[Boolean] =
+    var used = List.empty[Boolean]
+    val r = frame() { used = es.map(send).toList }
+    assert(r.isRight, r.toString)
+    used
+
   /** 種類 kind の図形の番号。 */
   private def shapes(kind: Int): Vector[Int] =
     val t = ui.scene.batches

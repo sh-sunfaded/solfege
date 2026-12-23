@@ -3,6 +3,7 @@ package solfege.stage
 import scala.scalanative.unsafe.*
 
 import solfege.gfx.{ImageData, Images}
+import solfege.kit.Check
 
 @extern
 private object StageShim:
@@ -46,10 +47,12 @@ final class Stage private (val width: Int, val height: Int):
     if stage_read(px.at(0)) != 0 then throw IllegalStateException("描画先を読み返せません")
     ImageData(width, height, px)
 
-  /** これまでに出た警告とエラーの数 (sokol の検査と GL)。 */
-  def problems: Int = stage_problems()
-  def log: String = fromCString(stage_log())
-  def clearLog(): Unit = stage_log_clear()
+  /** 前に確かめてから、警告とエラー (sokol の検査と GPU) が出ていないこと。 */
+  def noProblems(what: String): Unit =
+    val n = stage_problems()
+    Check(n == 0, s"$what: sokol の検査と GPU のエラーが 0 件")
+    if n != 0 then println(fromCString(stage_log()))
+    stage_log_clear()
   def close(): Unit = stage_close()
 
 object Stage:
