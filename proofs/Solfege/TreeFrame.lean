@@ -142,12 +142,6 @@ theorem clearDirty_ok (h : Rest lim t) : Rest lim t.clearDirty :=
   let i := h.inv
   ⟨⟨i.shape, i.low, i.high, i.count, i.nodes, i.text, i.bytes, i.gens, i.old, i.oldSize, i.keys, i.seen⟩, h.idle, h.old⟩
 
-/-- host がスクロール位置を書く (`Scroller`)。いない要素なら何もしない。 -/
-def scrollTo (t : Tree) (id : UInt64) (x y : UInt32) : Option Tree :=
-  match find t.nodes id with
-  | none => some t
-  | some n => t.swap (ix id) { n with data := { n.data with scrollX := x, scrollY := y } }
-
 theorem scrollTo_ok (h : Rest lim t) (id : UInt64) (x y : UInt32) : ∃ t', t.scrollTo id x y = some t' ∧ Rest lim t' := by
   unfold scrollTo
   cases e : find t.nodes id with
@@ -158,24 +152,6 @@ theorem scrollTo_ok (h : Rest lim t) (id : UInt64) (x y : UInt32) : ∃ t', t.sc
     obtain ⟨ns, e1, _, e2⟩ := swap_ok h.inv hn (n' := { n with data := { n.data with scrollX := x, scrollY := y } }) ⟨rfl, rfl, rfl, rfl, rfl⟩
       ⟨d.size, d.good, d.over, d.mask, d.trans⟩
     exact ⟨_, e1, (e2 t.textBytes rfl h.inv.bytes).inv, h.idle, h.old⟩
-
-/-- 根 `l` の子を、後ろから 1 つずつ外す (`clear` の中の繰り返し)。`f` 回で終わらなければ `none`。 -/
-def clearRoot (lim : Limits) (l : Nat) : Nat → Tree → Option Tree
-  | 0, _ => none
-  | f + 1, t => do
-    let r ← t.nodes.get l
-    match r.kids.getLast? with
-    | none => some t
-    | some c => do
-      let t ← t.detach lim c
-      clearRoot lim l f t
-
-/-- `RetainedTree.clear` -/
-def clear (lim : Limits) (t : Tree) : Option Tree := do
-  let t ← clearRoot lim 0 (lim.maxNodes + 1) t
-  let t ← clearRoot lim 1 (lim.maxNodes + 1) t
-  let t ← clearRoot lim 2 (lim.maxNodes + 1) t
-  some { t with requests := 0, needSnapshot := true }
 
 theorem clearRoot_ok {l : Nat} (hl : l < 3) (f : Nat) {t : Tree} (h : Rest lim t) (hf : t.count < f) :
     ∃ t', clearRoot lim l f t = some t' ∧ Rest lim t' := by
