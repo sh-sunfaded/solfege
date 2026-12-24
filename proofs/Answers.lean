@@ -2,11 +2,12 @@ import Answers.Tree
 import Answers.Small
 import Answers.Emit
 import Answers.Glyphs
+import Answers.Scene
 /-!
 使い方 (`proofs/` で):
 
 * `lake exe answers` … 答え (`proofs/expected/*.txt`) を書き直す
-* `lake exe answers tree <種>`・`glyphs <種>` … 1 つの種について、フレームごとの詳しい様子を出す
+* `lake exe answers tree <種>`・`glyphs <種>`・`scene <種>` … 1 つの種について、フレームごとの詳しい様子を出す
 -/
 open Solfege Solfege.Answers
 
@@ -31,7 +32,7 @@ def small : IO Unit := do
   let values ← each 260 fun p => do
     let (n, h) := valueRun p
     return s!"value {p} {n} {hex h}"
-  let utf8 := utf8Run.toArray.map fun (k, n, h) => s!"utf8 {k} {n} {hex h}"
+  let utf8 := (utf8Run ()).toArray.map fun (k, n, h) => s!"utf8 {k} {n} {hex h}"
   let maps ← each 40 fun seed => do
     let (n, h) ← mapRun seed
     return s!"map {seed} {n} {hex h}"
@@ -53,13 +54,27 @@ def glyphs : IO Unit := do
   write "glyphs" "忘れてもよいものの表 (種・見つかった数・要約)、字形の絵の置き場 (種・板の数・空にした回数・置いた絵・空白・置けない・手間切れ・要約)"
     (caches ++ stores)
 
+def scene : IO Unit := do
+  let out ← each 80 fun seed => do
+    let r ← Shapes.sceneRun seed fun _ => pure ()
+    return s!"{seed} {r.seen.1} {r.seen.2.1} {r.seen.2.2} {hex r.hash}"
+  write "scene" "描く図形の組み立て: 種・図形の数・描画命令の数・打ち切った画面の数・要約" out
+
 def main (args : List String) : IO UInt32 := do
   match args with
-  | [] => tree; small; emit; glyphs; return 0
+  | [] =>
+    for (name, f) in [("tree", tree), ("small", small), ("emit", emit), ("glyphs", glyphs), ("scene", scene)] do
+      let start ← IO.monoMsNow
+      f
+      IO.println s!"{name}: {(← IO.monoMsNow) - start} ms"
+    return 0
   | ["tree", seed] =>
     let _ ← treeRun seed.toNat! IO.println
     return 0
   | ["glyphs", seed] =>
     let _ ← glyphRun seed.toNat! IO.println
     return 0
-  | _ => IO.eprintln "使い方: answers [tree <種> | glyphs <種>]"; return 2
+  | ["scene", seed] =>
+    let _ ← Shapes.sceneRun seed.toNat! IO.println
+    return 0
+  | _ => IO.eprintln "使い方: answers [tree <種> | glyphs <種> | scene <種>]"; return 2
