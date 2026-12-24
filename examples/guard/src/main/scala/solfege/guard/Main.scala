@@ -133,7 +133,7 @@ final class Bout(attack: Attack, font: Array[Byte]):
       case None =>
         while !built && faults.isEmpty do frame(): Unit
         var n = 0
-        val until = Clock.nowNs() + 4_000_000_000L
+        val until = Clock.nowNs() + attack.seconds * 1_000_000_000L
         while n < frames && (n < 4 || Clock.nowNs() < until) do
           times.add(frame())
           n += 1
@@ -143,7 +143,7 @@ final class Bout(attack: Attack, font: Array[Byte]):
     println(s"  手間: 木 $tree、レイアウト $place、文字 ${ui.host.tree.textLength} バイト  メモリ ${start / 1024} → いちばん多いとき ${memory / 1024} MiB")
     Check.quiet(ui.host.tree.checkInvariants().isEmpty, s"${attack.name}: ${ui.host.tree.checkInvariants()}")
     Check(worst.all < Hang, f"${attack.name}: 1 フレームは必ず終わる (最大 ${worst.all / 1e6}%.1f ms)")
-    Check(memory - start < Memory, s"${attack.name}: メモリを使い切らない (増えた量 ${math.max(0L, memory - start) / 1024} MiB)")
+    Check(memory - start < attack.memory * 1024L, s"${attack.name}: メモリを使い切らない (増えた量 ${math.max(0L, memory - start) / 1024} MiB)")
     must(ui.shutdown(), "shutdown")
 
   /** UI の停止を知らされたゲームが、その場で (`onUiFault` の中から) 片付けようとする。
@@ -174,5 +174,3 @@ private final case class Cost(all: Long, input: Long, apply: Long, layout: Long,
 private object Bout:
   /** 止まったのと同じとみなす時間。 */
   inline val Hang = 2_000_000_000L
-  /** 1 つの UI のために host が使ってよいメモリ (KiB)。wasm の側の上限 (`HostConfig.memoryLimitMiB`) とは別。 */
-  inline val Memory = 256L * 1024

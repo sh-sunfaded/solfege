@@ -210,6 +210,39 @@ class RetainedTreeTest extends munit.ScalaCheckSuite:
     assertEquals(t.checkInvariants(), Nil)
   }
 
+  test("抜けた子の後ろは、長い並びでも 1 つずつ詰まる (分けて写す境目の前後)") {
+    for
+      n  <- Vector(1, 2, 127, 128, 129, 130, 256, 257, 258, 1000)
+      at <- Vector(0, 1, 127, 128, 129, n - 129, n - 128, n - 2, n - 1).distinct if at >= 0 && at < n
+    do
+      val t = wide(n, Limits())
+      def kids = (0 until t.find(id(3)).childCount).map(i => t.find(id(3)).child(i).index - 5).toVector
+      assertEquals(run(t, 3, Patch.Remove(id(5 + at))), 0)
+      assertEquals(kids, (0 until n).toVector.patch(at, Nil, 1), s"$n 個から $at 番目を抜く")
+      assertEquals(t.checkInvariants(), Nil)
+  }
+
+  test("子を次々に渡し歩いても、子の抜けた要素に大きな配列は残らない") {
+    val boxes = 40
+    val n     = 257
+    val t     = fresh()
+    val build = Vector.tabulate(boxes)(i => Patch.Add(id(3 + i), base, i, NodeKind.Box)) ++ Vector.tabulate(n)(i => Patch.Add(id(100 + i), id(3), i, NodeKind.Box))
+    assertEquals(run(t, 2, build*), 0)
+    def room = (0 until boxes).map(i => t.find(id(3 + i)).kids.length).sum
+    for b <- 1 until boxes do
+      // 抜く順も、入れる順も変える
+      val order = scala.util.Random(b).shuffle((0 until n).toVector)
+      assertEquals(run(t, 2 + b, order.zipWithIndex.map((k, i) => Patch.Move(id(100 + k), id(3 + b), if b % 2 == 0 then 0 else i))*), 0)
+      assertEquals(t.checkInvariants(), Nil)
+      assert(room <= 4 * n + 4 * boxes, s"$b 番目まで渡したところで $room")
+    // 境目で出し入れを繰り返しても、作り直してばかりにはならない
+    val box = t.find(id(3 + boxes - 1))
+    val (full, last) = (box.kids, id(100 + n - 1))
+    for f <- 0 until 20 do
+      assertEquals(run(t, 100 + f, Patch.Move(last, id(3), 0), Patch.Move(last, box.id, 0)), 0)
+      assert(box.kids eq full)
+  }
+
   test("上限: 1 か所に集まる安定キー") {
     val n = 1000
     // 表に入れるのは mix(mix(層) ^ mix(キー)) で、その置き場所も mix で決まる。mix は全単射なので、下の桁がそろうキーを逆算できる

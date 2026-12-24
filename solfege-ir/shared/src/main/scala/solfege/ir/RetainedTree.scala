@@ -80,14 +80,28 @@ final class TreeNode private[ir] (val id: Id, val kind: Int):
     nKids += 1
 
   private[ir] def removeKid(at: Int): Unit =
-    System.arraycopy(kids, at + 1, kids, at, nKids - at - 1)
     nKids -= 1
+    var i = at
+    while i < nKids do
+      val n = math.min(TreeNode.ShiftStep, nKids - i)
+      System.arraycopy(kids, i + 1, kids, i, n)
+      i += n
     kids(nKids) = this // 参照を残さない (自分自身で埋める)
+    // 縮めないと、子を次々に別の要素へ渡し歩かれたとき、子のいなくなった要素が、どれも大きな配列を抱えたまま残る。
+    // 半分にするのは 4 分の 1 まで減ったとき。境目で行き来されても、伸び縮みの手間は 1 回あたり一定に収まる
+    if kids.length > 4 && nKids <= kids.length / 4 then kids = java.util.Arrays.copyOf(kids, kids.length / 2)
 
 object TreeNode:
   private[ir] val noKids: Array[TreeNode] = Array.empty
   private[ir] val noLongs: Array[Long]    = new Array[Long](0)
   private[ir] val noInts: Array[Int]      = new Array[Int](0)
+
+  /** 手前へ 1 つずらすとき、1 度に写す数 (1 KiB)。
+    *
+    * C のライブラリは、長いコピー (glibc では 2 KiB くらいから) に `rep movsb` を使うことがある。ところが、写す先が元のすぐ手前にあると、
+    * この命令は 10 倍以上遅い。CPU によっては避けてくれないので、使われない長さに分ける。
+    */
+  private inline val ShiftStep = 128
 
   // dirty の分類 (PropTable の group に構造を足したもの)
   inline val DirtyLayout      = 1
@@ -664,6 +678,10 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
         if c.parentRef ne n then errs += s"${c.id.show}: parent mismatch"
         seen += 1
         walk(c, depth + 1)
+        i += 1
+      if n.kids.length > 4 * n.nKids + 4 then errs += s"${n.id.show}: room for ${n.kids.length} children, has ${n.nKids}"
+      while i < n.kids.length do
+        if n.kids(i) ne n then errs += s"${n.id.show}: still holds ${n.kids(i).id.show}"
         i += 1
     Layer.values.foreach(l => walk(nodes(l.code), 0))
     if seen != count then errs += s"count $count != reachable $seen"

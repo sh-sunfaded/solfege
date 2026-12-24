@@ -27,6 +27,10 @@ abstract class Attack(val name: String):
   def input(n: Int): Seq[Input] = Nil
   /** 画面ができてから続けるフレームの数。 */
   def frames: Int = 12
+  /** 続けるのは、長くてもこの秒数まで。 */
+  def seconds: Int = 4
+  /** この UI のために host が使ってよいメモリ (MiB)。wasm の側の上限 (`HostConfig.memoryLimitMiB`) とは別。 */
+  def memory: Int = 256
   /** 1 フレームおきに出力をあふれさせ、画面全体を送り直す。そのときは `build` だけを使う。 */
   def resend: Boolean = false
   def limits: Limits = Limits()
