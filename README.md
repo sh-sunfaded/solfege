@@ -9,7 +9,7 @@ Scala Native 製のゲームに、WebView を使わず Scala 3 だけで UI を�
 
 仕様の正本は [SPEC.md](SPEC.md)、進み具合は [docs/stages.md](docs/stages.md)、increment ごとの結果は [docs/increments/](docs/increments/) にあります。
 
-> v1 の範囲 (I1〜I6) はひととおり動きます。小さなアクションゲームにつないだ見本が [examples/i6](examples/i6/) にあります。実物の GPU での計測はまだで、性能の目標に届いていない項目があります ([I6 の記録](docs/increments/2026-12-23-i6.md))。
+> v1 の範囲 (I1〜I6) はひととおり動きます。小さなアクションゲームにつないだ見本が [examples/i6](examples/i6/) に、スナップショット版を外のプロジェクトとして使った札のゲームが [examples/fuda](examples/fuda/) にあります。実物の GPU での計測はまだで、性能の目標に届いていない項目があります ([I6 の記録](docs/increments/2026-12-23-i6.md))。
 
 ## UI の書き方
 
@@ -165,7 +165,7 @@ CI は同じ検査を Linux x64 と Windows x64 で回します (証明は Linux
 | `solfege-text/` | 文字: 整形 (HarfBuzz)、行分割と禁則、字形の絵 (FreeType) |
 | `solfege-game/` | ゲームに組み込む入口 (`Launcher` と `Solfege`)。上の 4 つを束ね、入力の振り分け・スクロール・アニメーションを受け持つ |
 | `solfege-precompile/` | UI の wasm を、実行ファイルに入れる形にするビルド用の道具 |
-| `examples/` | increment ごとの検査とサンプル。`examples/i6/` は見本のゲーム、`examples/guard/` は悪意のある UI の役、`examples/i0a/` は最初の実証の記録 |
+| `examples/` | increment ごとの検査とサンプル。`examples/i6/` は見本のゲーム、`examples/fuda/` はスナップショット版を使う独立したゲーム、`examples/guard/` は悪意のある UI の役、`examples/i0a/` は最初の実証の記録 |
 | `proofs/` | 守りの証明 (Lean 4) と、実装との突き合わせ |
 
 ## 制限 (v1)

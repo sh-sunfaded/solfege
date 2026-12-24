@@ -160,3 +160,40 @@ jobs:
           name: logs-${{ matrix.os }}
           path: out/
           retention-days: 14
+
+  # ほかの検査とは独立している。Solfege をこの機械に入れ (publishLocal)、外のプロジェクトとして使う
+  sample:
+    name: 見本のゲーム「祓い札」 ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x64, os: ubuntu-24.04 }
+          - { name: Windows x64, os: windows-2025 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: sbt
+      - uses: sbt/setup-sbt@2d98761b02a153b0c275caec4789da651da234dd # v1.6.1
+      - name: ネイティブの道具 (Linux)
+        if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends
+          clang libgc-dev libgl-dev libegl-dev libgl1-mesa-dri libx11-dev libxi-dev libxcursor-dev libglx-mesa0 xvfb
+      - name: ネイティブの道具 (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          vcpkg install bdwgc --triplet x64-windows-static-md
+          echo "SOLFEGE_GC_HOME=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/installed/x64-windows-static-md" >> "$GITHUB_ENV"
+      - name: Solfege を入れて、ゲームを作る
+        run: examples/fuda/setup.sh
+      - name: 自動で 1 つの旅を通す
+        run: examples/fuda/check.sh
