@@ -70,6 +70,13 @@ object Attacks:
       )
       override def refused = Some("レイアウトの手間")
     ,
+    new Attack("文字を書き換えながら、終わらない計算をさせる"):
+      def build(p: Pen) = pages(p, 1, 16f)(_ => "はじめ")
+      override def each(p: Pen, n: Int) = one(p.write(0, "次の文字")) ++ many(40)(i =>
+        Iterator(p.add(i + 1, if i == 0 then p.base else p.id(i), if i == 0 then 1 else 0), p.set(i + 1, Props.FlexDirection, FlexDirection.Row), p.set(i + 1, Props.MarginLeft, Dim.percent(33f)))
+      )
+      override def refused = Some("レイアウトの手間")
+    ,
     new Attack("折り返す箱に文字を詰めて、幅を変え続ける"):
       def build(p: Pen) = one(p.add(0, p.base, 0)) ++ Iterator(p.set(0, Props.FlexDirection, FlexDirection.Row), p.set(0, Props.FlexWrap, Wrap.Wrap)) ++
         many(Nodes - 1)(i => Iterator(p.add(i + 1, p.id(0), i, NodeKind.Text), p.write(i + 1, s"文字 $i")))

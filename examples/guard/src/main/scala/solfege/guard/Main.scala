@@ -26,6 +26,7 @@ object Main:
       case (a, i) if i % args.int("parts", 1) == part && (args.positional.isEmpty || args.positional.exists(a.name.contains(_))) => a
     }
     some.foreach(a => Bout(a, font).run(args.int("frames", 12)))
+    some.filter(_.refused.nonEmpty).foreach(a => Bout(a, font).leave())
     Check.finish()
 
 /** 受け取ったことにするだけの GPU。 */
@@ -51,7 +52,7 @@ final class Bout(attack: Attack, font: Array[Byte]):
   private val one   = PatchBuffer()
   private var turns = 0 // 画面ができてから動かした回数
   private var built = false
-  private val rogue = Rogue { t =>
+  private val rogue = Rogue() { t =>
     val p = Pen(t.gen)
     t.bits = Abi.EndFrameBit.WantsNextFrame
     if t.full && attack.resend then
@@ -140,6 +141,26 @@ final class Bout(attack: Attack, font: Array[Byte]):
     Check.quiet(ui.host.tree.checkInvariants().isEmpty, s"${attack.name}: ${ui.host.tree.checkInvariants()}")
     Check(worst.all < Hang, f"${attack.name}: 1 フレームは必ず終わる (最大 ${worst.all / 1e6}%.1f ms)")
     Check(memory - start < Memory, s"${attack.name}: メモリを使い切らない (増えた量 ${math.max(0L, memory - start) / 1024} MiB)")
+    must(ui.shutdown(), "shutdown")
+
+  /** UI の停止を知らされたゲームが、その場で (`onUiFault` の中から) 片付けようとする。
+    *
+    * 知らせは、host が画面を作っている途中にも届く。そこで片付けると、続きの処理が、解放したものを使ってしまう。
+    * 断られて、フレームの後で片付けられるのが正しい。
+    */
+  def leave(): Unit =
+    var tries = Vector.empty[Result[SolfegeError, Unit]]
+    ui.host.onUiFault = (e, _) =>
+      faults :+= e
+      tries :+= ui.shutdown()
+    var n = 0
+    while ui.host.health != UiHealth.Stopped && n < 1_000 do
+      frame(): Unit
+      skip += 1_000_000_000L
+      n += 1
+    val refused = tries.count { case Left(_: SolfegeError.InvalidState) => true; case _ => false }
+    Check(ui.host.health == UiHealth.Stopped && refused == tries.length && refused > 0,
+      s"${attack.name}: 停止の知らせの中からは片付けられない (${tries.length} 回のうち $refused 回を断った)")
     must(ui.shutdown(), "shutdown")
 
 /** 1 フレームにかかった時間の内訳。 */

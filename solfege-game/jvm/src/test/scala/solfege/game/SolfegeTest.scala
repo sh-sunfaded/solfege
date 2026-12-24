@@ -30,6 +30,30 @@ class SolfegeTest extends FunSuite:
     ))
   }
 
+  test("停止の知らせの中から片付けようとしても断られ、画面は最後まで作られる。フレームの後なら片付けられる") {
+    val r = Rig.of(text("こんにちは"))
+    assert(r.frame()().isRight)
+    var tries = Vector.empty[Result[SolfegeError, Unit]]
+    var codes = Vector.empty[Int]
+    r.ui.host.onUiFault = (e, _) =>
+      tries :+= r.ui.shutdown()
+      if r.ui.host.gaveUp.nonEmpty then codes :+= e.displayCode
+    // 画面を作っている途中 (レイアウト) で、host が UI を止める
+    r.layout.tired = true
+    for _ <- 0 until 8 do
+      r.frame(10_000)(): Unit // 文字を描いて GPU へ送るところまで進む
+      assert(!r.gpu.calls.contains("close"))
+      r.layout.tired = r.ui.host.gaveUp.isEmpty
+    assertEquals(tries.length, 4)
+    assert(tries.forall { case Left(_: SolfegeError.InvalidState) => true; case _ => false }, tries)
+    assertEquals(codes.length, 1)
+    assert(r.letters.nonEmpty) // 「UI unavailable」
+    assertEquals(r.ui.shutdown(), Right(()))
+    assertEquals(r.gpu.calls.count(_ == "close"), 1)
+    assertEquals(r.ui.draw(), Left(SolfegeError.Shutdown))
+    assertEquals(r.ui.endFrame(), Left(SolfegeError.Shutdown))
+  }
+
   test("Popup と Tooltip は、宣言した場所によらず上に描く") {
     val r = Rig.of(box(
       layer(Layer.Tooltip)(box(at(0, 0, 10, 10), backgroundColor := Color.rgb(0x000003))),
