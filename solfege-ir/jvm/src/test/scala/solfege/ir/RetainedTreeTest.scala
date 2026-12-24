@@ -239,23 +239,37 @@ class RetainedTreeTest extends munit.ScalaCheckSuite:
   }
 
 class LongMapTest extends munit.ScalaCheckSuite:
-  property("標準の Map と同じ振る舞い") {
-    val op = for { k <- Gen.choose(-20L, 20L); v <- Gen.choose(0, 1000); r <- Gen.choose(0, 3) } yield (k, v, r)
-    forAll(Gen.listOf(op)) { ops =>
-      val m = LongMap(4)
-      var want = Map.empty[Long, Int]
-      ops.foreach { (k, v, r) =>
-        if r == 0 then
-          m.remove(k)
-          want -= k
-        else
-          m.put(k, v)
-          want += k -> v
-        assertEquals(m.size, want.size)
-        (-20L to 20L).foreach(x => assertEquals(m.get(x), want.getOrElse(x, -1)))
-      }
-      m.clear()
-      assertEquals(m.size, 0)
-      assertEquals(m.get(1L), -1)
+  property("標準の Map と同じ振る舞い。先に入れたものが残る") {
+    val op = Gen.zip(Gen.choose(-20L, 20L), Gen.choose(0, 1000))
+    forAll(Gen.listOf(op), Gen.listOf(op)) { (first, second) =>
+      val m = LongMap()
+      for ops <- List(first, second) do
+        m.reset(ops.length)
+        var want = Map.empty[Long, Int]
+        ops.foreach { (k, v) =>
+          m.add(k, v)
+          if !want.contains(k) then want += k -> v
+          assertEquals(m.size, want.size)
+          (-20L to 20L).foreach(x => assertEquals(m.get(x), want.getOrElse(x, -1)))
+        }
     }
+  }
+
+  test("同じ場所に集まるキーばかりでも正しく引け、読み飛ばした数を数える") {
+    // mix は全単射なので、下の 16 ビットがそろうキーを逆算できる
+    def inverse(m: Long): Long = (1 to 6).foldLeft(m)((x, _) => x * (2L - m * x))
+    def unshift(z: Long, s: Int): Long = Iterator.iterate(z)(x => z ^ (x >>> s)).drop(64 / s + 1).next()
+    def unmix(v: Long): Long =
+      val a = unshift(v, 31) * inverse(0x94d049bb133111ebL)
+      val b = unshift(a, 27) * inverse(0xbf58476d1ce4e5b9L)
+      unshift(b, 30) - 0x9e3779b97f4a7c15L
+    val n = 1000
+    val keys = Vector.tabulate(n)(i => unmix((i.toLong << 16) | 7L))
+    assert(keys.forall(k => (LongMap.mix(k) & 0xffffL) == 7L))
+    val m = LongMap()
+    m.reset(n)
+    keys.indices.foreach(i => m.add(keys(i), i))
+    assertEquals(m.skipped, n.toLong * (n - 1) / 2)
+    assert(keys.indices.forall(i => m.get(keys(i)) == i))
+    assertEquals(m.get(unmix((n.toLong << 16) | 7L)), -1)
   }

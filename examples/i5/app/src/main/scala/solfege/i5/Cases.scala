@@ -109,7 +109,7 @@ object Cases:
     if code != PatchError.Ok then c.items.map(_ => PatchError.describe(code))
     else
       val layout = YogaLayout.create(Words).fold(e => throw IllegalStateException(e), identity)
-      val out = layout.run(tree, c.width.toFloat, c.height.toFloat).fold(e => c.items.map(_ => e), _ => results(c, tree, layout.rects))
+      val out = layout.run(tree, c.width.toFloat, c.height.toFloat).fold(e => c.items.map(_ => e.toString), _ => results(c, tree, layout.rects))
       layout.close()
       out
 

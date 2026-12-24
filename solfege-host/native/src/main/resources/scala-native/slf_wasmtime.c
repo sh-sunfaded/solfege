@@ -69,6 +69,7 @@ typedef struct slf_inst {
 
 // ---- エラー文字列 ----
 static void set_msg(char* dst, size_t cap, const char* src, size_t n) {
+  if (cap == 0) return;
   if (n >= cap) n = cap - 1;
   memcpy(dst, src, n); dst[n] = 0;
 }
@@ -167,6 +168,13 @@ static wasm_engine_t* make_engine(int fuel, int epoch, const char* target, int p
   wasmtime_config_wasm_function_references_set(cfg, probe_off != 4 && probe_off != 1);
   wasmtime_config_wasm_exceptions_set(cfg, probe_off != 2);
   wasmtime_config_wasm_tail_call_set(cfg, probe_off != 3);
+  // Scala.js の UI は線形メモリも表も持たない。そのための機能と SIMD などは要らないので、すべて切る (SPEC §9)
+  wasmtime_config_wasm_relaxed_simd_set(cfg, false);
+  wasmtime_config_wasm_simd_set(cfg, false);
+  wasmtime_config_wasm_threads_set(cfg, false);
+  wasmtime_config_wasm_multi_memory_set(cfg, false);
+  wasmtime_config_wasm_memory64_set(cfg, false);
+  wasmtime_config_wasm_wide_arithmetic_set(cfg, false);
   wasmtime_config_consume_fuel_set(cfg, fuel != 0);
   wasmtime_config_epoch_interruption_set(cfg, epoch != 0);
   if (target && *target) {
@@ -329,8 +337,9 @@ slf_inst* slf_inst_new(slf_engine* e, wasmtime_module_t* m, const slf_limits* li
   if (!in->patches || !in->events || !in->logs) { set_msg(errbuf, (size_t)errcap, "out of memory", 13); slf_inst_free(in); return NULL; }
   in->store = wasmtime_store_new(e->engine, in, NULL);
   in->ctx = wasmtime_store_context(in->store);
-  // StoreLimiter と init 用の deadline は必ず設定する (SPEC §5.4)。memory の上限が wasm GC ヒープの上限を兼ねる
-  wasmtime_store_limiter(in->store, lim->memory_bytes, -1, -1, -1, -1);
+  // StoreLimiter と init 用の deadline は必ず設定する (SPEC §5.4)。最初の値は線形メモリと GC ヒープの 1 つずつにかかり、合計には
+  // かからない。UI が使うのは GC ヒープだけなので、線形メモリと表は 1 つも持たせない。これで合計が memory_bytes に収まる
+  wasmtime_store_limiter(in->store, lim->memory_bytes, /* table_elements */ 0, /* instances */ 1, /* tables */ 0, /* memories */ 0);
   if (e->epoch) wasmtime_context_set_epoch_deadline(in->ctx, lim->init_deadline_ticks);
   if (e->fuel) {
     wasmtime_error_t* fe = wasmtime_context_set_fuel(in->ctx, lim->init_fuel);

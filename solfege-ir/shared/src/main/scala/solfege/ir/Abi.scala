@@ -169,7 +169,13 @@ final case class Limits(
     maxEvents: Int = 256,
     maxStringBytes: Int = 4096,
     maxStateBytes: Int = 4096,
-    inputQueueCap: Int = 1024
+    inputQueueCap: Int = 1024,
+    /** 木にある文字列 (`TextContent` と `Label`) のバイト数の合計。 */
+    maxTextBytes: Int = 524_288,
+    /** 1 フレームに、木の組み替えにかけてよい手間 (`RetainedTree` の spend を見よ)。 */
+    maxTreeWork: Int = 4_000_000,
+    /** 1 回のレイアウトの計算にかけてよい手間 (slf_layout.cpp の spend を見よ)。 */
+    maxLayoutWork: Int = 400_000
 )
 
 object Limits:

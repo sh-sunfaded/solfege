@@ -1,7 +1,5 @@
 package solfege.game
 
-import scala.collection.mutable.ArrayBuffer
-
 import solfege.ir.*
 import solfege.layout.Rects
 
@@ -13,12 +11,14 @@ import solfege.layout.Rects
 final class Scroller(tree: RetainedTree, rects: Rects):
   import Scroller.*
 
-  private final class Glide(var node: TreeNode, var x: Float, var y: Float)
-  private val glides = ArrayBuffer.empty[Glide]
-  /** 位置が 0 でない入れ物。中身が縮んだときに戻すために覚えておく。 */
-  private val held = ArrayBuffer.empty[TreeNode]
+  /** 動いている途中の入れ物と、その行き先。行き先の添字は `TreeNode.index` で、`glides` にいるものだけが正しい。 */
+  private val glides = NodeSet()
+  private var toX    = new Array[Float](0)
+  private var toY    = new Array[Float](0)
+  /** 位置を動かしたことのある入れ物。中身が縮んだときに戻すために覚えておく。 */
+  private val held = NodeSet()
   /** 位置が変わった入れ物。読む側が空にする。 */
-  val moved: ArrayBuffer[TreeNode] = ArrayBuffer.empty
+  val moved: NodeSet = NodeSet()
 
   /** 動いている途中のものがあるか。 */
   def moving: Boolean = glides.nonEmpty
@@ -33,10 +33,9 @@ final class Scroller(tree: RetainedTree, rects: Rects):
   def viewW(n: TreeNode): Float = math.max(0f, rects.w(n.index) - n.f32(Props.BorderWidth) * 2f)
   def viewH(n: TreeNode): Float = math.max(0f, rects.h(n.index) - n.f32(Props.BorderWidth) * 2f)
 
-  private def glideOf(n: TreeNode): Option[Glide] = glides.find(_.node eq n)
   /** 止まったときの位置。 */
-  def goalX(n: TreeNode): Float = glideOf(n).fold(n.scrollX)(_.x)
-  def goalY(n: TreeNode): Float = glideOf(n).fold(n.scrollY)(_.y)
+  def goalX(n: TreeNode): Float = if glides.has(n) then toX(n.index) else n.scrollX
+  def goalY(n: TreeNode): Float = if glides.has(n) then toY(n.index) else n.scrollY
 
   /** from から外側へ向かって、その向きにまだ動ける入れ物を軸ごとに探して送る。動かせたら true。 */
   def push(from: TreeNode, dx: Float, dy: Float, smooth: Boolean): Boolean =
@@ -59,16 +58,18 @@ final class Scroller(tree: RetainedTree, rects: Rects):
   def to(n: TreeNode, x: Float, y: Float, smooth: Boolean): Unit =
     val tx = clamp(x, limitX(n))
     val ty = clamp(y, limitY(n))
-    val g  = glideOf(n)
-    if smooth then
-      g match
-        case Some(v) =>
-          v.x = tx
-          v.y = ty
-        case None => if tx != n.scrollX || ty != n.scrollY then glides += Glide(n, tx, ty)
-    else
-      g.foreach(glides -= _)
+    if !smooth then
+      glides.remove(n)
       place(n, tx, ty)
+    else if glides.has(n) || tx != n.scrollX || ty != n.scrollY then glide(n, tx, ty)
+
+  private def glide(n: TreeNode, x: Float, y: Float): Unit =
+    if toX.length < tree.capacity then
+      toX = java.util.Arrays.copyOf(toX, tree.capacity)
+      toY = java.util.Arrays.copyOf(toY, tree.capacity)
+    glides.add(n)
+    toX(n.index) = x
+    toY(n.index) = y
 
   /** n が見えるところまで、外側の入れ物をそれぞれ動かす。 */
   def reveal(n: TreeNode): Unit =
@@ -91,52 +92,53 @@ final class Scroller(tree: RetainedTree, rects: Rects):
   def advance(dtUs: Long): Unit =
     if glides.nonEmpty && dtUs > 0L then
       val k = (1.0 - math.exp(-dtUs.toDouble / GlideUs)).toFloat
-      var i = glides.length - 1
-      while i >= 0 do
-        val g = glides(i)
-        val n = g.node
-        if !tree.isLive(n) then glides.remove(i): Unit
-        else
-          val x = near(n.scrollX + (g.x - n.scrollX) * k, g.x)
-          val y = near(n.scrollY + (g.y - n.scrollY) * k, g.y)
+      glides.retain { n =>
+        tree.isLive(n) && {
+          val gx = toX(n.index)
+          val gy = toY(n.index)
+          val x  = near(n.scrollX + (gx - n.scrollX) * k, gx)
+          val y  = near(n.scrollY + (gy - n.scrollY) * k, gy)
           place(n, x, y)
-          if x == g.x && y == g.y then glides.remove(i): Unit
-        i -= 1
+          x != gx || y != gy
+        }
+      }
 
   /** レイアウトが変わった後で、端を超えた位置を戻す。 */
   def settle(): Unit =
-    glides.foreach { g =>
-      if tree.isLive(g.node) then
-        g.x = clamp(g.x, limitX(g.node))
-        g.y = clamp(g.y, limitY(g.node))
+    glides.foreach { n =>
+      if tree.isLive(n) then
+        toX(n.index) = clamp(toX(n.index), limitX(n))
+        toY(n.index) = clamp(toY(n.index), limitY(n))
     }
-    var i = held.length - 1
-    while i >= 0 do
-      val n = held(i)
-      if !tree.isLive(n) then held.remove(i): Unit
-      else place(n, clamp(n.scrollX, limitX(n)), clamp(n.scrollY, limitY(n)))
-      i -= 1
+    held.retain(tree.isLive)
+    held.foreach(n => move(n, clamp(n.scrollX, limitX(n)), clamp(n.scrollY, limitY(n))): Unit)
 
   /** 木が作り直された。位置は木が引き継いでいるので、控えだけを取り直す。 */
   def rebind(again: TreeNode => TreeNode): Unit =
-    glides.foreach(g => g.node = again(g.node))
-    glides.filterInPlace(g => tree.isLive(g.node)): Unit
+    val going = glides.toVector.map(n => (again(n), toX(n.index), toY(n.index)))
+    glides.clear()
+    going.foreach((n, x, y) => if tree.isLive(n) then glide(n, x, y))
     val old = held.toVector
     held.clear()
     old.foreach { n =>
       val m = again(n)
-      if tree.isLive(m) then held += m
+      if tree.isLive(m) then held.add(m)
     }
 
   /** 動いている途中のものをその場で止める。 */
   def halt(): Unit = glides.clear()
 
   private def place(n: TreeNode, x: Float, y: Float): Unit =
-    if x != n.scrollX || y != n.scrollY then
+    if move(n, x, y) then held.add(n)
+
+  /** 動いたら true。 */
+  private def move(n: TreeNode, x: Float, y: Float): Boolean =
+    val differs = x != n.scrollX || y != n.scrollY
+    if differs then
       n.scrollX = x
       n.scrollY = y
-      if !held.exists(_ eq n) then held += n
-      if !moved.exists(_ eq n) then moved += n
+      moved.add(n)
+    differs
 
 object Scroller:
   /** 残りの距離が 1/e になるまでの時間 (µs)。0.3 秒ほどで止まる。 */

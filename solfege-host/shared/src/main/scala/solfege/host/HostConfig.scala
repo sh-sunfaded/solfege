@@ -53,13 +53,17 @@ final case class HostConfig(
     else if fuel && (initFuel <= 0L || fuelPerFrame <= 0L) then bad("fuelPerFrame", "1 以上")
     else if atlasBudgetMiB < 1 || atlasBudgetMiB > 4096 then bad("atlasBudgetMiB", "1〜4096")
     else if limits.inputQueueCap < 16 || limits.inputQueueCap > 65_536 then bad("limits", "inputQueueCap は 16〜65536")
-    else if restart.maxRestarts < 0 || restart.backoffMs.isEmpty then bad("restart", "backoffMs は 1 つ以上")
+    else if restart.maxRestarts < 0 || restart.windowMs < 1L || restart.windowMs > HostConfig.MaxWaitMs then bad("restart", s"windowMs は 1〜${HostConfig.MaxWaitMs}")
+    else if restart.backoffMs.isEmpty || restart.backoffMs.exists(ms => ms < 0L || ms > HostConfig.MaxWaitMs) then bad("restart", s"backoffMs は 0〜${HostConfig.MaxWaitMs} を 1 つ以上")
     else if fonts.length > 256 || fonts.distinct.length != fonts.length then bad("fonts", "名前は重複なしで 256 個まで")
     else if atlases.length > 256 || atlases.distinct.length != atlases.length then bad("atlases", "名前は重複なしで 256 個まで")
     else if limits.maxNodes < 1 || limits.maxNodes > 1_000_000 || limits.maxDepth < 1 || limits.maxDepth > 256 then bad("limits", "maxNodes / maxDepth")
     else if limits.maxPatches < 16 || limits.maxPatches > 1_000_000 || limits.maxEvents < 0 || limits.maxEvents > 65_536 then bad("limits", "maxPatches / maxEvents")
+    else if limits.maxHostCalls < 16 then bad("limits", "maxHostCalls は 16 以上")
     else if limits.maxStringBytes < 16 || limits.maxStringBytes > 65_536 then bad("limits", "maxStringBytes は 16〜65536")
     else if limits.maxStateBytes < 32 || limits.maxStateBytes > 1_048_576 then bad("limits", "maxStateBytes は 32〜1048576")
+    else if limits.maxTextBytes < 0 || limits.maxTextBytes > (1 << 30) then bad("limits", "maxTextBytes は 0〜1073741824")
+    else if limits.maxTreeWork < 1 || limits.maxLayoutWork < 1 then bad("limits", "maxTreeWork / maxLayoutWork は 1 以上")
     else None
 
   /** init の前に `solfege_set_config` で渡す値 (SPEC §17 の key 表)。 */
@@ -87,3 +91,7 @@ final case class HostConfig(
       K.InputQueueCap    -> limits.inputQueueCap.toLong
     ) ++ fonts.zipWithIndex.map((n, i) => (K.FontBase + i) -> Fnv.string(n)) ++
       atlases.zipWithIndex.map((n, i) => (K.AtlasBase + i) -> Fnv.string(n))
+
+object HostConfig:
+  /** 再起動までの待ち時間と、再起動の回数を数える期間の上限 (1 日)。 */
+  private inline val MaxWaitMs = 86_400_000L

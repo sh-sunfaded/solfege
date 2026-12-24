@@ -1,6 +1,5 @@
 package solfege.text
 
-import scala.collection.mutable
 import solfege.ir.Utf8Text
 
 /** 字形に直した文字列。行に分ける前のもので、長さは 1em を 1 とする。文字の大きさや幅が変わっても作り直さなくてよい。
@@ -50,8 +49,8 @@ private[text] final class Shaper(engine: FontEngine, fonts: Fonts):
   private var length = 0
 
   // 2 世代の表。新しいほうがいっぱいになったら古いほうを捨て、使われたものだけが新しいほうへ移る
-  private var recent = mutable.LongMap.empty[Shaped]
-  private var older  = mutable.LongMap.empty[Shaped]
+  private var recent = Shaper.table
+  private var older  = Shaper.table
   private var glyphs = 0
 
   /** 実際に字形へ直した回数 (計測用)。 */
@@ -60,14 +59,14 @@ private[text] final class Shaper(engine: FontEngine, fonts: Fonts):
   /** font は読み込み済みの番号。 */
   def apply(text: Utf8Text, font: Int, ligatures: Boolean): Shaped =
     val key = text.hash * 31 + font * 2 + (if ligatures then 1 else 0)
-    val hit = recent.getOrElse(key, Shaped.none)
+    val hit = recent(key)
     if hit.same(text, font, ligatures) then hit
     else
-      val old = older.getOrElse(key, Shaped.none)
+      val old = older(key)
       val s   = if old.same(text, font, ligatures) then old else shape(text, font, ligatures)
       if recent.size >= MaxEntries || glyphs >= MaxGlyphs then
         older = recent
-        recent = mutable.LongMap.empty
+        recent = Shaper.table
         glyphs = 0
       recent(key) = s
       glyphs += s.count
@@ -75,8 +74,8 @@ private[text] final class Shaper(engine: FontEngine, fonts: Fonts):
 
   /** フォントが変わったので、覚えたものを捨てる。 */
   def clear(): Unit =
-    recent = mutable.LongMap.empty
-    older = mutable.LongMap.empty
+    recent = Shaper.table
+    older = Shaper.table
     glyphs = 0
 
   private def shape(text: Utf8Text, font: Int, ligatures: Boolean): Shaped =
@@ -174,6 +173,7 @@ private[text] object Shaper:
   /** 1 世代に覚える文字列の数と、字形の数の上限。 */
   private inline val MaxEntries = 1024
   private inline val MaxGlyphs  = 65_536
+  private def table = Cache(Shaped.none, MaxEntries * 2)
 
   // ISO 15924 の 4 文字を整数にしたもの
   private inline val Common    = 0x5a797979 // Zyyy

@@ -5,7 +5,7 @@ import scala.collection.mutable.ArrayBuffer
 import solfege.gfx.{AtlasPool, Gfx, ImageData, Scene}
 import solfege.host.*
 import solfege.ir.*
-import solfege.layout.LayoutEngine
+import solfege.layout.{LayoutEngine, LayoutError}
 import solfege.text.{FontEngine, TextEngine, TextStyle}
 
 /** ゲームに組み込む Solfege 一式 (SPEC §5.3 / §6 / §16)。
@@ -87,7 +87,9 @@ final class Solfege(
         case -1 => Left(SolfegeError.ConfigInvalid(field, s"$name は登録されていません"))
         case i  => Right(i)
 
-  /** 別のスレッドで作っている大きな文字の数。0 でない間は代わりの絵で描いていて、できしだい差し替わる。 */
+  /** まだ仕上がっていない文字の数の目安。別のスレッドで作っている大きな文字と、1 フレームでは描ききれなかった文字がある。
+    * 0 でない間は、代わりの絵で描いているか、まだ出ていない文字があり、できしだい差し替わる。
+    */
   def lettersPending: Int = text.pending
 
   /** フレームを始める。フレームの外で届いた入力をここで処理する (結果は `takeConsumed`)。
@@ -169,7 +171,10 @@ final class Solfege(
     if text.collect() then stale = true
     text.refresh(tree)
     // 位置を決められなくても、前のフレームの位置のまま描く
-    val placed = layout.run(tree, host.surfaceWidth.toFloat, host.surfaceHeight.toFloat).left.map(SolfegeError.LayoutFailed(_))
+    val placed = layout.run(tree, host.surfaceWidth.toFloat, host.surfaceHeight.toFloat).left.map {
+      case LayoutError.TooMuchWork(most) => host.reject(s"レイアウトの手間が上限 ($most) を超えました")
+      case LayoutError.Failed(r)         => SolfegeError.LayoutFailed(r)
+    }
     val changed = placed.contains(true) || tree.dirtyCount > 0
     // 止まっていたものが動き出すフレームが長くても、動きの始めを飛ばさない
     val step = if animating then frameUs else math.min(frameUs, Solfege.FirstStepUs)
@@ -185,8 +190,9 @@ final class Solfege(
           case Some(e) => unavailable(e)
           case None    => painter.paint(host.surfaceWidth, host.surfaceHeight, step)
         pool.prepare(scene).left.map(SolfegeError.GfxFailed(_)).flatMap { _ =>
-          if text.missing == 0 then Right(())
-          else Left(SolfegeError.LimitExceeded(s"1 画面に出せる字形の数 (${text.missing} 字を描けませんでした)"))
+          if scene.truncated then Left(host.reject("1 画面に描ける量を超えました"))
+          else if text.missing > 0 then Left(SolfegeError.LimitExceeded(s"1 画面に出せる字形の数 (${text.missing} 字を描けませんでした)"))
+          else Right(())
         }
       else Right(())
     val t2 = nowNs()
