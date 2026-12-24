@@ -407,15 +407,16 @@ object Verify:
     var same = true
     var start = 0L
     for i <- 0 until 500 do
-      if i == 200 then start = Clock.memoryKiB()
+      if i == 200 then start = Memory.usedKiB()
       val t0 = Clock.nowNs()
       must(r.host.recycleUi(), "recycle")
       r.ok()(): Unit
       s.add(Clock.nowNs() - t0)
       same &&= r.host.tree.dump(withIds = false) == before
     println(s.line)
-    val grown = (Clock.memoryKiB() - start) * 100.0 / start
-    println(f"  メモリ ${Clock.memoryKiB() / 1024} MiB (200 回目からの増分 $grown%+.2f%%)")
+    val used = Memory.usedKiB()
+    val grown = (used - start) * 100.0 / start
+    println(f"  メモリ ${used / 1024} MiB (200 回目からの増分 $grown%+.2f%%)")
     Check(grown <= 2.0, "作り直しを繰り返してもメモリが増え続けない")
     Check(same && r.faults.isEmpty && r.host.instanceGen == 501, "500 回作り直しても同じ画面に戻り、再起動の回数には数えない")
     must(r.host.shutdown(), "shutdown")
@@ -571,10 +572,10 @@ object Soak:
         case Right(i) => patches += i.patches
         case Left(e)  => println(s"  $f フレーム目で停止: ${e.message}")
       s.add(Clock.nowNs() - t)
-      if f == frames / 10 then settled = Clock.memoryKiB()
-      if f % math.max(1, frames / 5) == 0 then println(s"  $f フレーム: メモリ ${Clock.memoryKiB()} KiB")
+      if f == frames / 10 then settled = Memory.usedKiB()
+      if f % math.max(1, frames / 5) == 0 then println(s"  $f フレーム: メモリ ${Memory.usedKiB()} KiB")
       f += 1
-    val growth = (Clock.memoryKiB() - settled) * 100.0 / math.max(1L, settled)
+    val growth = (Memory.usedKiB() - settled) * 100.0 / math.max(1L, settled)
     println(s.line)
     println(f"  ${(Clock.nowNs() - t0) / 1e9}%.1f 秒、${patches / frames} パッチ/フレーム、消費された入力 $clicked、メモリの増分 (10%% 時点→終了) $growth%+.2f%%")
     println(s"  最後の表示: ${r.texts.head}")

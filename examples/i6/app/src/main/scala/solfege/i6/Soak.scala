@@ -12,13 +12,6 @@ object Soak:
   /** 何フレームに 1 度だけ描くか。CPU で描く環境でも、短い時間で長く遊べるようにする。 */
   private inline val DrawEvery = 30
 
-  /** 使い終わったものを片付けてから測る。ゲーム側の GC (Boehm) は、空いた所を GC の 7 回ほど後まで抱えているので、そこまで
-    * 進めないと、起動のときに使い終わった数 MB が、途中で「減った」ように見える。
-    */
-  private def memoryKiB(): Long =
-    for _ <- 1 to 10 do System.gc()
-    Clock.memoryKiB()
-
   def run(args: Args): Unit =
     val frames = args.int("frames", 60_000)
     val stage  = Main.stage(args, Main.Width, Main.Height, validate = false)
@@ -47,10 +40,10 @@ object Soak:
         slow = (slow :+ (h.game.uiNs, what)).sortBy(-_._1).take(8)
       if h.game.mode != from then seen(h.game.mode) += 1
       h.game.quitting = false // 自動操作が「終わる」を選んでも続ける
-      if f == frames / 10 then settled = memoryKiB()
-      if f % math.max(1, frames / 5) == 0 then println(s"  $f フレーム: メモリ ${memoryKiB()} KiB")
+      if f == frames / 10 then settled = Memory.usedKiB()
+      if f % math.max(1, frames / 5) == 0 then println(s"  $f フレーム: メモリ ${Memory.usedKiB()} KiB")
       f += 1
-    val growth = (memoryKiB() - settled) * 100.0 / math.max(1L, settled)
+    val growth = (Memory.usedKiB() - settled) * 100.0 / math.max(1L, settled)
     println(time.line)
     slow.foreach(x => println("  " + x._2))
     println(f"  ${(Clock.nowNs() - t0) / 1e9}%.1f 秒。入った場面: ${Mode.values.map(m => s"$m ${seen(m)}").mkString("、")}")
