@@ -125,6 +125,88 @@ class RetainedTreeTest extends munit.ScalaCheckSuite:
       Patch.Add(id(2 + 3), base, 0, NodeKind.Box)), PatchError.TooManyNodes)
   }
 
+  /** 上限 limits の、中身のない木 (世代 1)。 */
+  private def limited(limits: Limits): RetainedTree =
+    val t = RetainedTree(limits)
+    t.expectInstance(1)
+    val b = new PatchBuffer
+    snapshot(1, 1, Vector.empty, b)
+    assertEquals(t.apply(b, 1), 0)
+    t
+
+  test("上限: 文字の総量。置き換えや削除で減ったぶんは、また使える") {
+    val t = limited(Limits(maxTextBytes = 100))
+    def text(i: Int, n: Int): Patch  = Patch.text(id(i), Props.TextContent, "x" * n)
+    def label(i: Int, n: Int): Patch = Patch.text(id(i), Props.Label, "x" * n)
+    val many = "上限を超える"
+    assertEquals(run(t, 2, Patch.Add(id(3), base, 0, NodeKind.Text), Patch.Add(id(4), base, 0, NodeKind.Text), text(3, 60), label(4, 40)), 0)
+    assertEquals(t.textLength, 100)
+    // 同じ長さや短いものへの置き換えはいつでもできる。解除と削除で空きが戻る
+    assertEquals(run(t, 3, text(3, 60), text(3, 10), label(3, 50), Patch.UnsetRaw(id(4), Props.Label.id, StyleState.Normal)), 0)
+    assertEquals(t.textLength, 60)
+    assertEquals(run(t, 4, Patch.Remove(id(3)), text(4, 100)), 0)
+    assertEquals(t.textLength, 100)
+    assertEquals(t.checkInvariants(), Nil)
+    val before = t.dump()
+    assertEquals(run(t, 5, label(4, 1)), PatchError.TooMuchText, many)
+    assertEquals(t.dump(), before)
+    assertEquals(t.checkInvariants(), Nil)
+    // full snapshot では 0 から数え直す
+    val b = new PatchBuffer
+    snapshot(1, 6, Vector.empty, b)
+    assertEquals(t.apply(b, 6), 0)
+    assertEquals(t.textLength, 0)
+  }
+
+  /** 子が n 個ずつの入れ物 3 と 4 を持つ木を作る。 */
+  private def wide(n: Int, limits: Limits): RetainedTree =
+    val t = limited(limits)
+    val rows = Vector.tabulate(n)(i => Patch.Add(id(5 + i), id(3), i, NodeKind.Box))
+    assertEquals(run(t, 2, Vector(Patch.Add(id(3), base, 0, NodeKind.Box), Patch.Add(id(4), base, 1, NodeKind.Box)) ++ rows*), 0)
+    t
+
+  test("上限: 木の組み替えの手間。超えたら、次の組み替えから受け付けない") {
+    val n    = 3000
+    val most = 20_000
+    val limits = Limits(maxTreeWork = most)
+    // 1 つの組み替えで増える手間の、いちばん多いもの
+    val step = n + 2 + 2 * n
+    def attack(what: String)(p: Int => Patch): Unit =
+      val t = wide(n, limits)
+      assert(t.lastWork <= most)
+      assertEquals(run(t, 3, Vector.tabulate(19_999)(p)*), PatchError.TooMuchWork, what)
+      assert(t.lastWork > most && t.lastWork <= most + step, s"$what: ${t.lastWork}")
+      assertEquals(t.checkInvariants(), Nil)
+    attack("大きな部分木を行き来させる")(i => Patch.Move(id(3), if i % 2 == 0 then id(4) else base, 0))
+    attack("並びの端から端へ")(i => Patch.Move(id(5 + i % n), id(3), if i % 2 == 0 then 0 else n - 1))
+    attack("先頭に足しては消す")(i => if i % 2 == 0 then Patch.Add(id(9000, slot = 1 + i / 2), id(3), 0, NodeKind.Box) else Patch.Remove(id(9000, slot = 1 + i / 2)))
+    // 手間は 1 回の適用ごとに数え直す
+    val t = wide(n, limits)
+    for f <- 3 until 20 do assertEquals(run(t, f, Patch.Move(id(3), id(4), 0), Patch.Move(id(3), base, 0)), 0)
+  }
+
+  test("上限: 1 か所に集まる安定キー") {
+    val n = 2000
+    // 表に入れるのは mix(mix(層) ^ mix(キー)) で、その置き場所も mix で決まる。mix は全単射なので、下の桁がそろうキーを逆算できる
+    val scope = LongMap.mix(Layer.Base.code.toLong)
+    def key(i: Int): Long = Unmix(Unmix(Unmix((i.toLong << 20) | 5L)) ^ scope)
+    def rows(slot: Int) = Vector.tabulate(n)(i => Node.Box(id(3 + i, slot), Vector.empty, Style.empty.set(Props.Key, NodeKey.of(key(i)))))
+    def big(limits: Limits): (RetainedTree, Int) =
+      val t = limited(limits)
+      val b = new PatchBuffer
+      snapshot(1, 2, rows(1), b)
+      (t, t.apply(b, 2))
+    // キーを表に入れるだけで、要素の数の 2 乗の半分
+    val (free, ok) = big(Limits())
+    assertEquals(ok, 0)
+    assert(free.lastWork > n.toLong * (n - 1) / 2, free.lastWork.toString)
+    val most = 100_000
+    val (t, stopped) = big(Limits(maxTreeWork = most))
+    assertEquals(stopped, PatchError.TooMuchWork)
+    assert(t.lastWork <= most + n + 1, t.lastWork.toString)
+    assertEquals(t.checkInvariants(), Nil)
+  }
+
   test("full snapshot は、中身が空でも「変わった」と印が付く (読む側が前の画面を残さないように)") {
     val t = treeOf(1, Vector(Node.Box(id(3), Vector.empty)))
     t.clearDirty()
@@ -238,6 +320,22 @@ class RetainedTreeTest extends munit.ScalaCheckSuite:
     assertEquals(t.takeRequests(), Nil)
   }
 
+  test("取り出す人がいなくても、host への要求は溜まり続けない") {
+    val t = fresh()
+    assertEquals(run(t, 2, Patch.Add(id(3), base, 0, NodeKind.Box), Patch.SetFocus(id(3))), 0)
+    t.clearDirty() // host がフレームの始めに呼ぶ
+    assertEquals(t.takeRequests(), Nil)
+  }
+
+/** `LongMap.mix` の逆。衝突するキーを作るため。 */
+object Unmix:
+  private def inverse(m: Long): Long = (1 to 6).foldLeft(m)((x, _) => x * (2L - m * x))
+  private def unshift(z: Long, s: Int): Long = Iterator.iterate(z)(x => z ^ (x >>> s)).drop(64 / s + 1).next()
+  def apply(v: Long): Long =
+    val a = unshift(v, 31) * inverse(0x94d049bb133111ebL)
+    val b = unshift(a, 27) * inverse(0xbf58476d1ce4e5b9L)
+    unshift(b, 30) - 0x9e3779b97f4a7c15L
+
 class LongMapTest extends munit.ScalaCheckSuite:
   property("標準の Map と同じ振る舞い。先に入れたものが残る") {
     val op = Gen.zip(Gen.choose(-20L, 20L), Gen.choose(0, 1000))
@@ -256,20 +354,13 @@ class LongMapTest extends munit.ScalaCheckSuite:
   }
 
   test("同じ場所に集まるキーばかりでも正しく引け、読み飛ばした数を数える") {
-    // mix は全単射なので、下の 16 ビットがそろうキーを逆算できる
-    def inverse(m: Long): Long = (1 to 6).foldLeft(m)((x, _) => x * (2L - m * x))
-    def unshift(z: Long, s: Int): Long = Iterator.iterate(z)(x => z ^ (x >>> s)).drop(64 / s + 1).next()
-    def unmix(v: Long): Long =
-      val a = unshift(v, 31) * inverse(0x94d049bb133111ebL)
-      val b = unshift(a, 27) * inverse(0xbf58476d1ce4e5b9L)
-      unshift(b, 30) - 0x9e3779b97f4a7c15L
     val n = 1000
-    val keys = Vector.tabulate(n)(i => unmix((i.toLong << 16) | 7L))
+    val keys = Vector.tabulate(n)(i => Unmix((i.toLong << 16) | 7L))
     assert(keys.forall(k => (LongMap.mix(k) & 0xffffL) == 7L))
     val m = LongMap()
     m.reset(n)
     keys.indices.foreach(i => m.add(keys(i), i))
     assertEquals(m.skipped, n.toLong * (n - 1) / 2)
     assert(keys.indices.forall(i => m.get(keys(i)) == i))
-    assertEquals(m.get(unmix((n.toLong << 16) | 7L)), -1)
+    assertEquals(m.get(Unmix((n.toLong << 16) | 7L)), -1)
   }

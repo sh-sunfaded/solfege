@@ -83,6 +83,20 @@ class ShaperTest extends munit.FunSuite:
     assertEquals(r.shaper.shaped, before + 1)
   }
 
+  test("ハッシュが 1 か所に集まる文字列ばかりでも、違うものを返さない") {
+    val r = Rig("all")
+    // 表は、キーに定数を掛けた上位の桁で場所を決める。同じ場所から始まる文字列を探して集める (2048 個の場所のうちの 1 つ)
+    def slot(s: String): Long = ((Utf8Text.of(s).hash * 31 + 1) * 0x9e3779b97f4a7c15L) >>> 53
+    val crowd = Iterator.from(0).map(i => i.toString).filter(slot(_) == 7L).take(400).toVector
+    for _ <- 0 until 2; s <- crowd do
+      assertEquals(r(s).codes.toList.map(Shaped.glyph(_)), s.map(_.toInt).toList)
+    // 直前に使ったものは残っている
+    val before = r.shaper.shaped
+    val last = r(crowd.last)
+    assert(r(crowd.last) eq last)
+    assertEquals(r.shaper.shaped, before)
+  }
+
   test("壊れたフォントは断り、前のフォントを使い続ける") {
     val r = Rig("all")
     assertEquals(r.fonts.load(0, bytes("bad"), 400), Left("読めません"))

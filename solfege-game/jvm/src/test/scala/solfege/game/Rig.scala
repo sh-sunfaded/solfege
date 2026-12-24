@@ -7,7 +7,7 @@ import munit.Assertions.*
 import solfege.gfx.*
 import solfege.host.*
 import solfege.ir.*
-import solfege.layout.AbsoluteLayout
+import solfege.layout.{AbsoluteLayout, LayoutEngine, LayoutError, Rects}
 import solfege.text.{FakeEngine, TextEngine}
 import solfege.ui.Element
 
@@ -33,13 +33,23 @@ final class FakeGfx extends Gfx:
 /** 描かれた四角 1 つ。 */
 final case class Quad(x: Float, y: Float, w: Float, h: Float, fill: Int, border: Int, radius: Float, line: Float, opacity: Float) derives CanEqual
 
+/** 言われたときだけ、手間が上限を超えたことにするレイアウト。 */
+final class Weary(inner: AbsoluteLayout) extends LayoutEngine:
+  var tired = false
+  def run(tree: RetainedTree, width: Float, height: Float): Either[LayoutError, Boolean] =
+    if tired then Left(LayoutError.TooMuchWork(tree.limits.maxLayoutWork)) else inner.run(tree, width, height)
+  def runs: Long = inner.runs
+  def rects: Rects = inner.rects
+  def invalidate(): Unit = inner.invalidate()
+  def close(): Unit = inner.close()
+
 /** wasm も GPU も使わずに、UI の組み立てから Scene までを通す。 */
 final class Rig(module: UiModule, val cfg: HostConfig = HostConfig(surfaceWidth = 320, surfaceHeight = 240)):
   var now = 1_000_000_000L
   val gpu = FakeGfx()
   val fonts = FakeEngine()
   val text = TextEngine(fonts)
-  val layout = AbsoluteLayout(TextMeasure(text))
+  val layout = Weary(AbsoluteLayout(TextMeasure(text)))
   val ui = Solfege(SolfegeHost(module, cfg, () => now), layout, text, gpu, () => now)
   assertEquals(ui.init(), Right(()))
 

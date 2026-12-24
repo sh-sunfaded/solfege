@@ -121,6 +121,43 @@ class SolfegeTest extends FunSuite:
     assertEquals(r.quads.length, 1)
   }
 
+  test("レイアウトの手間が上限を超えたら、UI の停止として扱い、前の画面を出し続ける") {
+    val wide = NumTopic(0, 1)
+    val r = Rig.of(box(at(0, 0, 10, 10), width <-- wide.int(0).map(_.px), backgroundColor := Red))
+    var faults = List.empty[(SolfegeError, Int)]
+    r.ui.host.onUiFault = (e, left) => faults ::= ((e, left))
+    def put(v: Long): Unit = r.ui.topics.put(wide, Array(v)): Unit
+    r.frame()(put(10)): Unit
+    r.layout.tired = true
+    val e = SolfegeError.UiFault(FaultKind.HostLimit, s"レイアウトの手間が上限 (${Limits().maxLayoutWork}) を超えました")
+    assertEquals(r.frame()(put(20)), Left(e))
+    assertEquals(faults, List((e, 2)), "再起動の回数に数える")
+    assertEquals(r.quads.map(_.w), Vector(10f), "前のフレームの位置のまま")
+    r.layout.tired = false
+    assert(r.frame()().isRight)
+    assertEquals(r.quads.map(_.w), Vector(20f))
+    assertEquals(faults.length, 1)
+  }
+
+  test("1 画面に描く量が上限を超えたら、UI の停止として扱う") {
+    val heavy = NumTopic(0, 1)
+    val (w, h) = (2000, 1000)
+    val layers = Scene.MaxCover + 2
+    val r = Rig(
+      DirectModule.of(box(when(heavy.bool(0))(box((0 until layers).map(_ => box(at(0, 0, w, h), backgroundColor := Red))*)))),
+      HostConfig(surfaceWidth = w, surfaceHeight = h)
+    )
+    var faults = List.empty[SolfegeError]
+    r.ui.host.onUiFault = (e, _) => faults ::= e
+    assert(r.frame()().isRight)
+    val e = SolfegeError.UiFault(FaultKind.HostLimit, "1 画面に描ける量を超えました")
+    assertEquals(r.frame()(r.ui.topics.put(heavy, Array(1L)): Unit), Left(e))
+    assertEquals(r.ui.scene.cover, (Scene.MaxCover + 1).toDouble * w * h, "超えた 1 つまで")
+    assertEquals(faults, List(e))
+    assert(r.frame()(r.ui.topics.put(heavy, Array(0L)): Unit).isRight, "軽い画面に戻れば続けられる")
+    assertEquals(r.ui.host.health, UiHealth.Running)
+  }
+
   test("描画の失敗と、呼ぶ順序の誤り") {
     val r = Rig.of(box(at(0, 0, 10, 10), backgroundColor := Red))
     r.frame()(): Unit
