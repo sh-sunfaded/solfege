@@ -1,5 +1,6 @@
 import Answers.Tree
 import Answers.Small
+import Answers.Emit
 /-!
 使い方 (`proofs/` で):
 
@@ -42,9 +43,16 @@ def small : IO Unit := do
     out := out.push s!"map {seed} {n} {hex h}"
   write "small" "値の検査 (プロパティ・受け付けた数・要約)、UTF-8 (長さ・正しい数・要約)、安定キーの表 (種・読み飛ばした数・要約)" out
 
+def emit : IO Unit := do
+  let mut out := #[]
+  for seed in [0:40] do
+    let (n, h) ← emitRun seed
+    out := out.push s!"{seed} {n} {hex h}"
+  write "emit" "import のバッファ: 種・止めた回数・要約" out
+
 def main (args : List String) : IO UInt32 := do
   match args with
-  | [] => tree; small; return 0
+  | [] => tree; small; emit; return 0
   | ["tree", seed] =>
     let _ ← treeRun seed.toNat! IO.println
     return 0
