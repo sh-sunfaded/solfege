@@ -191,11 +191,15 @@ class GlyphStoreTest extends munit.ScalaCheckSuite:
 
   test("空白をどんな大きさで描いても、覚えておく数は増え続けない") {
     val r = Rig()
-    // 大きさと横の端数の組は 2048 × 16 通り
-    for s <- 0 until 2048; k <- 0 until 16 do
-      if k == 0 then r.store.begin()
-      assert(r.store.cell(0, if k < 8 then 0x20 else 0x3000, (64 + s * 8 + k % 2) / 64f, k / 2 & 3) eq Cell.blank)
-    assert(r.store.remembered <= 262_144)
+    // 32 px 未満の大きさ (1/64 px ごと) と横の端数は、空白 1 つにつき 8,188 通り。上限を超えるだけのフォントで描く
+    var n = 0
+    for font <- 0 until 40; s <- 1 until 2048; phase <- 0 until 4 do
+      if n % 1024 == 0 then r.store.begin()
+      assert(r.store.cell(font, 0x20, s / 64f, phase) eq Cell.blank)
+      n += 1
+    assertEquals(r.engine.renders, n) // どれも初めてのもの
+    assert(n > 262_144)
+    assert(r.store.remembered <= 262_144, r.store.remembered.toString)
   }
 
   property("四角はいちばん低い所に重ならずに置き、断るのは本当に入らないときだけ") {
