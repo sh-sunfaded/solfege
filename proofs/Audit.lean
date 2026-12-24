@@ -24,6 +24,7 @@ def goals : List Name := [
   ``Solfege.Kids.run_ok, ``Solfege.Kids.insertAt_eq, ``Solfege.Kids.pull_eq,
   ``Solfege.Skyline.history_ok, ``Solfege.Glyphs.history_ok,
   ``Solfege.Scene.paint_ok,
+  ``Solfege.Atlas.run_ok, ``Solfege.Atlas.prepare_ok, ``Solfege.Atlas.register_ok,
   ``Solfege.Host.play_ok,
   ``Solfege.Shaping.shape_ok, ``Solfege.Shaping.play_ok, ``Solfege.Lines.compose_ok,
   ``Solfege.UiLog.run_ok, ``Solfege.NodeSet.run_ok, ``Solfege.Input.run_ok, ``Solfege.Input.drained, ``Solfege.Input.visits_le,

@@ -3,6 +3,7 @@ import Answers.Small
 import Answers.Emit
 import Answers.Glyphs
 import Answers.Scene
+import Answers.Atlas
 import Answers.Host
 import Answers.Text
 import Answers.Parts
@@ -10,7 +11,7 @@ import Answers.Parts
 使い方 (`proofs/` で):
 
 * `lake exe answers` … 答え (`proofs/expected/*.txt`) を書き直す。`lake exe answers only scene host` のように、組を選ぶこともできる
-* `lake exe answers tree <種>`・`glyphs <種>`・`scene <種>`・`host <種>`・`text <種>` … 1 つの種について、フレームや呼び出しごとの詳しい様子を出す
+* `lake exe answers tree <種>`・`glyphs <種>`・`scene <種>`・`atlas <種>`・`host <種>`・`text <種>` … 1 つの種について、フレームや呼び出しごとの詳しい様子を出す
 -/
 open Solfege Solfege.Answers
 
@@ -63,6 +64,12 @@ def scene : IO Unit := do
     return s!"{seed} {r.seen.1} {r.seen.2.1} {r.seen.2.2} {hex r.hash}"
   write "scene" "描く図形の組み立て: 種・図形の数・描画命令の数・打ち切った画面の数・要約" out
 
+def atlas : IO Unit := do
+  let out ← each 96 fun seed => do
+    let r ← Images.atlasRun seed fun _ => pure ()
+    return s!"{seed} {" ".intercalate (r.seen.toList.map toString)} {hex r.hash}"
+  write "atlas" "画像の置き場: 種・受け取られた数・受け取られなかった数・降ろした数・上限を超えた画面の数・後回しにした数・要約" out
+
 def host : IO Unit := do
   let out ← each 300 fun seed => do
     let r ← Life.lifeRun seed fun _ => pure ()
@@ -108,7 +115,7 @@ def shim : IO Unit := do
   write "shim" "C の残り: SHA-256 (長さ・値)、エラーの文を写す (種・要約)、引数を並べ直す (関数の番号・引数の数・要約)" (shas ++ messages ++ calls)
 
 def groups : List (String × IO Unit) :=
-  [("tree", tree), ("small", small), ("emit", emit), ("glyphs", glyphs), ("scene", scene), ("host", host), ("text", text), ("parts", parts), ("shim", shim)]
+  [("tree", tree), ("small", small), ("emit", emit), ("glyphs", glyphs), ("scene", scene), ("atlas", atlas), ("host", host), ("text", text), ("parts", parts), ("shim", shim)]
 
 def rewrite (chosen : List (String × IO Unit)) : IO UInt32 := do
   for (name, f) in chosen do
@@ -133,10 +140,13 @@ def main (args : List String) : IO UInt32 := do
   | ["scene", seed] =>
     let _ ← Shapes.sceneRun seed.toNat! IO.println
     return 0
+  | ["atlas", seed] =>
+    let _ ← Images.atlasRun seed.toNat! IO.println
+    return 0
   | ["host", seed] =>
     let _ ← Life.lifeRun seed.toNat! IO.println
     return 0
   | ["text", seed] =>
     let _ ← Letters.textRun seed.toNat! IO.println
     return 0
-  | _ => IO.eprintln "使い方: answers [only <組>... | tree <種> | glyphs <種> | scene <種> | host <種> | text <種>]"; return 2
+  | _ => IO.eprintln "使い方: answers [only <組>... | tree <種> | glyphs <種> | scene <種> | atlas <種> | host <種> | text <種>]"; return 2
