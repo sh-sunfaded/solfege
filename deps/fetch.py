@@ -51,6 +51,9 @@ def unpack(archive: Path, into: Path) -> Path:
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as z:
             z.extractall(into)
+    elif archive.suffix == ".zst":
+        # Python の標準に zstd が入るのは 3.14 から。使うのは Linux だけで動かす道具なので、tar に任せる
+        subprocess.run(["tar", "--zstd", "-xf", str(archive), "-C", str(into)], check=True)
     else:
         with tarfile.open(archive) as t:
             t.extractall(into, filter="data")
