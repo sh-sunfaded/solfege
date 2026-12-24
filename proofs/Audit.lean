@@ -21,6 +21,7 @@ def goals : List Name := [
   ``Solfege.Emit.run_ok, ``Solfege.Emit.counters_fit,
   ``Solfege.Utf8.isValid_iff,
   ``Solfege.Tree.apply_ok, ``Solfege.Tree.history_ok,
+  ``Solfege.Kids.run_ok, ``Solfege.Kids.insertAt_eq, ``Solfege.Kids.pull_eq,
   ``Solfege.Skyline.history_ok, ``Solfege.Glyphs.history_ok,
   ``Solfege.Scene.paint_ok,
   ``Solfege.Host.play_ok,
