@@ -72,6 +72,10 @@ class AtlasPoolTest extends FunSuite:
     assert(p.register(256, image(1)).isLeft)
     assert(p.register(0, ImageData(2, 2, new Array[Byte](15))).isLeft)
     assert(p.register(0, image(1024, 1024)).isLeft, "1 枚で上限を超える")
+    // 画素の数を 32 ビットで掛けると 0 になる大きさ。通すと、空の配列の外を読むことになる
+    for (w, h) <- Seq((65536, 65536), (1 << 30, 4), (1 << 30, 1 << 30), (Int.MaxValue, Int.MaxValue)) do
+      assert(p.register(0, ImageData(w, h, new Array[Byte](0))).isLeft, s"$w × $h")
+    assert(p.register(0, ImageData(-1, -1, new Array[Byte](4))).isLeft)
     assertEquals(p.prepare(scene(7)), Right(()), "登録していない画像は描かれないだけ")
     assertEquals(g.calls.toVector, Vector.empty)
   }
@@ -90,4 +94,33 @@ class AtlasPoolTest extends FunSuite:
     assertEquals(p.prepare(scene(1)), Left("1 は壊れています"))
     g.broken = Set.empty
     assertEquals(p.prepare(scene(1)), Right(()))
+  }
+
+  test("GPU が受け取らない画像も、1 つの場面で試すのは 1 度だけ") {
+    val g = FakeGfx()
+    val p = AtlasPool(g, MiB)
+    p.register(0, image(256)): Unit
+    p.register(1, image(256)): Unit
+    g.broken = Set(0)
+    val many = scene(Seq.fill(50)(Seq(0, 1)).flatten*)
+    assertEquals(many.batchCount, 100)
+    assertEquals(p.prepare(many), Left("0 は壊れています"))
+    assertEquals(g.calls.toVector, Vector("load 0", "load 1"))
+  }
+
+  test("1 つの場面で送るのは、受け取られなかった分も含めて上限まで。後回しにしたものは、次の場面で先に試す") {
+    val g = FakeGfx()
+    val p = AtlasPool(g, MiB)
+    (0 until 8).foreach(a => p.register(a, image(256)): Unit)
+    def loads(): Vector[String] =
+      g.calls.clear()
+      assert(p.prepare(scene(0 until 8*)).isLeft)
+      g.calls.toVector
+    g.broken = (0 until 8).toSet
+    assertEquals(loads(), Vector(0, 1, 2, 3).map(i => s"load $i"))
+    assertEquals(loads(), Vector(4, 5, 6, 7).map(i => s"load $i"))
+    assertEquals(loads(), Vector(0, 1, 2, 3).map(i => s"load $i"))
+    g.broken = (0 until 4).toSet
+    assertEquals(loads(), Vector(4, 5, 6, 7).map(i => s"load $i"), "受け取られない画像があっても、ほかは出る")
+    assertEquals(g.loaded.toSet, Set(4, 5, 6, 7))
   }

@@ -1,0 +1,12 @@
+name = "solfege-proofs"
+defaultTargets = ["Solfege", "answers"]
+
+[[lean_lib]]
+name = "Solfege"
+
+[[lean_lib]]
+name = "Answers"
+
+[[lean_exe]]
+name = "answers"
+root = "Answers"

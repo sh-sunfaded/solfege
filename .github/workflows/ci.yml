@@ -59,6 +59,23 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  proofs:
+    name: 守りの証明
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 依存の取得 (Lean と、C の側を動かすのに要るもの)
+        run: python3 -I deps/fetch.py wasmtime lean yoga harfbuzz freetype mplus1p-regular notosansjp
+      - name: 証明と、C の実装との突き合わせ (Scala の実装との突き合わせは、上の job の単体テストに入っている)
+        run: scripts/run-proofs.sh check out/proofs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: logs-proofs
+          path: out/proofs/*.log
+          retention-days: 14
+
   native:
     name: ${{ matrix.name }}
     needs: wasm
@@ -107,7 +124,7 @@ jobs:
         # 実行ファイルに入れる UI は、wasm の job がリンクしたものを使う (両方の OS で同じ .wasm になる)
         env:
           SOLFEGE_PREBUILT_WASM: "1"
-        run: sbt "i1/nativeLink; i2/nativeLink; i3/nativeLink; i4/nativeLink; i5/nativeLink; i6Game/nativeLink; i6/nativeLink"
+        run: sbt "i1/nativeLink; i2/nativeLink; i3/nativeLink; i4/nativeLink; i5/nativeLink; i6Game/nativeLink; i6/nativeLink; guard/nativeLink"
       - name: I1 の検査
         run: scripts/run-i1.sh check out/i1
       - name: I2 の検査 (描画)
@@ -130,6 +147,9 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         id: i6
         run: scripts/run-i6.sh check out/i6
+      - name: 信頼できない UI への守りの検査
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/run-guard.sh check out/guard
       - name: 描いた画像をログに書く (scripts/images.py)
         if: ${{ !cancelled() && (steps.i2.outcome == 'failure' || steps.i3.outcome == 'failure' || steps.i4.outcome == 'failure' || steps.i5.outcome == 'failure' || steps.i6.outcome == 'failure') }}
         run: |

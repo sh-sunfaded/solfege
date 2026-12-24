@@ -7,6 +7,8 @@ project/project/
 .idea/
 # 依存の取得物とビルド成果物 (版とハッシュは deps/lock が正本)
 deps/vendor/
+# 証明の成果物 (Lean)
+proofs/.lake/
 # ランナーの一時出力
 out/
 __pycache__/

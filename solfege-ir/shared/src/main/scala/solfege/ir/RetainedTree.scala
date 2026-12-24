@@ -80,14 +80,28 @@ final class TreeNode private[ir] (val id: Id, val kind: Int):
     nKids += 1
 
   private[ir] def removeKid(at: Int): Unit =
-    System.arraycopy(kids, at + 1, kids, at, nKids - at - 1)
     nKids -= 1
+    var i = at
+    while i < nKids do
+      val n = math.min(TreeNode.ShiftStep, nKids - i)
+      System.arraycopy(kids, i + 1, kids, i, n)
+      i += n
     kids(nKids) = this // 参照を残さない (自分自身で埋める)
+    // 縮めないと、子を次々に別の要素へ渡し歩かれたとき、子のいなくなった要素が、どれも大きな配列を抱えたまま残る。
+    // 半分にするのは 4 分の 1 まで減ったとき。境目で行き来されても、伸び縮みの手間は 1 回あたり一定に収まる
+    if kids.length > 4 && nKids <= kids.length / 4 then kids = java.util.Arrays.copyOf(kids, kids.length / 2)
 
 object TreeNode:
   private[ir] val noKids: Array[TreeNode] = Array.empty
   private[ir] val noLongs: Array[Long]    = new Array[Long](0)
   private[ir] val noInts: Array[Int]      = new Array[Int](0)
+
+  /** 手前へ 1 つずらすとき、1 度に写す数 (1 KiB)。
+    *
+    * C のライブラリは、長いコピー (glibc では 2 KiB くらいから) に `rep movsb` を使うことがある。ところが、写す先が元のすぐ手前にあると、
+    * この命令は 10 倍以上遅い。CPU によっては避けてくれないので、使われない長さに分ける。
+    */
+  private inline val ShiftStep = 128
 
   // dirty の分類 (PropTable の group に構造を足したもの)
   inline val DirtyLayout      = 1
@@ -101,10 +115,10 @@ object TreeNode:
 trait TreeListener:
   /** n は親へ取り付け済み。子はまだない。 */
   def nodeAdded(n: TreeNode, index: Int): Unit = ()
-  /** n とその子孫が外される直前。 */
-  def nodeRemoving(n: TreeNode): Unit = ()
-  /** n は移動済み。 */
-  def nodeMoved(n: TreeNode, from: TreeNode, index: Int): Unit = ()
+  /** 親の index 番目にいる n と、その子孫が外される直前。 */
+  def nodeRemoving(n: TreeNode, index: Int): Unit = ()
+  /** from の fromIndex 番目にいた n が、いまの親の index 番目へ移った。 */
+  def nodeMoved(n: TreeNode, from: TreeNode, fromIndex: Int, index: Int): Unit = ()
   /** 通常状態の値が変わった。 */
   def propChanged(n: TreeNode, propId: Int): Unit = ()
   def textChanged(n: TreeNode): Unit = ()
@@ -117,12 +131,12 @@ object TreeListener:
     override def nodeAdded(n: TreeNode, index: Int): Unit =
       a.nodeAdded(n, index)
       b.nodeAdded(n, index)
-    override def nodeRemoving(n: TreeNode): Unit =
-      a.nodeRemoving(n)
-      b.nodeRemoving(n)
-    override def nodeMoved(n: TreeNode, from: TreeNode, index: Int): Unit =
-      a.nodeMoved(n, from, index)
-      b.nodeMoved(n, from, index)
+    override def nodeRemoving(n: TreeNode, index: Int): Unit =
+      a.nodeRemoving(n, index)
+      b.nodeRemoving(n, index)
+    override def nodeMoved(n: TreeNode, from: TreeNode, fromIndex: Int, index: Int): Unit =
+      a.nodeMoved(n, from, fromIndex, index)
+      b.nodeMoved(n, from, fromIndex, index)
     override def propChanged(n: TreeNode, propId: Int): Unit =
       a.propChanged(n, propId)
       b.propChanged(n, propId)
@@ -144,6 +158,7 @@ enum HostRequest derives CanEqual:
   *  - 不変条件 (A10) を破るパッチは適用せずに止める。適用はパッチ単位で不可分なので、
   *    途中で止まっても木そのものは常に正しい形を保つ
   *  - full snapshot は木を作り直し、同じ Id か安定キーの一致するノードへ host 側の状態を引き継ぐ (N2/V7)
+  *  - ノードの数・深さ・文字列の量と、1 フレームの手間には上限がある。UI が何を送ってきても、ここで使うメモリと時間は限られる
   */
 final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
   private val decoder = PatchDecoder(limits)
@@ -158,13 +173,19 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
   private var nDirty = 0
   private var requests: List[HostRequest] = Nil
   private var structureRev = 0L
+  private var textBytes = 0 // 文字列のバイト数の合計
+  private var work = 0L     // この apply でかかった手間 (spend を見よ)
+
+  // 部分木を数えた結果 (survey を見よ)
+  private var family  = 0
+  private var deepest = 0
 
   // snapshot の途中状態
   private var inSnapshot = false
   private var snapFrame = 0L
   private var snapCount = 0
   private var oldNodes: Array[TreeNode] = Array.empty
-  private val newByKey = LongMap(64)
+  private val newByKey = LongMap()
   private var snapshotDone = false
 
   private val nil = TreeNode(Id.none, 0)
@@ -175,6 +196,10 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
 
   // ---- 参照 ----
   def nodeCount: Int = count
+  /** 文字列 (`TextContent` と `Label`) のバイト数の合計。 */
+  def textLength: Int = textBytes
+  /** 直近の `apply` でかかった手間。 */
+  def lastWork: Long = work
   def currentInstanceGen: Int = instanceGen
   def root(l: Layer): TreeNode = nodes(l.code)
   /** 構造 (ADD/REMOVE/MOVE) が変わるたびに増える番号。 */
@@ -205,7 +230,9 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
   def addListener(l: TreeListener): Unit =
     listenerOf = if listenerOf eq TreeListener.Ignore then l else TreeListener.Both(listenerOf, l)
 
-  /** 変更のあったノード。`clearDirty` まで溜まる。途中で外されたノードも混ざるので `isLive` で確かめること。 */
+  /** 変更のあったノード。`clearDirty` まで溜まる。途中で外されたノードも混ざるので `isLive` で確かめること。
+    * host への要求も、それまでに取り出さなければ一緒に消える。
+    */
   def dirtyCount: Int = nDirty
   def dirtyNode(i: Int): TreeNode = dirty(i)
   def dirtyBitsOf(n: TreeNode): Int = n.dirtyBits
@@ -216,6 +243,7 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
       dirty(i) = nil
       i += 1
     nDirty = 0
+    requests = Nil
 
   /** 溜まった host への要求を取り出す (届いた順)。 */
   def takeRequests(): List[HostRequest] =
@@ -240,13 +268,14 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
   def clear(): Unit =
     Layer.values.foreach { l =>
       val r = nodes(l.code)
-      while r.childCount > 0 do detach(r.child(r.childCount - 1))
+      while r.childCount > 0 do detach(r.child(r.childCount - 1), r.childCount - 1)
     }
     requests = Nil
     needSnapshot = true
 
   private def installRoots(): Unit =
     count = 0
+    textBytes = 0
     Layer.values.foreach { l =>
       val r = TreeNode(Id.layer(instanceGen, l), NodeKind.Box.code)
       nodes(l.code) = r
@@ -258,6 +287,7 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
     * 空でないバッチは DELTA_BEGIN か SNAPSHOT_BEGIN で始まること。
     */
   def apply(src: PatchSource, frame: Long): Int =
+    work = 0L
     expectedFrame = frame
     snapshotDone = false
     headerSeen = false
@@ -287,6 +317,16 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
       nDirty += 1
     n.dirtyBits |= bits
 
+  /** 手間を数える。1 は、要素を 1 つ見て回るくらいの量。
+    *
+    * 子の多い入れ物や大きな部分木を動かすパッチは、1 つでも要素の数だけの手間がかかる。繰り返されると 1 フレームの手間が
+    * (パッチの数) × (要素の数) になるので、`limits.maxTreeWork` を超えたら、次の組み替えから受け付けない。
+    */
+  private def spend(n: Long): Unit = work += n
+  private def exhausted: Boolean = work > limits.maxTreeWork
+  /** 子の並びの中で n 個を探したりずらしたりする手間。 */
+  private def shuffling(n: Int): Long = 1L + n / RetainedTree.SiblingsPerStep
+
   private def lookup(id: Id): TreeNode = find(id)
 
   private def missing(id: Id): Int =
@@ -306,7 +346,9 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
       else if p.kind != NodeKind.Box.code then PatchError.BadParent // 子を持てるのは Box だけ
       else if index < 0 || index > p.nKids then PatchError.BadIndex
       else if p.depthOf + 1 > limits.maxDepth then PatchError.TooDeep
+      else if exhausted then PatchError.TooMuchWork
       else
+        spend(shuffling(p.nKids - index))
         ensure(i)
         val n = TreeNode(id, kind)
         n.parentRef = p
@@ -330,27 +372,36 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
     val n = lookup(id)
     if isNil(n) then missing(id)
     else if n.isLayerRoot then PatchError.FixedRoot
+    else if exhausted then PatchError.TooMuchWork
     else
-      detach(n)
+      spend(shuffling(n.parentRef.nKids))
+      detach(n, n.indexInParent)
       PatchError.Ok
 
-  private def detach(n: TreeNode): Unit =
-    listenerOf.nodeRemoving(n)
+  /** 親の at 番目の子 n を、子孫ごと外す。 */
+  private def detach(n: TreeNode, at: Int): Unit =
+    listenerOf.nodeRemoving(n, at)
     val p = n.parentRef
-    val at = n.indexInParent
-    if at >= 0 then p.removeKid(at)
+    p.removeKid(at)
     markDirty(p, TreeNode.DirtyChildren)
     structureRev += 1
     release(n)
 
-  /** 部分木を表から外す (深さは maxDepth で抑えてあるので再帰でよい)。 */
+  /** 部分木を表から外す (深さは maxDepth で抑えてあるので再帰でよい)。
+    *
+    * 親子のつながりも切る。消えた要素を誰かが 1 つ覚えたままでも、部分木ごと残ることがないようにするため。
+    */
   private def release(n: TreeNode): Unit =
     var i = 0
     while i < n.nKids do
       release(n.kids(i))
       i += 1
+    n.kids = TreeNode.noKids
+    n.nKids = 0
+    n.parentRef = n
     nodes(n.index) = nil
     count -= 1
+    textBytes -= n.textOf.length + n.labelOf.length
 
   def move(id: Id, parent: Id, index: Int): Int =
     val n = lookup(id)
@@ -363,18 +414,22 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
       val from = n.parentRef
       val room = if from eq p then p.nKids - 1 else p.nKids
       if index < 0 || index > room then PatchError.BadIndex
+      else if exhausted then PatchError.TooMuchWork
       else
+        survey(n)
+        spend(family + shuffling(from.nKids + room - index))
         val d = p.depthOf + 1 - n.depthOf
-        if d > 0 && maxDepthBelow(n) + d > limits.maxDepth then PatchError.TooDeep
+        if deepest + d > limits.maxDepth then PatchError.TooDeep
         else
-          from.removeKid(n.indexInParent)
+          val at = n.indexInParent
+          from.removeKid(at)
           p.insertKid(index, n)
           n.parentRef = p
           if d != 0 then shiftDepth(n, d)
           structureRev += 1
           markDirty(from, TreeNode.DirtyChildren)
           markDirty(p, TreeNode.DirtyChildren)
-          listenerOf.nodeMoved(n, from, index)
+          listenerOf.nodeMoved(n, from, at, index)
           PatchError.Ok
 
   /** a が b 自身か b の子孫か。 */
@@ -383,13 +438,18 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
     while (x ne b) && !x.isLayerRoot do x = x.parentRef
     x eq b
 
-  private def maxDepthBelow(n: TreeNode): Int =
-    var m = n.depthOf
-    var i = 0
-    while i < n.nKids do
-      m = math.max(m, maxDepthBelow(n.kids(i)))
-      i += 1
-    m
+  /** n とその子孫を数えて `family` に、いちばん深いところを `deepest` に入れる。 */
+  private def survey(n: TreeNode): Unit =
+    family = 0
+    deepest = 0
+    def walk(m: TreeNode): Unit =
+      family += 1
+      if m.depthOf > deepest then deepest = m.depthOf
+      var i = 0
+      while i < m.nKids do
+        walk(m.kids(i))
+        i += 1
+    walk(n)
 
   private def shiftDepth(n: TreeNode, d: Int): Unit =
     n.depthOf += d
@@ -438,7 +498,7 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
           n.values(s) = d
           markDirty(n, PropTable.groupOf(propId))
           listenerOf.propChanged(n, propId)
-      PatchError.Ok
+        PatchError.Ok
     else
       val at = StyleState.column(state) * PropTable.paintCount + PropTable.paintIndex(propId)
       if (n.overMask & (1 << at)) != 0 then
@@ -452,17 +512,20 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
     if isNil(n) then missing(id)
     else if n.isLayerRoot then PatchError.FixedRoot
     else if !applicable(n, propId) then PatchError.WrongKind
-    else
-      setText(n, propId, Utf8Text.fromValid(bytes, len))
-      PatchError.Ok
+    else setText(n, propId, Utf8Text.fromValid(bytes, len))
 
-  private def setText(n: TreeNode, propId: Int, t: Utf8Text): Unit =
-    if propId == Props.TextContent.id then
-      if !n.textOf.sameBytes(t) then
+  private def setText(n: TreeNode, propId: Int, t: Utf8Text): Int =
+    val content = propId == Props.TextContent.id
+    val total   = textBytes - (if content then n.textOf else n.labelOf).length + t.length
+    if total > limits.maxTextBytes then PatchError.TooMuchText
+    else
+      textBytes = total
+      if !content then n.labelOf = t
+      else if !n.textOf.sameBytes(t) then
         n.textOf = t
         markDirty(n, TreeNode.DirtyText | TreeNode.DirtyLayout)
         listenerOf.textChanged(n)
-    else n.labelOf = t
+      PatchError.Ok
 
   private def request(id: Id, r: HostRequest): Int =
     if !contains(id) then missing(id)
@@ -527,21 +590,22 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
 
   /** 子を listener へ知らせてから外す。旧ノードの中身と親子関係は引き継ぎ (remap) のために残す。 */
   private def detachForSnapshot(r: TreeNode): Unit =
-    val n = r.child(r.childCount - 1)
-    listenerOf.nodeRemoving(n)
-    r.removeKid(r.childCount - 1)
+    val at = r.childCount - 1
+    listenerOf.nodeRemoving(r.child(at), at)
+    r.removeKid(at)
 
   def snapshotEnd(frame: Long): Int =
     if !inSnapshot || frame != snapFrame then PatchError.SnapshotOrder
     else if count != snapCount then PatchError.SnapshotOrder
+    else if exhausted then PatchError.TooMuchWork
     else
       inSnapshot = false
       snapshotDone = true
       needSnapshot = false
-      newByKey.clear()
+      newByKey.reset(count + Layer.Count)
       Layer.values.foreach(l => indexKeys(nodes(l.code), LongMap.mix(l.code.toLong)))
       var i = Layer.Count
-      while i < oldNodes.length do
+      while i < oldNodes.length && !exhausted do
         val o = oldNodes(i)
         if !isNil(o) && (o.scrollX != 0f || o.scrollY != 0f) then
           val n = find(remap(o.id))
@@ -550,11 +614,14 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
             n.scrollY = o.scrollY
         i += 1
       listenerOf.snapshotApplied()
-      PatchError.Ok
+      if exhausted then PatchError.TooMuchWork else PatchError.Ok
 
   private def indexKeys(n: TreeNode, scope: Long): Unit =
     val s = chain(n, scope)
-    if s != scope && !newByKey.contains(s) then newByKey.put(s, n.index)
+    if s != scope && !exhausted then
+      val before = newByKey.skipped
+      newByKey.add(s, n.index) // 同じキーが重なっていたら、先に出てきたほう
+      spend(1L + newByKey.skipped - before)
     var i = 0
     while i < n.nKids do
       indexKeys(n.kids(i), s)
@@ -580,9 +647,11 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
       else if i < 0 || i >= oldNodes.length then Id.none
       else
         val o = oldNodes(i)
-        if o.id != old || o.raw(Props.Key) == 0L then Id.none
+        if o.id != old || o.raw(Props.Key) == 0L || exhausted then Id.none
         else
+          val before = newByKey.skipped
           val at = newByKey.get(chainOf(o))
+          spend(1L + o.depthOf + newByKey.skipped - before)
           if at < 0 then Id.none else nodes(at).id
 
   // ---- 診断 ----
@@ -590,7 +659,9 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
   def checkInvariants(): List[String] =
     val errs = List.newBuilder[String]
     var seen = 0
+    var text = 0
     def walk(n: TreeNode, depth: Int): Unit =
+      text += n.textOf.length + n.labelOf.length
       if n.depthOf != depth then errs += s"${n.id.show}: depth ${n.depthOf} != $depth"
       if depth > limits.maxDepth then errs += s"${n.id.show}: too deep"
       if n.id.instanceGen != instanceGen then errs += s"${n.id.show}: wrong instance"
@@ -608,9 +679,15 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
         seen += 1
         walk(c, depth + 1)
         i += 1
+      if n.kids.length > 4 * n.nKids + 4 then errs += s"${n.id.show}: room for ${n.kids.length} children, has ${n.nKids}"
+      while i < n.kids.length do
+        if n.kids(i) ne n then errs += s"${n.id.show}: still holds ${n.kids(i).id.show}"
+        i += 1
     Layer.values.foreach(l => walk(nodes(l.code), 0))
     if seen != count then errs += s"count $count != reachable $seen"
     if count > limits.maxNodes then errs += "too many nodes"
+    if text != textBytes then errs += s"text bytes $textBytes != actual $text"
+    if text > limits.maxTextBytes then errs += "too much text"
     var live = 0
     nodes.foreach(n => if !isNil(n) then live += 1)
     if live != count + Layer.Count then errs += s"table has $live nodes, expected ${count + Layer.Count}"
@@ -656,3 +733,7 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
         i += 1
     }
     sb.toString
+
+object RetainedTree:
+  /** 子の並びを探したりずらしたりするとき、手間 1 で済む子の数。要素の中身は見ず、並んだ参照を読むだけなので速い。 */
+  private inline val SiblingsPerStep = 128

@@ -656,6 +656,25 @@ class InputTest extends FunSuite:
     assertEquals(r.ui.injectEvent(Leave), Left(SolfegeError.Shutdown))
   }
 
+  test("続けて届いた移動は、最後のものだけを UI に渡し、結果はすべてに返す") {
+    val r = Rig.of(box(
+      box(at(0, 0, 100, 100), onPointerMove --> tell(e => s"${e.pos.x.toInt}"), onPointerDown --> tell(e => s"down ${e.pos.x.toInt}")),
+      box(at(100, 0, 100, 100), onPointerEnter --> say("in"))
+    ))
+    r.frame()(): Unit
+    val es = Vector(
+      Move(150f, 5f), Move(10f, 5f), Move(20f, 5f), Down(20f, 5f), Up(20f, 5f), Move(30f, 5f), Move(300f, 5f),
+      Move(40f, 5f), Move(Float.NaN, 5f), KeyDown(KeyCode.char('a')), Move(50f, 5f)
+    )
+    es.foreach(e => assertEquals(r.ui.injectEvent(e), Right(true)))
+    r.frame() {
+      val used = List(true, true, true, true, true, true, true, true, true, false, true)
+      assertEquals(r.ui.takeConsumed(), es.zip(used).map(Handled(_, _)))
+    }: Unit
+    // 通り過ぎただけの要素には知らせない。数でない位置の移動は、その前の移動を消さない
+    assertEquals(said, List("20", "down 20", "40", "40", "50"))
+  }
+
   test("ゲームのコールバックの中で渡した入力は、次のフレームで処理する") {
     val done = AppEvent[Unit](0x1000)
     val r = Rig.of(box(button("a", at(0, 0, 50, 20), onClick --> (_ => done.emit(())))))
@@ -870,4 +889,35 @@ class InputTest extends FunSuite:
     r.frame()(r.ui.topics.put(open, Array(0L)): Unit): Unit
     r.frame()(): Unit
     assertEquals(said, List("+a"))
+  }
+
+  test("フォーカスの候補を集め直すと、前に集めた要素を残さない") {
+    val few = NumTopic(0, 1)
+    val r = Rig.of(box((0 until 40).map(i => when(few.bool(0).map(!_ || i == 0))(button(s"$i", at(i * 5, 0, 4, 20))))*))
+    val spots = FocusSpots(r.ui.host.tree, r.layout.rects)
+    def collect(): Int =
+      spots.collect(r.ui.host.tree.noNode)
+      spots.length
+    r.frame()(): Unit
+    assertEquals(collect(), 40)
+    r.frame()(r.ui.topics.put(few, Array(1L)): Unit): Unit
+    assertEquals(collect(), 1)
+    assert((1 until 40).forall(i => spots(i) eq r.ui.host.tree.noNode))
+  }
+
+  test("モーダルを開いたままでも、消えてしまった「元の場所」は残さない") {
+    val Levels = 60
+    val top = NumTopic(0, 1) // 開いているモーダルの数
+    def level(i: Int): Child = when(top.int(0).map(_ > i))(box(
+      modal := true, at(i, 0, 100, 100), backgroundColor := Blue,
+      when(top.int(0).map(_ == i + 1))(button(s"$i", at(0, 0, 50, 20)))
+    ))
+    val r = Rig.of(box(layer(Layer.Popup)((0 until Levels).map(level)*)))
+    val gone = Afterlife(r.ui.host.tree)
+    (0 to Levels).foreach { n =>
+      r.frame()(r.ui.topics.put(top, Array(n.toLong)): Unit): Unit
+      r.play(tab): Unit // フォーカスは、いちばん手前のモーダルのボタンへ。次のフレームで消える
+    }
+    val left = gone.count(2)
+    assert(left <= 2, s"消えたボタン ${Levels - 1} 個のうち $left 個が残っている")
   }

@@ -9,6 +9,10 @@ import solfege.text.{NativeFontEngine, TextEngine}
 object Launcher:
   /** UI を起動する。`sg_setup` の後に呼び、`Solfege.shutdown` を `sg_shutdown` の前に呼ぶこと。
     *
+    * sokol の画像と view の枠を、`HostConfig.atlases` の数 + 2 ずつ取り、`Solfege.shutdown` まで持ち続ける。`sg_desc` の
+    * `image_pool_size` (既定 128) と `view_pool_size` (既定 256) は、ゲームが使う数にこれを足しても足りるようにすること。
+    * 足りなければ、ここで理由を返す。
+    *
     * @param wasm        UI モジュール
     * @param precompiled 事前コンパイル済みの `.cwasm`。照合に失敗したら wasm をその場でコンパイルする (SPEC §9)
     * @param pass        UI を描くレンダーパスの形式。`sg_setup` に渡した既定と違うときだけ指定する
@@ -34,7 +38,7 @@ object Launcher:
       fonts <- NativeFontEngine.create().left.map(e => closing(close())(SolfegeError.InitFailed(e)))
       text = TextEngine(fonts)
       layout <- YogaLayout.create(TextMeasure(text)).left.map(e => closing { text.close(); close() }(SolfegeError.LayoutFailed(e)))
-      gfx <- SokolGfx.create(pass).left.map(e => closing { layout.close(); text.close(); close() }(SolfegeError.GfxFailed(e)))
+      gfx <- SokolGfx.create(cfg.atlases.length, pass).left.map(e => closing { layout.close(); text.close(); close() }(SolfegeError.GfxFailed(e)))
       ui = Solfege(SolfegeHost(module, cfg, () => Clock.nowNs()), layout, text, gfx, () => Clock.nowNs(), close)
       _ <- ui.init().left.map { e =>
         ui.shutdown(): Unit

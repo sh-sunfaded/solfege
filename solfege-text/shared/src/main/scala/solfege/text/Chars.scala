@@ -31,6 +31,14 @@ private[text] object Chars:
     cp == 0xad || (cp >= 0x200c && cp <= 0x200f) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x206f) ||
       (cp >= 0xfe00 && cp <= 0xfe0f) || cp == 0xfeff || (cp >= 0x180b && cp <= 0x180e) || (cp >= 0xe0100 && cp <= 0xe01ef)
 
+  /** 字形に直すとき、ないものとして飛ばされる文字 (Unicode の Default_Ignorable_Code_Point のうち、HarfBuzz が飛ばすもの)。復帰も同じに扱う。 */
+  def isIgnorable(cp: Int): Boolean =
+    if cp < 0x300 then cp == 0xad || cp == '\r'
+    else
+      cp == 0x34f || cp == 0x61c || (cp >= 0x17b4 && cp <= 0x17b5) || (cp >= 0x180b && cp <= 0x180f) || (cp >= 0x200b && cp <= 0x200f) ||
+      (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x206f) || (cp >= 0xfe00 && cp <= 0xfe0f) || cp == 0xfeff ||
+      (cp >= 0xfff0 && cp <= 0xfff8) || (cp >= 0x1d173 && cp <= 0x1d17a) || (cp >= 0xe0000 && cp <= 0xe0fff)
+
   /** 前後で行を分けない文字 (改行しない空白など)。 */
   private def glue(cp: Int): Boolean = cp == 0xa0 || cp == 0x202f || cp == 0x2007 || cp == 0x2060 || cp == 0xfeff
 
@@ -40,7 +48,10 @@ private[text] object Chars:
       (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe6f) || (cp >= 0xff00 && cp <= 0xffef) || (cp >= 0x1b000 && cp <= 0x1b2ff) ||
       (cp >= 0x1f000 && cp <= 0x1faff) || (cp >= 0x20000 && cp <= 0x3ffff))
 
-  /** 文字 a と b の間で行を分けてよいか。 */
+  /** 行を分けてよいかを決めるとき、前の文字とみなさずに飛ばす文字。その付いている先の文字で決める。 */
+  def isSkipped(cp: Int): Boolean = isAttached(cp) && !glue(cp)
+
+  /** 文字 a と b の間で行を分けてよいか。a は、b より前で `isSkipped` でない最後の文字 (なければ段落の先頭の文字)。 */
   def canBreak(a: Int, b: Int): Boolean =
     if isSpace(b) || isAttached(b) || glue(a) || glue(b) || in(noStart, b) || in(noEnd, a) || (a == b && in(paired, a)) then false
     else isSpace(a) || isWide(a) || isWide(b)
@@ -57,17 +68,3 @@ private[text] object Chars:
   def length(b: Array[Byte], i: Int): Int =
     val c = b(i) & 0xff
     if c < 0x80 then 1 else if c < 0xe0 then 2 else if c < 0xf0 then 3 else 4
-
-  /** 位置 i のすぐ前の文字。異体字セレクタなどは飛ばして、付いている先の文字を返す。from は i より前。 */
-  def before(b: Array[Byte], from: Int, i: Int): Int =
-    var j  = back(b, i)
-    var cp = at(b, j)
-    while j > from && isAttached(cp) && !glue(cp) do
-      j = back(b, j)
-      cp = at(b, j)
-    cp
-
-  private def back(b: Array[Byte], i: Int): Int =
-    var j = i - 1
-    while (b(j) & 0xc0) == 0x80 do j -= 1
-    j

@@ -1,8 +1,8 @@
-# Solfege 実装プロンプト v0.16 (2026-12-23)
+# Solfege 実装プロンプト v0.17 (2026-12-24)
 
 このファイルは、別セッションのAIエージェントに Solfege の実装を依頼するときに貼るプロンプトです。repo: https://github.com/sh-sunfaded/solfege
 
-対応する仕様: **SPEC.md v0.16**。§1〜§5 が現行の指示で、§6 以降は版ごとの差分記録。古い版の記述と食い違うときは新しい版 (§15 > §14 > §13 > §12 > §11 > §10 > §9 > §8 > §7 > §6) が優先する。
+対応する仕様: **SPEC.md v0.17**。§1〜§5 が現行の指示で、§6 以降は版ごとの差分記録。古い版の記述と食い違うときは新しい版 (§16 > §15 > §14 > §13 > §12 > §11 > §10 > §9 > §8 > §7 > §6) が優先する。
 
 ## 1. 最初にやること
 
@@ -27,7 +27,7 @@
 - GC は boehm または none 固定
 - wasmtime: StoreLimiter (memoryLimitMiB) と init 用 epoch deadline は必須設定。フレーム deadline の既定は 20 ms (暴走検出用、予算監視は p99)。作ったばかりのインスタンスの組み立てフレームだけは init と同じ制限を使う (SPEC §5.4)。host 関数は unchecked 系 (SPEC §5.4/§15.1)
 - **wasm 側で循環参照を作らない** (既定の collector は循環を回収しない、SPEC §15.3 A16)。循環 soak を CI に入れ、`recycleUi()` を実装する
-- sokol は @2d763a0。`sg_update_image` 等は存在しない。動的アトラスは staging buffer + `sg_copy_buffer_to_image` (SPEC §18)。`sg_setup` / `sg_shutdown` とレンダーパスの開始・終了はゲームの持ち物で、Solfege は触らない (SPEC §6)
+- sokol は @2d763a0。`sg_update_image` 等は存在しない。動的アトラスは staging buffer + `sg_copy_buffer_to_image` (SPEC §18)。`sg_setup` / `sg_shutdown` とレンダーパスの開始・終了はゲームの持ち物で、Solfege は触らない (SPEC §6)。画像・view・バッファの枠は `slf_gfx_new` ですべて取り、描いている途中には取り足さない (枠が尽きると sokol の検査に掛かり、ゲームごと落ちる)
 - **見た目を変えたらゴールデン画像を直す前に目で確かめる**。画像は `scripts/run-i2.sh golden` (図形)、`scripts/run-i3.sh golden` (文字)、`scripts/run-i4.sh golden` (操作)、`scripts/run-i5.sh golden` (レイアウトとウィジェット) で作り直し、変わった理由を記録に書く。シェーダを直したら `scripts/shaders.sh` で変換し直す
 - コミットは conventional commits。SHA-256 object format の repo なので push 前に `git status` で確認
 
@@ -182,3 +182,20 @@ I6 実装結果 (`docs/increments/2026-12-23-i6.md`) の反映:
 - UI のイベントを受けたゲームの関数では、求めを覚えておくだけにして、次のフレームの始めにまとめて行う (SPEC §5.3 の C14 の表)
 - CPU で描くドライバを相手に長く回す検査では、描いたフレームの後に `stage.finish()` を呼ぶ。待たないと、仕事が裏にたまってメモリが増え、アップロードが数百 ms 止まる。メモリは `System.gc()` を 10 回呼んで片付けてから測る (Boehm の GC は、空いた場所を何回か後の GC で OS に返す)
 - 検査は `scripts/run-i6.sh`。実物の GPU では `i6 play --seconds 60`
+
+---
+
+## 16. SPEC v0.17 差分 (2026-12-24) — このプロンプトは v0.17
+
+守りの証明の結果 (`docs/increments/2026-12-24-proofs.md`) の反映:
+- **UI から届いたものが通る部品を直したら、`proofs/` も直す**。Lean の関数を実装と同じ分岐に合わせ、証明を通し、`scripts/run-proofs.sh answers` で答えを書き直す。部品の表と手順は `proofs/README.md`。`*ProofTest` が落ちたら、答えに合わせて試験を書き換えるのではなく、どちらが正しいかを調べる
+- 証明で `sorry`・`native_decide`・`partial`・`implemented_by` は使わない (`proofs/Audit.lean` が断る)
+- **UI が増やせる仕事を足したら、回数で数えて上限を付ける** (SPEC §5.4)。時間では止めない。`examples/guard/` にその仕事を使い切る UI を足して、上限いっぱいでも遊べなくなるほどではないことを測る
+- **写すときに実装から省いたものは、証明が何も言わない。** 省いたら、`proofs/README.md` の「証明していないこと」に書き、そこに穴がないかを別に確かめる (子の並びをリストで写していて、配列が縮まないことを見逃した)
+- **UI から届いたものが通る部品を足したら、`proofs/README.md` の 2 つの表 (証明した部品、証明していない部品) のどちらかに必ず載せる** (画像の置き場と GPU に渡す C が、どちらにも載っていなくて、穴を 2 つ見逃した)
+- 要素ごとに伸びる配列を持たせたら、縮める所も書く。縮むことは `checkInvariants` が見る
+- 長い並びを 1 つ手前へずらすときは、1 KiB ずつに分けて写す (`TreeNode.removeKid`)。`memmove` は、CPU によっては 10 倍以上遅くなる。時間は手元だけでなく、CI のログの値も見る
+- 穴を直したら、直しを一時的に外して、足した試験が落ちることを確かめる。空振りの形は 4 つあった: 上限に届かない数しか試していない、途中の作り直しで溜まったものも消える、ほかの理由で断られて合格になる、片付けを待っているだけの分も含めてメモリを測っていて漏れが埋もれる (`Memory.usedKiB()` で測る)
+- 消えた要素 (`TreeNode`) を覚えておく所を足したら、消えたときに忘れる。`solfege-game` の試験の `Afterlife` が、残っている参照を見つける
+- ゲームの関数を呼ぶ所は `SolfegeHost.tell` を通す。どこから呼ばれても、中から呼べるものが同じになる (SPEC §5.3)
+- 検査は `scripts/run-guard.sh` と `scripts/run-proofs.sh check`

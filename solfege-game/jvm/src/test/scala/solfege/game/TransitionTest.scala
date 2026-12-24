@@ -47,6 +47,22 @@ class TransitionTest extends FunSuite:
     assertEquals(level(r.quads.head), 200)
   }
 
+  test("長さ 0 の指定は「移り変わりなし」と同じ。時間が進まないフレームでも、すぐ目標の値になる") {
+    for dt <- Seq(0L, 16L); easing <- Easing.values do
+      val r = Rig.of(box(
+        box(
+          at(0, 0, 50, 50), backgroundColor := gray(0), backgroundColor.hover := gray(200), backgroundColor.transition(0, easing),
+          opacity := 1f, opacity.hover := 0.5f, opacity.transition(0, easing)
+        )
+      ))
+      def shown = r.quads.map(q => (level(q), q.opacity))
+      r.frame()(): Unit
+      r.frame(dt)(r.send(on): Unit): Unit
+      assertEquals(shown, Vector((200, 0.5f)))
+      r.frame(dt)(r.send(off): Unit): Unit
+      assertEquals(shown, Vector((0, 1f)))
+  }
+
   test("止まっていたものが動き出すフレームが長くても、動きの始めを飛ばさない") {
     val r = Rig.of(box(
       box(at(0, 0, 50, 50), backgroundColor := gray(0), backgroundColor.hover := gray(240), backgroundColor.transition(100, Easing.Linear)),

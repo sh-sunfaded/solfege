@@ -45,6 +45,9 @@ enum UiReport derives CanEqual:
   *
   * 1 フレームの流れは `beginFrame` → `event` / `push` → `endFrame`。入力も状態の変化もなく、UI も
   * 次のフレームを求めていないなら、wasm は 1 度も呼ばない (SPEC §6 A4)。
+  *
+  * ゲームの関数 (`on` / `onUiFault` / `onReport`) は、処理の途中で呼ばれる。その中から呼んだものは、次のフレームに回るか
+  * `InvalidState` で断られ、途中の処理には割り込まない (SPEC §5.3)。
   */
 final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long):
   /** UI の保持型ツリー。`endFrame` が成功するたびに最新になる。
@@ -73,7 +76,10 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
   private var restarts: List[Long] = Nil
   private var retryAt = 0L
 
-  /** UI が止まるたびに呼ぶ (エラー, この後さらに何回まで再起動できるか)。 */
+  /** UI が止まるたびに呼ぶ (エラー, この後さらに何回まで再起動できるか)。諦めたときのエラーは `UiGivenUp`。
+    *
+    * この中では `shutdown` できない。終わるときは、覚えておいてフレームの後で呼ぶ。
+    */
   var onUiFault: (SolfegeError, Int) => Unit = (_, _) => ()
   var onReport: UiReport => Unit = _ => ()
 
@@ -81,6 +87,16 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
   /** UI からのイベントを受け取る。登録した種類だけが届く (これが §9 の allowlist になる)。 */
   def on[A](e: AppEvent[A])(f: A => Unit): Unit =
     appEvents(e.kind.toLong) = (id, a, b) => f(e.payload.make(id, a, b))
+
+  /** ゲームの関数を呼ぶ。どこから呼ぶときも、その間は `Delivering` にする。
+    *
+    * そうしないと、途中の処理の足もとで片付けられて (`shutdown`)、続きが解放したものを使うことになる。
+    */
+  private def tell(f: => Unit): Unit =
+    val before = phaseNow
+    phaseNow = Phase.Delivering
+    try f
+    finally phaseNow = before
 
   // ---- 計測用 ----
   /** このフレームで wasm の呼び出しにかかった時間。 */
@@ -125,26 +141,30 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
       cfg.problem match
         case Some(e) => Left(e)
         case None =>
-          create() match
+          phaseNow = Phase.Idle
+          create(nowNs()) match
             case Left(e) if e.restartable =>
               // UI コードの不具合。再起動の回数に数え、待ってから作り直す (SPEC §15.3)
-              phaseNow = Phase.Idle
               stopped(e, nowNs())
               if healthNow == UiHealth.Stopped then Left(SolfegeError.UiGivenUp(e)) else Right(())
-            case r =>
-              if r.isRight then phaseNow = Phase.Idle
-              r
+            case Left(e) =>
+              val old = ui
+              ui = None
+              phaseNow = Phase.Uninit
+              healthNow = UiHealth.Running
+              old.foreach(dispose)
+              Left(e)
+            case ok => ok
 
-  /** 新しいインスタンスを作って solfege_init まで進める。 */
-  private def create(): Result[SolfegeError, Unit] =
+  /** 新しいインスタンスを作って solfege_init まで進める。途中で失敗したものは `ui` に残すので、呼んだ側が捨てる。 */
+  private def create(t0: Long): Result[SolfegeError, Unit] =
+    healthNow = UiHealth.Restarting
+    retryAt = t0
     // 世代は 16bit。使い切ったら 1 に戻る (0 は使わない)
     gen = if gen >= 0xffff then 1 else gen + 1
     module.instantiate(cfg).flatMap { u =>
+      ui = Some(u)
       u.setClock(virtualUs / 1000L)
-      def reject(e: SolfegeError): Result[SolfegeError, Unit] =
-        logs(u)
-        u.close()
-        Left(e)
       val bad = cfg.copy(surfaceWidth = width, surfaceHeight = height).entries(gen).iterator.flatMap { (k, v) =>
         if !u.setConfig(k, v) then Some(u.fault)
         // 知らない key は UI が古いだけなので構わない
@@ -152,13 +172,11 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
         else Some(SolfegeError.InitFailed(s"solfege_set_config($k) が ${u.value} を返しました"))
       }.nextOption()
       bad match
-        case Some(e) => reject(e)
+        case Some(e) => Left(e)
         case None =>
-          if !u.init() then reject(u.fault)
-          else if u.value != 0 then reject(SolfegeError.InitFailed(s"solfege_init が ${u.value} を返しました"))
+          if !u.init() then Left(u.fault)
+          else if u.value != 0 then Left(SolfegeError.InitFailed(s"solfege_init が ${u.value} を返しました"))
           else
-            logs(u)
-            ui = Some(u)
             healthNow = UiHealth.Running
             frameNo = 0L
             needFull = true
@@ -169,6 +187,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
             dtUs = 0L
             tree.expectInstance(gen)
             topics.repushAll()
+            logs(u)
             Right(())
     }
 
@@ -206,7 +225,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
       val t0 = nowNs()
       ui.foreach(_.close())
       ui = None
-      create() match
+      create(t0) match
         case Right(()) =>
           lastRecoveryNs = nowNs() - t0
           Right(())
@@ -218,12 +237,12 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
   def resync(): Unit = needFull = true
 
   // ---- 停止と復旧 (SPEC §15.3) ----
-  /** UI が止まった。インスタンスを捨て、方針に従って作り直す。 */
-  private def stopped(e: SolfegeError, t0: Long): Unit =
-    ui.foreach { u =>
-      logs(u)
-      u.close()
-    }
+  /** UI が止まった。インスタンスを捨て、方針に従って作り直す。
+    * @param remade 作り直したものが動き出せなかった。続けてはやり直さず、次のフレームまで待つ (設定によらず必ず戻るように)
+    */
+  private def stopped(e: SolfegeError, t0: Long, remade: Boolean = false): Unit =
+    // この先でゲームの関数が例外を投げても、次のフレームから続けられるように、状態を先に決めておく
+    val old = ui
     ui = None
     opened = false
     broken = true
@@ -235,19 +254,26 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
       healthNow = UiHealth.Stopped
       gaveUpFor = Some(e)
       tree.clear()
-      onUiFault(SolfegeError.UiGivenUp(e), 0)
+      old.foreach(dispose)
+      tell(onUiFault(SolfegeError.UiGivenUp(e), 0))
     else
       healthNow = UiHealth.Restarting
       val b = cfg.restart.backoffMs
       val wait = b(math.min(restarts.length, b.length) - 1)
       retryAt = t0 + wait * 1_000_000L
-      onUiFault(e, left)
-      if wait == 0L then restart(t0)
+      old.foreach(dispose)
+      tell(onUiFault(e, left))
+      if wait == 0L && !remade then restart(t0)
 
   private def restart(t0: Long): Unit =
-    create() match
+    create(t0) match
       case Right(()) => lastRecoveryNs = nowNs() - t0
-      case Left(e)   => stopped(e, nowNs())
+      case Left(e)   => stopped(e, nowNs(), remade = true)
+
+  /** 残っているログを渡して、インスタンスを捨てる。 */
+  private def dispose(u: UiInstance): Unit =
+    try logs(u)
+    finally u.close()
 
   /** 呼び出しが失敗したときの共通処理。 */
   private def failed[A](u: UiInstance): Result[SolfegeError, A] =
@@ -255,10 +281,18 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
     stopped(e, nowNs())
     Left(e)
 
+  /** 受け取った画面を出すのに、host の仕事が上限を超えた。wasm の中で止まったときと同じに扱う。`endFrame` の後で呼ぶ。
+    *
+    * 画面が今の UI のものでなければ、原因の UI はもう止めてあるので、何もしない。
+    */
+  private[solfege] def reject(reason: String): SolfegeError =
+    val e = SolfegeError.UiFault(FaultKind.HostLimit, reason)
+    if phaseNow == Phase.Idle && attached then stopped(e, nowNs())
+    e
+
   // ---- フレーム ----
   def beginFrame(dt: Long): Result[SolfegeError, Unit] = phaseNow match
     case Phase.Idle =>
-      phaseNow = Phase.InFrame
       opened = false
       broken = false
       wasmNs = 0L
@@ -269,6 +303,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
       if cfg.virtualClock then virtualUs += math.max(0L, dt)
       if recycleAsked then recycleNow(): Unit
       if healthNow == UiHealth.Restarting && nowNs() >= retryAt then restart(nowNs())
+      phaseNow = Phase.InFrame
       Right(())
     case Phase.Shutdown => Left(SolfegeError.Shutdown)
     case p              => Left(SolfegeError.InvalidState("Idle", p.toString))
@@ -278,7 +313,8 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
     if opened then true
     else
       // 作り直した直後は画面全体を組み立てる。ふだんの制限時間のままだと、一度止まった重い画面は何度作り直しても止まる
-      u.arm(building = !settled)
+      // (使えるのは、作ってから 2 巡まで)
+      u.arm(building = !settled && frameNo < 2)
       if cfg.virtualClock then u.setClock(virtualUs / 1000L)
       frameNo += 1
       val ok = u.beginFrame(dtUs, if needFull then Abi.FrameFlag.FullSnapshot else 0)
@@ -347,6 +383,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
           // このフレームの差分は使わず、次のフレームで全量を取り直す。イベントは有効
           needFull = true
           wantsNext = true
+          settled = true // 最初のフレームの 2 巡目でも、画面は 1 巡目で届いている。次からはふだんの制限時間にする
           val k = deliver(u)
           Right(FrameInfo(true, true, 0, false, k, true))
       else
@@ -368,9 +405,8 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
             settled = true
             Right(FrameInfo(wantsNext, true, n, full, k, false))
 
-  /** Delivering 相: UI が送ったイベントをゲームへ渡す。この間の Solfege.* の呼び出しは次のフレームに回る。 */
+  /** UI が送ったイベントをゲームへ渡す。 */
   private def deliver(u: UiInstance): Int =
-    phaseNow = Phase.Delivering
     logs(u)
     val src = u.notices
     val n = src.length
@@ -379,13 +415,13 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
       val kind = src.op(i)
       if kind >= Abi.NoticeKind.AppBase then
         appEvents.get(kind.toLong) match
-          case Some(f) => f(src.id(i), src.a(i), src.b(i))
-          case None    => onReport(UiReport.UnknownEvent(kind))
+          case Some(f) => tell(f(src.id(i), src.a(i), src.b(i)))
+          case None    => tell(onReport(UiReport.UnknownEvent(kind)))
       else
         NoticeCodec.decode(kind, src.id(i), src.a(i), src.b(i)) match
-          case Notice.UiError(node, site, seq, hash) => onReport(UiReport.CodeError(node, site, seq, hash))
-          case _                                     => onReport(UiReport.UnknownEvent(kind))
+          case Notice.UiError(node, site, seq, hash) => tell(onReport(UiReport.CodeError(node, site, seq, hash)))
+          case _                                     => tell(onReport(UiReport.UnknownEvent(kind)))
       i += 1
     n
 
-  private def logs(u: UiInstance): Unit = u.drainLogs(line => onReport(UiReport.Log(line)))
+  private def logs(u: UiInstance): Unit = u.drainLogs(line => tell(onReport(UiReport.Log(line))))

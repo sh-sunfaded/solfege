@@ -16,7 +16,7 @@ private[i5] final class Watched(measure: Measure):
     PatchCodec.encodeAll(if frames == 1 then (Patch.SnapshotBegin(1, ps.count { case _: Patch.Add => true; case _ => false }) +: ps) :+ Patch.SnapshotEnd(1) else Patch.DeltaBegin(frames) +: ps, b)
     val e = tree.apply(b, frames)
     if e != PatchError.Ok then throw IllegalStateException(PatchError.describe(e))
-  def run(): Either[String, Boolean] =
+  def run(): Either[LayoutError, Boolean] =
     val r = layout.run(tree, 400f, 300f)
     tree.clearDirty()
     r

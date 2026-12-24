@@ -24,6 +24,8 @@ object PatchError:
   inline val FixedRoot      = 19
   inline val WrongKind      = 20
   inline val Truncated      = 21
+  inline val TooMuchText    = 22
+  inline val TooMuchWork    = 23
 
   def describe(code: Int): String = code match
     case Ok             => "ok"
@@ -48,4 +50,6 @@ object PatchError:
     case FixedRoot      => "layer roots cannot be added, moved or removed"
     case WrongKind      => "property not applicable to this node kind"
     case Truncated      => "batch ended inside a string or snapshot"
+    case TooMuchText    => "total text limit exceeded"
+    case TooMuchWork    => "tree work limit exceeded"
     case n              => s"error $n"

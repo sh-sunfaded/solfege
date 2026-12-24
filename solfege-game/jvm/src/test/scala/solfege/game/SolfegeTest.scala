@@ -1,5 +1,7 @@
 package solfege.game
 
+import scala.util.control.NoStackTrace
+
 import munit.FunSuite
 
 import solfege.gfx.{ImageData, Scene}
@@ -28,6 +30,30 @@ class SolfegeTest extends FunSuite:
       Quad(15f, 25f, 20f, 20f, Blue.value, 0, 4f, 0f, 0.25f),
       Quad(40f, 25f, 20f, 20f, 0, Blue.value, 0f, 2f, 0.5f)
     ))
+  }
+
+  test("停止の知らせの中から片付けようとしても断られ、画面は最後まで作られる。フレームの後なら片付けられる") {
+    val r = Rig.of(text("こんにちは"))
+    assert(r.frame()().isRight)
+    var tries = Vector.empty[Result[SolfegeError, Unit]]
+    var codes = Vector.empty[Int]
+    r.ui.host.onUiFault = (e, _) =>
+      tries :+= r.ui.shutdown()
+      if r.ui.host.gaveUp.nonEmpty then codes :+= e.displayCode
+    // 画面を作っている途中 (レイアウト) で、host が UI を止める
+    r.layout.tired = true
+    for _ <- 0 until 8 do
+      r.frame(10_000)(): Unit // 文字を描いて GPU へ送るところまで進む
+      assert(!r.gpu.calls.contains("close"))
+      r.layout.tired = r.ui.host.gaveUp.isEmpty
+    assertEquals(tries.length, 4)
+    assert(tries.forall { case Left(_: SolfegeError.InvalidState) => true; case _ => false }, tries)
+    assertEquals(codes.length, 1)
+    assert(r.letters.nonEmpty) // 「UI unavailable」
+    assertEquals(r.ui.shutdown(), Right(()))
+    assertEquals(r.gpu.calls.count(_ == "close"), 1)
+    assertEquals(r.ui.draw(), Left(SolfegeError.Shutdown))
+    assertEquals(r.ui.endFrame(), Left(SolfegeError.Shutdown))
   }
 
   test("Popup と Tooltip は、宣言した場所によらず上に描く") {
@@ -119,6 +145,122 @@ class SolfegeTest extends FunSuite:
     broken = false
     assert(r.frame()().isRight, "作り直して描き直す")
     assertEquals(r.quads.length, 1)
+  }
+
+  test("レイアウトの手間が上限を超えたら、UI の停止として扱い、前の画面を出し続ける") {
+    val wide = NumTopic(0, 1)
+    val r = Rig.of(box(at(0, 0, 10, 10), width <-- wide.int(0).map(_.px), backgroundColor := Red))
+    var faults = List.empty[(SolfegeError, Int)]
+    r.ui.host.onUiFault = (e, left) => faults ::= ((e, left))
+    def put(v: Long): Unit = r.ui.topics.put(wide, Array(v)): Unit
+    r.frame()(put(10)): Unit
+    r.layout.tired = true
+    val e = SolfegeError.UiFault(FaultKind.HostLimit, s"レイアウトの手間が上限 (${Limits().maxLayoutWork}) を超えました")
+    assertEquals(r.frame()(put(20)), Left(e))
+    assertEquals(faults, List((e, 2)), "再起動の回数に数える")
+    assertEquals(r.quads.map(_.w), Vector(10f), "前のフレームの位置のまま")
+    r.layout.tired = false
+    assert(r.frame()().isRight)
+    assertEquals(r.quads.map(_.w), Vector(20f))
+    assertEquals(faults.length, 1)
+  }
+
+  test("1 画面に描く量が上限を超えたら、UI の停止として扱う") {
+    val heavy = NumTopic(0, 1)
+    val (w, h) = (2000, 1000)
+    val layers = Scene.MaxCover + 2
+    val r = Rig(
+      DirectModule.of(box(when(heavy.bool(0))(box((0 until layers).map(_ => box(at(0, 0, w, h), backgroundColor := Red))*)))),
+      HostConfig(surfaceWidth = w, surfaceHeight = h)
+    )
+    var faults = List.empty[SolfegeError]
+    r.ui.host.onUiFault = (e, _) => faults ::= e
+    assert(r.frame()().isRight)
+    val e = SolfegeError.UiFault(FaultKind.HostLimit, "1 画面に描ける量を超えました")
+    assertEquals(r.frame()(r.ui.topics.put(heavy, Array(1L)): Unit), Left(e))
+    assertEquals(r.ui.scene.cover, (Scene.MaxCover + 1).toDouble * w * h, "超えた 1 つまで")
+    assertEquals(faults, List(e))
+    assert(r.frame()(r.ui.topics.put(heavy, Array(0L)): Unit).isRight, "軽い画面に戻れば続けられる")
+    assertEquals(r.ui.host.health, UiHealth.Running)
+  }
+
+  test("ゲームの関数が例外を投げて抜けたフレームの変化も、画面に出る") {
+    object Raised extends RuntimeException("試験") with NoStackTrace
+    val level = NumTopic(0, 1)
+    val said  = AppEvent[Unit](0x1001)
+    val seen  = AppEvent[Unit](0x1002)
+    val r = Rig.of {
+      val n = level.int(0).map { v =>
+        said.emit(())
+        v
+      }
+      box(
+        text(n.map("字" * _), at(0, 0, 320, 20)),
+        box(at(0, 30, 10, 10), backgroundColor <-- n.map(v => Color.rgb(v))),
+        children <-- n.map(k => (0 until k).toVector).split(identity)((i, _) => box(at(i, 40, 1, 1), backgroundColor := Blue, onLayout --> (_ => seen.emit(()))))
+      )
+    }
+    var angry = false
+    var placed = 0
+    r.ui.host.on(said)(_ => if angry then throw Raised)
+    r.ui.host.on(seen)(_ => placed += 1)
+    assert(r.frame()().isRight)
+    var before = 0
+    for v <- List(1, 3, 300, 2, 4) do
+      def check(when: String): Unit =
+        assertEquals(r.letters.length, v, s"$when: $v")
+        assertEquals(r.quads.map(_.fill), Color.rgb(v).value +: Vector.fill(v)(Blue.value), s"$when: $v")
+      angry = true
+      intercept[Raised.type](r.frame()(r.ui.topics.put(level, Array(v.toLong)): Unit))
+      check("例外が抜けたフレーム")
+      angry = false
+      placed = 0
+      assert(r.frame()().isRight)
+      assert(r.frame()().isRight)
+      check("その後")
+      assertEquals(placed, math.max(0, v - before), "増えた要素の位置を知らせた数")
+      before = v
+  }
+
+  test("UI を諦めたら、いつどう諦めたのでも、次のフレームまでにはお知らせを出す") {
+    val heavy = NumTopic(0, 1)
+    val once  = HostConfig(surfaceWidth = 2000, surfaceHeight = 1000, restart = RestartPolicy(maxRestarts = 0))
+    def screen = box(at(0, 0, 10, 10), backgroundColor := Red, when(heavy.bool(0))(box((0 until Scene.MaxCover + 2).map(_ => box(at(0, 0, 2000, 1000), backgroundColor := Red))*)))
+    var stop = ""
+    def rig = Rig(Flaky(DirectModule.of(screen), call => Option.when(call == stop)(Flaky.trap())), once)
+    def check(what: String)(quit: Rig => Unit): Unit =
+      stop = ""
+      val r = rig
+      assert(r.frame()().isRight)
+      assertEquals(r.quads.map(_.fill), Vector(Red.value))
+      quit(r)
+      stop = ""
+      assertEquals(r.ui.host.health, UiHealth.Stopped, what)
+      assert(r.frame()().isRight, what)
+      assertEquals(r.quads.map(_.fill), Vector(0x000000cc), what)
+      assert(r.letters.nonEmpty, what)
+      assert(r.frame()().isRight, what)
+      assert(!r.ui.repainted, s"$what: 一度出したら、そのまま")
+    check("描く量が多すぎる")(r => assert(r.frame()(r.ui.topics.put(heavy, Array(1L)): Unit).isLeft))
+    check("レイアウトの手間が多すぎる") { r =>
+      r.layout.tired = true
+      assert(r.frame()().isLeft)
+      r.layout.tired = false
+    }
+    check("作り直しに失敗した") { r =>
+      stop = "init"
+      assert(r.ui.recycleUi().isLeft)
+    }
+    check("フレームの始めの作り直しに失敗した") { r =>
+      assert(r.frame()(assertEquals(r.ui.recycleUi(), Right(()))).isRight)
+      stop = "init"
+      assertEquals(r.ui.beginFrame(16_000L), Right(()))
+      assert(r.ui.endFrame().isRight)
+    }
+    check("入力の途中で止まった") { r =>
+      stop = "end_frame"
+      assert(r.frame()(r.ui.host.resync()).isLeft)
+    }
   }
 
   test("描画の失敗と、呼ぶ順序の誤り") {
