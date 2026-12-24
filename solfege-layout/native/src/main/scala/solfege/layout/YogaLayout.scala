@@ -342,10 +342,13 @@ object YogaLayout:
   private val onBaseline: YogaShim.Baseline =
     (node: CInt, width: CFloat, out: Ptr[CFloat]) => guarded(node)((l, n) => l.base(n, width, out))
 
-  /** 測れなければ 0 を返す。C++ の側は、それで計算をやめる。 */
+  /** 測れなければ 0 を返す。C++ の側は、それで計算をやめる。計算のたびに文字の要素ごとに呼ばれるので、クロージャを作らない。 */
   private inline def guarded(node: Int)(inline f: (YogaLayout, TreeNode) => Int): Int = running match
     case Some(l) =>
-      try l.tree.fold(0)(t => f(l, t.nodeAt(node)))
+      try
+        l.tree match
+          case Some(t) => f(l, t.nodeAt(node))
+          case None    => 0
       catch
         case NonFatal(e) =>
           l.failure = Some(e)

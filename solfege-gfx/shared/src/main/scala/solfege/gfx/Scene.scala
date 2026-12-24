@@ -182,9 +182,11 @@ final class Scene(
       fill: Int, border: Int, p0: Float, p1: Float, p2: Float, p3: Float
   ): Unit = if b < 0 || full then cut = true
   else
-    // 見える部分の広さ
-    val vw = math.min(x + w, clipX1.toFloat) - math.max(x, clipX0.toFloat)
-    val vh = math.min(y + h, clipY1.toFloat) - math.max(y, clipY0.toFloat)
+    // 見える部分の広さ。字形ごとに通るので、関数の呼び出しになる math.min / max は使わない
+    val right  = x + w
+    val bottom = y + h
+    val vw     = (if right < clipX1 then right else clipX1.toFloat) - (if x > clipX0 then x else clipX0.toFloat)
+    val vh     = (if bottom < clipY1 then bottom else clipY1.toFloat) - (if y > clipY0 then y else clipY0.toFloat)
     if vw > 0f && vh > 0f then covered += vw * vh
     if n == owner.length then
       owner = java.util.Arrays.copyOf(owner, n * 2)
