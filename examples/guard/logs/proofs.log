@@ -1,0 +1,30 @@
+# 手元の Linux x64、コミット c90bf4b。scripts/run-proofs.sh check を、組み立てた証明を消してから、ほかの仕事と並べずに動かした
+# (tree などの行は、答えを作り直すのにかかった時間)
+CHECK PASS 証明
+定理 3909・定義 3225。たどった先のものも合わせて 15678。頼っている公理は [propext, Quot.sound, Classical.choice]
+CHECK PASS 頼っている公理と、差し替えのないこと
+leanchecker: すべて通った
+CHECK PASS Lean の核での検査し直し
+Checked 12802 declarations with no typechecker errors, 1 pretty printer errors: ["Unable to print axioms"] (公理の一覧を印字する先を指定していないため。使ってよい公理を 3 つに限る設定は効いている)
+CHECK PASS 別の検査器での検査
+tree: 16446 ms
+small: 5809 ms
+emit: 369 ms
+glyphs: 45438 ms
+scene: 2184 ms
+atlas: 2323 ms
+host: 690 ms
+text: 4691 ms
+parts: 195 ms
+shim: 34 ms
+CHECK PASS 突き合わせる答えが、今の証明のもの
+CHECK PASS C の import のバッファ (ASan・UBSan)
+SHA 命令: 使っていない
+CHECK PASS C の SHA-256 など (ASan・UBSan)
+SHA 命令: 使った
+CHECK PASS C の SHA-256 など (SHA 命令)
+計算 12000 回: 終わった 11490, 失敗 41, 手間の上限で止めた 469。有限でない要素 2331 個、深さは 64 まで
+CHECK PASS レイアウトの C++ (証明の外。ASan・UBSan)
+文字列 10000 本, 字形 460777 個 (バイト数の 1.00 倍まで), 絵 26762 枚 (一辺 992 px まで), 距離の絵 9294 枚
+CHECK PASS 文字の C (証明の外。ASan・UBSan)
+real	2m43.980s
