@@ -27,8 +27,10 @@ class Length (F : Type) where
   slack : F
   ofInt : Int32 → F
   toInt : F → Int32
+  /-- `== 0f` -/
+  isZero : F → Bool
 
-export Length (zero inf add sub mul half gt slack ofInt toInt)
+export Length (zero inf add sub mul half gt slack ofInt toInt isZero)
 
 section
 variable {F : Type} [Length F]
