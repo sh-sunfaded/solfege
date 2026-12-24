@@ -43,9 +43,9 @@ inductive Op where
   | resync
   | put (topic : Nat)
 
-/-- UI が 1 巡の終わりまでに送ってきたパッチ。asked は、頼まれたとおりの snapshot か差分。 -/
+/-- UI が 1 巡の終わりまでに送ってきたパッチ。asked は、頼まれたとおりの snapshot か差分。heavy は、その snapshot が描ききれない画面のもの。 -/
 inductive Sent where
-  | asked | nothing | snapshot | delta | broken
+  | asked | heavy | nothing | snapshot | delta | broken
 
 /-- 外の世界の答え 1 つ。何を聞いたかによって、使う項目が違う。 -/
 structure Answer where
@@ -69,13 +69,13 @@ structure Answer where
   /-- 答えるまでにかかった時間 -/
   spent  : Int := 0
 
-/-- 外の世界。何番目に聞かれたかだけで答えを決める。どんな関数でもよいので、どんなふるまいでも表せる。 -/
+/-- 外の世界。何番目に何を聞かれたかで答えを決める。どんな関数でもよいので、どんなふるまいでも表せる。 -/
 structure World where
-  answer  : Nat → Answer
+  answer  : Nat → Nat → Answer
   /-- 前に時計を読んでから過ぎた時間 (`Answer.spent` のほかに) -/
   jump    : Nat → Int
-  /-- 描いてみたら、上限を超えたか -/
-  tooMuch : Nat → Bool
+  /-- 描いてみたら、上限を超えたか。描ききれない画面の木 (`Soft.heavy`) を描いたかどうかも見て決める。 -/
+  tooMuch : Nat → Bool → Bool
 
 /-- `HostConfig` のうち、流れに関わるもの。範囲は `HostConfig.problem` が確かめる。 -/
 structure Config where
@@ -146,6 +146,8 @@ structure Soft where
   /-- 値がある topic と、今のインスタンスにまだ渡していない topic (`Topics`) -/
   stored       : UInt32 := 0
   pending      : UInt32 := 0
+  /-- いまの木は、描ききれない画面か -/
+  heavy        : Bool := false
   now          : Int := 0
   /-- 外の世界に聞いた回数、時計を読んだ回数 -/
   asked        : Nat := 0
@@ -178,10 +180,10 @@ def soft (f : Soft → Soft) : M Unit := fun s => .ok () { s with soft := f s.so
 def bad : M α := fun _ => .bad
 def raise : M α := fun s => .raised s
 
-/-- `try body finally last` -/
-def always (body : M α) (last : M Unit) : M α := fun s => match body s with
+/-- `try body finally last`。どちらの答えも返す。 -/
+def both (body : M α) (last : M β) : M (α × β) := fun s => match body s with
   | .ok a t => match last t with
-    | .ok _ u => .ok a u
+    | .ok b u => .ok (a, b) u
     | .raised u => .raised u
     | .bad => .bad
   | .raised t => match last t with
@@ -189,6 +191,9 @@ def always (body : M α) (last : M Unit) : M α := fun s => match body s with
     | .raised u => .raised u
     | .bad => .bad
   | .bad => .bad
+
+/-- `try body finally last` -/
+def always (body : M α) (last : M Unit) : M α := do return (← both body last).1
 
 /-- 要約に 1 つ足す。突き合わせにしか使わないので、証明の中では中身を見ない。 -/
 opaque stir (trace : UInt64) (what : Nat) : UInt64 := mix (trace ^^^ UInt64.ofNat what)
@@ -201,7 +206,7 @@ variable (w : World) (cfg : Config)
 
 /-- 外の世界に聞く。 -/
 def ask (what : Nat) : M Answer := fun s =>
-  let a := w.answer s.soft.asked
+  let a := w.answer s.soft.asked what
   .ok a { s with soft := { s.soft with
     asked := s.soft.asked + 1, now := s.soft.now + a.spent, trace := stir s.soft.trace what } }
 
@@ -561,10 +566,11 @@ def deliver (u : Nat) : M Unit := do
 /-- `RetainedTree.apply`。中身は `Tree` で別に証明した。ここでは、受け入れたか、木がどの世代のものになったかだけを見る。 -/
 def applyTree (full : Bool) (sent : Sent) : M Bool := do
   let s ← look
-  let snapshot := match sent with | .snapshot => true | .asked => full | _ => false
-  let delta := match sent with | .delta => true | .asked => !full | _ => false
+  let snapshot := match sent with | .snapshot => true | .asked | .heavy => full | _ => false
+  let delta := match sent with | .delta => true | .asked | .heavy => !full | _ => false
   if snapshot then
     core fun c => { c with treeGen := c.treeNext, treeWaits := false }
+    soft fun s => { s with heavy := sent matches .heavy }
     return true
   else if delta && !s.core.treeWaits then return true
   else match sent with
@@ -652,27 +658,33 @@ def use : M Unit := do
 
 def judge (ok : Bool) : M Unit := if ok then pure () else reject w cfg inner
 
+/-- 場面 → アップロード (`show`)。答えは、上限の内側で描けたか。 -/
+def picture : M Bool := do
+  use
+  note 31
+  let s ← look
+  -- UI を諦めた後は、木ではなく、お知らせを描く
+  let over := s.core.health ≠ .stopped && w.tooMuch s.soft.asked s.soft.heavy
+  judge w cfg inner !over
+  return !over
+
 /-- レイアウト → 場面 → アップロード (`present`)。答えは、どれも上限の内側で終わったか。 -/
 def present : M Bool := do
   use
   let a ← ask w 30
-  judge w cfg inner a.ok
-  use
-  let s ← look
-  let over := w.tooMuch s.soft.asked
-  judge w cfg inner !over
-  use
-  return a.ok && !over
+  -- 断るときにゲームの関数の例外が抜けてきても、残りは済ませる
+  let r ← both (judge w cfg inner a.ok) (picture w cfg inner)
+  return a.ok && r.2
 
 def endFrame : M (Except Err Info) := do
   let s ← look
   match s.core.phase with
   | .inFrame =>
-    let r ← always (finish w cfg inner) (core fun c => { c with phase := .idle })
-    let shown ← present w cfg inner
-    return match r with
+    -- ゲームの関数の例外が抜けていくときも、画面は用意する
+    let r ← both (always (finish w cfg inner) (core fun c => { c with phase := .idle })) (present w cfg inner)
+    return match r.1 with
       | .error e => .error e
-      | .ok i => if shown then .ok i else .error .fault
+      | .ok i => if r.2 then .ok i else .error .fault
   | .shutdown => return .error .shutdown
   | _ => return .error .state
 
