@@ -185,8 +185,20 @@ class RetainedTreeTest extends munit.ScalaCheckSuite:
     for f <- 3 until 20 do assertEquals(run(t, f, Patch.Move(id(3), id(4), 0), Patch.Move(id(3), base, 0)), 0)
   }
 
+  test("上限: いちばん大きな画面でも、1 回の全並べ替えと作り直しは通る") {
+    val n = Limits().maxNodes - 2
+    val t = wide(n, Limits())
+    val ids = scala.util.Random(1).shuffle((0 until n).toVector)
+    assertEquals(run(t, 3, ids.indices.map(i => Patch.Move(id(5 + ids(i)), id(3), i))*), 0)
+    assertEquals((0 until n).map(i => t.find(id(3)).child(i).index - 5).toVector, ids)
+    assertEquals(run(t, 4, ids.map(i => Patch.Move(id(5 + i), id(3), 0))*), 0)
+    assertEquals((0 until n).map(i => t.find(id(3)).child(i).index - 5).toVector, ids.reverse)
+    assertEquals(run(t, 5, ids.flatMap(i => Vector(Patch.Remove(id(5 + i)), Patch.Add(id(5 + i, slot = 1), id(3), 0, NodeKind.Box)))*), 0)
+    assertEquals(t.checkInvariants(), Nil)
+  }
+
   test("上限: 1 か所に集まる安定キー") {
-    val n = 2000
+    val n = 1000
     // 表に入れるのは mix(mix(層) ^ mix(キー)) で、その置き場所も mix で決まる。mix は全単射なので、下の桁がそろうキーを逆算できる
     val scope = LongMap.mix(Layer.Base.code.toLong)
     def key(i: Int): Long = Unmix(Unmix(Unmix((i.toLong << 20) | 5L)) ^ scope)

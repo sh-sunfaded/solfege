@@ -356,10 +356,21 @@ lazy val i6 = project
   .settings(windowSettings)
   .settings(nativeConfig ~= { c => if (isWindows) c else c.withLinkingOptions(_ ++ Seq("-lEGL", "-lXtst")) })
 
+// ---- examples/guard: 悪意のある UI に、host がどれだけの仕事とメモリを使わされるか ----
+lazy val guard = project
+  .in(file("examples/guard"))
+  .enablePlugins(ScalaNativePlugin)
+  .dependsOn(kit, gameNative)
+  .settings(name := "guard", Compile / mainClass := Some("solfege.guard.Main"))
+  // 悪意のある UI の役は、host の単体テストと同じもの
+  .settings(Compile / unmanagedSources += file("solfege-host/jvm/src/test/scala/solfege/host/Rogue.scala").getAbsoluteFile)
+  .settings(commonScala3)
+  .settings(gameSettings)
+
 // ---- まとめ (`sbt test` などの対象)。負例は入れない ----
 lazy val root = project
   .in(file("."))
   .settings(name := "solfege", publish / skip := true)
   .aggregate(ir.js, ir.native, ir.jvm, uiAbi, ui.js, ui.jvm, host.native, hostJVM)
   .aggregate(layout.native, layout.jvm, gfx.native, gfx.jvm, text.native, text.jvm, gameNative, gameJVM, precompile)
-  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2, i3Ui, i3, i4Ui, i4, i5Ui, i5, i6Ui, i6Game, i6)
+  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2, i3Ui, i3, i4Ui, i4, i5Ui, i5, i6Ui, i6Game, i6, guard)

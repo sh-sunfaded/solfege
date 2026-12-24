@@ -301,7 +301,7 @@ object YogaLayout:
 
   /** n の文字を 1 回組むのにかかる手間。1 は、要素を 1 つ計算するくらいの量。 */
   private def reading(n: TreeNode): Int = 1 + n.text.length / BytesPerStep
-  private inline val BytesPerStep = 8
+  private inline val BytesPerStep = 4
   /** スクロールする入れ物を表す Overflow の値 (Yoga の列挙)。 */
   private inline val OverflowScroll = 2L
 

@@ -656,6 +656,25 @@ class InputTest extends FunSuite:
     assertEquals(r.ui.injectEvent(Leave), Left(SolfegeError.Shutdown))
   }
 
+  test("続けて届いた移動は、最後のものだけを UI に渡し、結果はすべてに返す") {
+    val r = Rig.of(box(
+      box(at(0, 0, 100, 100), onPointerMove --> tell(e => s"${e.pos.x.toInt}"), onPointerDown --> tell(e => s"down ${e.pos.x.toInt}")),
+      box(at(100, 0, 100, 100), onPointerEnter --> say("in"))
+    ))
+    r.frame()(): Unit
+    val es = Vector(
+      Move(150f, 5f), Move(10f, 5f), Move(20f, 5f), Down(20f, 5f), Up(20f, 5f), Move(30f, 5f), Move(300f, 5f),
+      Move(40f, 5f), Move(Float.NaN, 5f), KeyDown(KeyCode.char('a')), Move(50f, 5f)
+    )
+    es.foreach(e => assertEquals(r.ui.injectEvent(e), Right(true)))
+    r.frame() {
+      val used = List(true, true, true, true, true, true, true, true, true, false, true)
+      assertEquals(r.ui.takeConsumed(), es.zip(used).map(Handled(_, _)))
+    }: Unit
+    // 通り過ぎただけの要素には知らせない。数でない位置の移動は、その前の移動を消さない
+    assertEquals(said, List("20", "down 20", "40", "40", "50"))
+  }
+
   test("ゲームのコールバックの中で渡した入力は、次のフレームで処理する") {
     val done = AppEvent[Unit](0x1000)
     val r = Rig.of(box(button("a", at(0, 0, 50, 20), onClick --> (_ => done.emit(())))))
