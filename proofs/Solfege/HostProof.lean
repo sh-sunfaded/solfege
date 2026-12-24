@@ -36,13 +36,16 @@ theorem Safe.bind (h : Safe m s (fun a t => Safe (f a) t R E) E) : Safe (m >>= f
 theorem Safe.seq (h : Safe m s Q E') (hq : ∀ a t, Q a t → Safe (f a) t R E) (he : ∀ t, E' t → E t) : Safe (m >>= f) s R E :=
   .bind (h.mono hq he)
 
-theorem Safe.always {last : M Unit} (h : Safe m s (fun a t => Safe last t (fun _ u => Q a u) E) (fun t => Safe last t (fun _ u => E u) E)) :
-    Safe (always m last) s Q E := by
+theorem Safe.both {last : M β} {Q : α × β → State → Prop}
+    (h : Safe m s (fun a t => Safe last t (fun b u => Q (a, b) u) E) (fun t => Safe last t (fun _ u => E u) E)) : Safe (both m last) s Q E := by
   unfold Safe at h ⊢
-  unfold Host.always
+  unfold Host.both
   cases e : m s <;> simp only [e] at h ⊢
   · rename_i t; cases g : last t <;> simp only [g] at h ⊢ <;> exact h
   · rename_i t; cases g : last t <;> simp only [g] at h ⊢ <;> exact h
+
+theorem Safe.always {last : M Unit} (h : Safe m s (fun a t => Safe last t (fun _ u => Q a u) E) (fun t => Safe last t (fun _ u => E u) E)) :
+    Safe (always m last) s Q E := .seq (Q := fun p u => Q p.1 u) (.both h) (fun _ _ g => .pure g) fun _ => id
 
 theorem Safe.look {f : State → M β} (h : Safe (f s) s R E) : Safe (look >>= f) s R E := .bind h
 theorem Safe.core {g : Core → Core} {f : Unit → M β} (h : Safe (f ()) { s with core := g s.core } R E) : Safe (core g >>= f) s R E := .bind h
@@ -58,7 +61,7 @@ end rules
 /-! ## 時の流れ -/
 
 /-- 時計が戻らない。 -/
-def World.Steady (w : World) : Prop := (∀ n, 0 ≤ w.jump n) ∧ ∀ n, 0 ≤ (w.answer n).spent
+def World.Steady (w : World) : Prop := (∀ n, 0 ≤ w.jump n) ∧ ∀ n what, 0 ≤ (w.answer n what).spent
 
 /-- `s` の後に `t` になりうる (時計が戻らないなら)。 -/
 def Later (w : World) (s t : State) : Prop := w.Steady → s.soft.now ≤ t.soft.now
@@ -76,8 +79,8 @@ theorem Same.trans {w : World} {s t u : State} (h : Same w s t) (g : Same w t u)
 
 variable {w : World} {cfg : Config} {inner : Op → M Unit}
 
-theorem ask_safe {what : Nat} {s : State} : Safe (ask w what) s (fun a t => a = w.answer s.soft.asked ∧ Same w s t) (fun _ => False) :=
-  ⟨rfl, rfl, fun h => by have := h.2 s.soft.asked; show s.soft.now ≤ s.soft.now + _; omega⟩
+theorem ask_safe {what : Nat} {s : State} : Safe (ask w what) s (fun a t => a = w.answer s.soft.asked what ∧ Same w s t) (fun _ => False) :=
+  ⟨rfl, rfl, fun h => by have := h.2 s.soft.asked what; show s.soft.now ≤ s.soft.now + _; omega⟩
 
 theorem note_safe {what : Nat} {s : State} : Safe (note what) s (fun _ t => Same w s t) (fun _ => False) :=
   ⟨rfl, fun _ => Int.le_refl _⟩
@@ -738,7 +741,7 @@ theorem applyTree_safe {full : Bool} {sent : Sent} : Safe (applyTree full sent) 
   unfold applyTree
   refine .look ?_
   cases sent <;> cases full <;> cases s.core.treeWaits <;>
-    simp [Safe, core, bind, pure] <;> exact ⟨by constructor <;> rfl, fun _ => Int.le_refl _⟩
+    simp [Safe, core, soft, bind, pure] <;> exact ⟨by constructor <;> rfl, fun _ => Int.le_refl _⟩
 
 /-- 1 巡の終わり。もう 1 巡するか、フレームが終わったか -/
 def Turned (w : World) (cfg : Config) (u k : Nat) (a : State) : Except Err (Bool × Info) → State → Prop
@@ -1158,19 +1161,20 @@ theorem use_safe (hc : s.core.closed = false) : Safe use s (fun _ t => t = s) (f
 theorem Done.same {a : State} (h : Done w cfg k a s) (e : Same w s t) : Done w cfg k a t :=
   ⟨h.good.like (e.core ▸ .refl) e.later, h.later.trans e.later, by rw [e.core]; exact h.phase, by rw [e.core]; exact h.wanted, by rw [e.core]; exact h.arms, by rw [e.core]; exact h.made⟩
 
+theorem picture_safe (hi : Calm inner) {a : State} (h : Done w cfg k a s) : Safe (picture w cfg inner) s (fun _ t => Done w cfg k a t) (Done w cfg k a) := by
+  unfold picture
+  refine .seq (use_safe h.good.open_) (fun _ x e => ?_) fun _ h => h.elim
+  subst e
+  refine .seq (note_safe (w := w)) (fun _ y c => .look ?_) fun _ h => h.elim
+  exact .seq (judge_safe hi (h.same c)) (fun _ v hv => .pure hv) fun _ => id
+
 theorem present_safe (hi : Calm inner) {a : State} (h : Done w cfg k a s) : Safe (present w cfg inner) s (fun _ t => Done w cfg k a t) (Done w cfg k a) := by
   unfold present
   refine .seq (use_safe h.good.open_) (fun _ x e => ?_) fun _ h => h.elim
   subst e
   refine .seq (ask_safe (w := w)) (fun b y ⟨_, c⟩ => ?_) fun _ h => h.elim
-  have hy := h.same c
-  refine .seq (judge_safe hi hy) (fun _ z hz => ?_) fun _ => id
-  refine .seq (use_safe hz.good.open_) (fun _ x e => .look ?_) fun _ h => h.elim
-  subst e
-  refine .seq (judge_safe hi hz) (fun _ v hv => ?_) fun _ => id
-  refine .seq (use_safe hv.good.open_) (fun _ x e => .pure ?_) fun _ h => h.elim
-  subst e
-  exact hv
+  refine .seq (Q := fun _ t => Done w cfg k a t) (.both ?_) (fun _ _ g => .pure g) fun _ => id
+  exact (judge_safe hi (h.same c)).mono (fun _ _ g => picture_safe hi g) fun _ g => picture_safe hi g
 
 theorem endFrame_safe (hi : Calm inner) (h : Inv w cfg s) : Safe (endFrame w cfg inner) s (fun _ t => Moved w cfg 1 2 s t) (Moved w cfg 1 2 s) := by
   unfold endFrame
@@ -1183,10 +1187,11 @@ theorem endFrame_safe (hi : Calm inner) (h : Inv w cfg s) : Safe (endFrame w cfg
       ⟨d.good.phase .idle, d.later, rfl, d.wanted, d.arms, d.made⟩
     have fin : ∀ x, Done w cfg 2 { s with core := { s.core with phase := .idle } } x → Moved w cfg 1 2 s x := fun x d =>
       ⟨d.good.inv (.inl d.phase), d.later, by have := d.made; simp only at this; rcases this with m | m <;> omega, d.arms⟩
-    refine .seq (Q := fun _ x => Done w cfg 2 { s with core := { s.core with phase := .idle } } x) (.always ?_) (fun r x d => ?_) fin
-    · exact (finish_safe hi g).mono (fun _ x d => idle x d) fun x d => idle x d
-    · refine .seq (present_safe hi d) (fun _ y d => ?_) fin
-      cases r <;> exact .pure (fin y d)
+    let D : State → Prop := Done w cfg 2 { s with core := { s.core with phase := .idle } }
+    refine .seq (Q := fun _ x => D x) (.both ?_) (fun r x d => ?_) fin
+    · refine (Safe.always (Q := fun _ x => D x) (E := D) ?_).mono (fun _ _ d => present_safe hi d) fun _ d => present_safe hi d
+      exact (finish_safe hi g).mono (fun _ x d => idle x d) fun x d => idle x d
+    · cases r.1 <;> exact .pure (fin x d)
   all_goals exact .pure (.stay h)
 
 theorem Inv.same (h : Inv w cfg s) (e : Same w s t) : Inv w cfg t := by
@@ -1299,7 +1304,7 @@ theorem Silent.same {x : State} (h : Silent s t) (e : x.core = t.core) : Silent 
   ⟨⟨by rw [e]; exact h.over.why, by rw [e]; exact h.over.ui, by rw [e]; exact h.over.live⟩, by rw [e]; exact h.made, by rw [e]; exact h.arms⟩
 
 theorem result_silent {r : Except Err Nat} (h : Silent s t) : Safe (result r) t (fun _ x => Silent s x) (fun _ => False) := by
-  cases r <;> exact (note_safe (w := ⟨fun _ => {}, fun _ => 0, fun _ => false⟩)).mono (fun _ _ e => h.same e.core) fun _ => id
+  cases r <;> exact (note_safe (w := ⟨fun _ _ => {}, fun _ => 0, fun _ _ => false⟩)).mono (fun _ _ e => h.same e.core) fun _ => id
 
 theorem reject_silent (h : Over s) : reject w cfg inner s = .ok () s := by
   simp [reject, look, bind, pure, Core.attached, h.ui]
@@ -1309,22 +1314,25 @@ theorem judge_silent {ok : Bool} (h : Over s) : Safe (judge w cfg inner ok) s (f
   refine .ite (fun _ => .pure rfl) fun _ => ?_
   simp [Safe, reject_silent h]
 
+theorem picture_silent (hc : s.core.closed = false) (h : Over s) : Safe (picture w cfg inner) s (fun _ t => Silent s t) (fun _ => False) := by
+  unfold picture
+  refine .seq (use_safe hc) (fun _ v e => ?_) fun _ h => h
+  subst e
+  refine .seq (note_safe (w := w)) (fun _ y c => .look ?_) fun _ h => h
+  have o : Silent v y := (Silent.refl h).same c.core
+  exact .seq (judge_silent o.over) (fun _ u e => .pure (e ▸ o)) fun _ h => h
+
 theorem present_silent (hc : s.core.closed = false) (h : Over s) : Safe (present w cfg inner) s (fun _ t => Silent s t) (fun _ => False) := by
   unfold present
   refine .seq (use_safe hc) (fun _ x e => ?_) fun _ h => h
   subst e
   refine .seq (ask_safe (w := w)) (fun b y ⟨_, c⟩ => ?_) fun _ h => h.elim
   have oy : Silent x y := (Silent.refl h).same c.core
-  refine .seq (judge_silent oy.over) (fun _ z e => ?_) fun _ h => h
+  have cy : y.core.closed = false := by rw [c.core]; exact hc
+  refine .seq (Q := fun _ t => Silent x t) (.both ?_) (fun _ _ g => .pure g) fun _ h => h
+  refine (judge_silent oy.over).mono (fun _ z e => ?_) fun _ h => h.elim
   subst e
-  have cz : z.core.closed = false := by rw [c.core]; exact hc
-  refine .seq (use_safe cz) (fun _ v e => .look ?_) fun _ h => h
-  subst e
-  refine .seq (judge_silent oy.over) (fun _ u e => ?_) fun _ h => h
-  subst e
-  refine .seq (use_safe cz) (fun _ t e => .pure ?_) fun _ h => h
-  subst e
-  exact oy
+  exact (picture_silent cy oy.over).mono (fun _ _ g => oy.trans g) fun _ h => h
 
 /-- UI を諦めた後と片付けた後は、API をどう呼んでも、UI は起こさず、wasm は 1 度も動かさない。ゲームの関数も呼ばない (例外も抜けてこない)。 -/
 theorem step1_silent (h : Inv w cfg s) (o : Over s) : ∀ op, Safe (step1 w cfg inner op) s (fun _ t => Silent s t) (fun _ => False) := by
@@ -1374,15 +1382,16 @@ theorem step1_silent (h : Inv w cfg s) (o : Over s) : ∀ op, Safe (step1 w cfg 
       unfold endFrame
       refine .look ?_
       rw [p]
-      refine .seq (Q := fun _ x => x.core = { s.core with phase := .idle }) (.always ?_) (fun r x e1 => ?_) fun _ h => h
-      · unfold finish
-        refine .look ?_
-        rw [hu]
-        exact .pure rfl
-      · have ox : Over x := by rw [show x = ⟨_, x.soft⟩ from congrArg (fun c => (⟨c, x.soft⟩ : State)) e1]; exact ⟨.inl ⟨e, .inl rfl⟩, hu, hl⟩
-        refine .seq (present_silent (by rw [e1]; exact hc (by rw [p]; nofun)) ox) (fun _ y g => ?_) fun _ => id
-        have g : Silent s y := ⟨g.over, g.made.trans (by rw [e1]), g.arms.trans (by rw [e1])⟩
-        cases r <;> exact .pure g
+      refine .seq (Q := fun _ y => Silent s y) (.both ?_) (fun r y g => ?_) fun _ h => h
+      · refine (Safe.always (Q := fun _ x => x.core = { s.core with phase := .idle }) (E := fun _ => False) ?_).mono (fun r x e1 => ?_) fun _ h => h.elim
+        · unfold finish
+          refine .look ?_
+          rw [hu]
+          exact .pure rfl
+        · have ox : Over x := by rw [show x = ⟨_, x.soft⟩ from congrArg (fun c => (⟨c, x.soft⟩ : State)) e1]; exact ⟨.inl ⟨e, .inl rfl⟩, hu, hl⟩
+          refine (present_silent (by rw [e1]; exact hc (by rw [p]; nofun)) ox).mono (fun _ y g => ?_) fun _ h => h
+          exact ⟨g.over, g.made.trans (by rw [e1]), g.arms.trans (by rw [e1])⟩
+      · cases r.1 <;> exact .pure g
     · simp [endFrame, look, bind, pure, p, Safe]; exact .refl o
   | draw =>
     refine .seq (Q := fun _ t => Silent s t) ?_ (fun _ _ g => result_silent g) fun _ => id
