@@ -19,6 +19,8 @@ private[text] final class Shaped(
     val ends: Array[Int]
 ):
   def count: Int = codes.length
+  /** 覚えておくのに使うメモリの目安 (バイト)。改行だけの文字列は、字形が 1 つもなくても、段落の数だけ場所を取る。 */
+  def bytes: Int = text.length + (codes.length + advances.length + shifts.length + ends.length) * 4
   def same(t: Utf8Text, f: Int, l: Boolean): Boolean = base == f && ligatures == l && text.sameBytes(t)
   def dx(g: Int): Float = if shifts.length == 0 then 0f else shifts(g * 2)
   /** 上向きが正。 */
@@ -51,10 +53,12 @@ private[text] final class Shaper(engine: FontEngine, fonts: Fonts):
   // 2 世代の表。新しいほうがいっぱいになったら古いほうを捨て、使われたものだけが新しいほうへ移る
   private var recent = Shaper.table
   private var older  = Shaper.table
-  private var glyphs = 0
+  private var held   = 0 // recent に入れたものの大きさの和 (バイト)
 
   /** 実際に字形へ直した回数 (計測用)。 */
   var shaped = 0L
+  /** 覚えているものの大きさの和 (計測用)。 */
+  private[text] def kept: Long = recent.total(_.bytes) + older.total(_.bytes)
 
   /** font は読み込み済みの番号。 */
   def apply(text: Utf8Text, font: Int, ligatures: Boolean): Shaped =
@@ -64,19 +68,19 @@ private[text] final class Shaper(engine: FontEngine, fonts: Fonts):
     else
       val old = older(key)
       val s   = if old.same(text, font, ligatures) then old else shape(text, font, ligatures)
-      if recent.size >= MaxEntries || glyphs >= MaxGlyphs then
+      if recent.size >= MaxEntries || held >= MaxBytes then
         older = recent
         recent = Shaper.table
-        glyphs = 0
+        held = 0
       recent(key) = s
-      glyphs += s.count
+      held += s.bytes
       s
 
   /** フォントが変わったので、覚えたものを捨てる。 */
   def clear(): Unit =
     recent = Shaper.table
     older = Shaper.table
-    glyphs = 0
+    held = 0
 
   private def shape(text: Utf8Text, font: Int, ligatures: Boolean): Shaped =
     shaped += 1
@@ -188,9 +192,9 @@ private[text] final class Shaper(engine: FontEngine, fonts: Fonts):
     i == until
 
 private[text] object Shaper:
-  /** 1 世代に覚える文字列の数と、字形の数の上限。 */
+  /** 1 世代に覚える文字列の数と、その大きさの和 (バイト) の上限。どちらかに届いたら、次の世代に移る。 */
   private inline val MaxEntries = 1024
-  private inline val MaxGlyphs  = 65_536
+  private[text] inline val MaxBytes = 1 << 20
   /** 1 度に字形に直す範囲で、飛ばされる文字が続いてよい数。 */
   private[text] inline val MaxIgnored = 64
   private def table = Cache(Shaped.none, MaxEntries * 2)

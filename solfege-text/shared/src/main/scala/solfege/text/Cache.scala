@@ -24,6 +24,8 @@ private[text] final class Cache[A <: AnyRef: ClassTag](none: A, most: Int):
   def size: Int = n
   /** 置き場の数。 */
   def capacity: Int = keys.length
+  /** 入っているものの大きさの和 (計測用)。 */
+  def total(size: A => Int): Long = values.iterator.filter(_ ne none).map(size(_).toLong).sum
 
   def apply(key: Long): A =
     val i = find(key)

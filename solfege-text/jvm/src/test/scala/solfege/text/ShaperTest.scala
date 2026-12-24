@@ -111,6 +111,20 @@ class ShaperTest extends munit.FunSuite:
     assertEquals(r.shaper.shaped, before + 1)
   }
 
+  test("覚えておく量は、字形にならない文字ばかりでも、大きさで決まる") {
+    val r = Rig("all")
+    // 改行は字形にならないが、段落の数だけ場所を取る。1 つが 0.3 MB あまり
+    for i <- 0 until 300 do
+      val s = r(s"$i" + "\n" * 65_000)
+      assert(s.count <= 3 && s.bytes > 300_000)
+      assert(r.shaper.kept <= 2L * (Shaper.MaxBytes + s.bytes), r.shaper.kept.toString)
+    // 短いものなら、数の上限まで覚えている
+    for i <- 0 until 1000 do r(s"短い $i"): Unit
+    val before = r.shaper.shaped
+    for i <- 0 until 1000 do r(s"短い $i"): Unit
+    assertEquals(r.shaper.shaped, before)
+  }
+
   test("ハッシュが 1 か所に集まる文字列ばかりでも、違うものを返さない") {
     val r = Rig("all")
     // 表は、キーに定数を掛けた上位の桁で場所を決める。同じ場所から始まる文字列を探して集める (2048 個の場所のうちの 1 つ)

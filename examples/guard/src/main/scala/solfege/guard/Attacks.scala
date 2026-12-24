@@ -17,11 +17,11 @@ object Attacks:
   private def grey(n: Int): Color = Color.rgb(0x101010 + (n % 200) * 0x010101)
   private def many(n: Int)(f: Int => Iterator[Patch]): Iterator[Patch] = Iterator.range(0, n).flatMap(f)
 
-  /** 字形に直すときに飛ばされる字だけの文字。長さの 2 乗の手間があれば目立つように、設定で許される中でいちばん長い文字列にする。 */
-  private class Skipped(name: String) extends Attack(name):
+  /** 設定で許される中でいちばん長い文字列を、できるだけたくさん、毎フレーム書き換える。どれも、番号の後は同じ字の繰り返し。 */
+  private class Long(name: String, c: Char) extends Attack(name):
     private val bytes = 65_536
     override def limits = Limits(maxStringBytes = bytes)
-    private def text(s: String) = s + "\u00ad" * ((bytes - s.length) / 2)
+    private def text(s: String) = s + c.toString * ((bytes - s.length) / c.toString.getBytes("UTF-8").length)
     def build(p: Pen) = pages(p, limits.maxTextBytes / bytes, 16f)(_ => text(""))
     override def each(p: Pen, n: Int) = many(Patches / (bytes / 24 + 3))(i => one(p.write(i, text(f"$n%04d$i%04d"))))
 
@@ -59,10 +59,14 @@ object Attacks:
       override def each(p: Pen, n: Int) = many(Rewrites)(i => one(p.write(i, f"$n%04d$i%04d" + repeat("か\u3099").drop(8))))
     ,
     // 任意のハイフンは、前の字に付いて働くが、どれも 1 つのまとまりになる。行を分けてよいかを決めるときに見る「前の字」は、ずっと前にある
-    new Skipped("任意のハイフンだけの文字"),
+    new Long("任意のハイフンだけの文字", '\u00ad'),
     // 字詰めの表にハイフンが載っていると、HarfBuzz は、1 つごとに、続くハイフンを飛ばして次の字を探す
-    new Skipped("任意のハイフンだけの文字を、字詰めのあるフォントで"):
+    new Long("任意のハイフンだけの文字を、字詰めのあるフォントで", '\u00ad'):
       override def kerned = true
+    ,
+    // 改行は字形にならない。前に出した文字列を覚えておく量を、字形の数だけで決めていると、いくらでも長いものを覚えることになる
+    new Long("毎フレーム変わる、改行だけの長い文字", '\n'):
+      override def frames = 200
     ,
     new Attack("1 px の字で画面を埋める"):
       def build(p: Pen) = pages(p, Texts, 1f)(_ => repeat("x"))
