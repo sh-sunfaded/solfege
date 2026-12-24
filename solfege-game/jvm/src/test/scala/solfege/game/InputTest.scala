@@ -890,3 +890,17 @@ class InputTest extends FunSuite:
     r.frame()(): Unit
     assertEquals(said, List("+a"))
   }
+
+  test("フォーカスの候補を集め直すと、前に集めた要素を残さない") {
+    val few = NumTopic(0, 1)
+    val r = Rig.of(box((0 until 40).map(i => when(few.bool(0).map(!_ || i == 0))(button(s"$i", at(i * 5, 0, 4, 20))))*))
+    val spots = FocusSpots(r.ui.host.tree, r.layout.rects)
+    def collect(): Int =
+      spots.collect(r.ui.host.tree.noNode)
+      spots.length
+    r.frame()(): Unit
+    assertEquals(collect(), 40)
+    r.frame()(r.ui.topics.put(few, Array(1L)): Unit): Unit
+    assertEquals(collect(), 1)
+    assert((1 until 40).forall(i => spots(i) eq r.ui.host.tree.noNode))
+  }

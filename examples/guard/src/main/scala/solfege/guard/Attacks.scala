@@ -43,6 +43,17 @@ object Attacks:
       def build(p: Pen) = pages(p, Texts, 16f)(i => repeat("aあ"))
       override def each(p: Pen, n: Int) = many(Rewrites)(i => one(p.write(i, f"$n%04d$i%04d" + repeat("aあ").drop(8))))
     ,
+    // 用字系ごとの準備は、使った順の一覧から探される。種類が多いほど、1 字ごとに一覧の奥まで探すことになる
+    new Attack("用字系が 1 字ごとに、何十種類も変わる文字"):
+      private val scripts = Vector(
+        0x3b1, 0x3e2, 0x431, 0x561, 0x5d0, 0x627, 0x710, 0x780, 0x7ca, 0x800, 0x840, 0x905, 0x985, 0xa05, 0xa85, 0xb05, 0xb85, 0xc05, 0xc85, 0xd05, 0xd85,
+        0xe01, 0xe81, 0xf40, 0x1000, 0x10d0, 0x1100, 0x1200, 0x13a0, 0x1401, 0x1681, 0x16a0, 0x1700, 0x1720, 0x1740, 0x1760, 0x1780, 0x1820, 0x1900, 0x1950,
+        0x1980, 0x1a00, 0x1a20, 0x1b05, 0x1b83, 0x1bc0, 0x1c00, 0x1c5a, 0x2c00, 0x2d30, 0x3105, 0xa000, 0xa4d0, 0xa500, 0xa6a0, 0xa800, 0xa840, 0xa882,
+        0xa90a, 0xa930, 0xa984, 0xaa00, 0xaa80, 0xaae0
+      ).map(_.toChar).mkString
+      def build(p: Pen) = pages(p, Texts, 16f)(i => repeat(scripts))
+      override def each(p: Pen, n: Int) = many(Rewrites)(i => one(p.write(i, f"$n%04d$i%04d" + repeat(scripts).drop(8))))
+    ,
     new Attack("結合文字だけの文字"):
       def build(p: Pen) = pages(p, Texts, 16f)(i => repeat("か\u3099"))
       override def each(p: Pen, n: Int) = many(Rewrites)(i => one(p.write(i, f"$n%04d$i%04d" + repeat("か\u3099").drop(8))))
@@ -64,6 +75,18 @@ object Attacks:
     new Attack("毎フレーム、見たことのない大きさの大きな字"):
       def build(p: Pen) = pages(p, 20, 100f)(i => String(Array.tabulate(1000)(k => (0x4e00 + i * 1000 + k).toChar)))
       override def each(p: Pen, n: Int) = many(20)(i => one(p.set(i, Props.FontSize, 100f + n * 0.25f)))
+    ,
+    // 消えた要素のために覚えたものを残していると、要素の番号を変えるたびに溜まっていく
+    new Attack("消えては、別の番号で現れる文字"):
+      private val turn = Rewrites - 5
+      override def frames = 60
+      private def show(p: Pen, n: Int) = many(turn) { k =>
+        val i = (n * turn + k) % Nodes
+        val s = n * turn / Nodes
+        Iterator(p.add(i, p.base, k, NodeKind.Text, s), Patch.text(p.id(i, s), Props.TextContent, "\n" * Bytes))
+      }
+      def build(p: Pen) = show(p, 0)
+      override def each(p: Pen, n: Int) = many(turn)(k => one(Patch.Remove(p.id((n * turn + k) % Nodes, n * turn / Nodes)))) ++ show(p, n + 1)
     ,
     new Attack("文字の総量を超える"):
       def build(p: Pen) = pages(p, Texts + 1, 16f)(_ => "x" * Bytes)
