@@ -31,6 +31,9 @@ object Attacks:
       p.set(i, Props.PositionType, Position.Absolute), p.set(i, Props.Width, Dim.px(1280f)), p.set(i, Props.FontSize, size), p.write(i, text(i))
     )
   )
+  /** i 番目の画像を、左から x の所に置く。 */
+  private def picture(p: Pen, i: Int, x: Int): Iterator[Patch] =
+    one(p.add(i, p.base, i, NodeKind.Image)) ++ p.place(i, x, 0, 20, 20) ++ Iterator(p.set(i, Props.ImageAtlas, AtlasRef.of(i)), p.set(i, Props.ImageSrcSize, Vec2.of(512f, 512f)))
   private def repeat(s: String): String = s * (Bytes / s.getBytes("UTF-8").length)
 
   val all: Vector[Attack] = Vector(
@@ -208,6 +211,19 @@ object Attacks:
           Patch.transition(p.id(i), Props.Opacity, 60_000, Easing.EaseInOut), Patch.transition(p.id(i), Props.CornerRadius, 60_000, Easing.EaseInOut)
         ))
       override def each(p: Pen, n: Int) = many(Nodes)(i => Iterator(p.set(i, Props.BackgroundColor, grey(n + i)), p.set(i, Props.BorderColor, grey(n * 3 + i))))
+    ,
+    new Attack("画面の画像を、上限いっぱいまで、毎フレーム入れ替える"):
+      private val most = 64
+      override def images = 256
+      def build(p: Pen) = many(most)(i => picture(p, i, i * 20 % 1280))
+      override def each(p: Pen, n: Int) = many(most)(i => one(p.set(i, Props.ImageAtlas, AtlasRef.of(i + n * most))))
+    ,
+    // 重ねて、番号を 1 つごとに変えると、どれも別の描画命令になる
+    new Attack("GPU に置けない画像を、描画命令の数だけ重ねる"):
+      override def images = 256
+      override def unplaceable = true
+      def build(p: Pen) = many(4_000)(i => picture(p, i, 0))
+      override def each(p: Pen, n: Int) = one(p.set(0, Props.ImageTint, grey(n)))
     ,
     // ---- 操作 ----
     new Attack("フォーカスできる要素を敷き詰めて、キーを押し続ける"):
