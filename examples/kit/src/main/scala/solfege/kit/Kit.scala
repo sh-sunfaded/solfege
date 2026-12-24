@@ -44,6 +44,16 @@ final class Samples(name: String, capacity: Int):
   def line: String =
     f"$name%-28s p50 ${pct(50) / 1e6}%.4f  p90 ${pct(90) / 1e6}%.4f  p99 ${pct(99) / 1e6}%.4f  p99.9 ${pct(99.9) / 1e6}%.4f  最大 ${max / 1e6}%.4f ms  (n=$n)"
 
+object Memory:
+  /** 使っているメモリ (KiB)。使い終わったものを片付けてから測る。
+    *
+    * ゲーム側の GC (Boehm) は、空いた所を、GC が 7 回ほど回る間だれも触らなければ OS に返す。いつ返すかは決まっていないので、
+    * そこまで進めておかないと、起動のときに使い終わった数 MB (読み込んだ `.cwasm` など) が、途中で「減った」ように見える。
+    */
+  def usedKiB(): Long =
+    for _ <- 1 to 10 do System.gc()
+    Clock.memoryKiB()
+
 object Io:
   def read(path: String): Array[Byte] = Files.readAllBytes(Paths.get(path))
   def write(path: String, b: Array[Byte]): Unit =
