@@ -136,10 +136,10 @@ object Node:
   - `handleInput(入力)`: InFrame の中だけで使え、UI が使ったかをその場で返す
 - **reentrancy禁止**: hostコールバック中のwasm再入はキューに積む。違反時は SolfegeError
 - **フェーズと UI の状態 (v0.11)**: 実装は 2 つの軸に分ける。`Phase` = Uninit / Idle / InFrame / Delivering / Shutdown はフレームのどこにいるか、`UiHealth` = Running / Restarting / Stopped は UI (wasm) が生きているか。UI が止まってもゲームのフレームは回り続けるので、下の Faulted(Restarting) を 1 本の状態機械に混ぜると「再起動待ちの InFrame」を表せない
-- **状態機械 (Q2 拡張)**: Uninit → Idle → InFrame → Delivering → (trap 時) Faulted(Restarting) → Idle、および Shutdown。Delivering は「end_frame 後に wasm が出したイベントをゲームのコールバックへ配る相」とする。コールバック内の `Solfege.*` 呼び出しは次フレームのキューに積むだけ。InFrame 外の `injectEvent` / `pushState` はキューまたは topic ストアへ積み、begin_frame で反映する。trap 検出時は状態機械を Idle へ強制遷移する (F2)
+- **状態機械 (Q2 拡張)**: Uninit → Idle → InFrame → Delivering → (trap 時) Faulted(Restarting) → Idle、および Shutdown。Delivering は「ゲームのコールバックを呼んでいる間」とする (end_frame 後に wasm が出したイベントを配る間のほか、停止の知らせとログの間も。v0.17)。コールバック内の `Solfege.*` 呼び出しは次フレームのキューに積むだけ。InFrame 外の `injectEvent` / `pushState` はキューまたは topic ストアへ積み、begin_frame で反映する。trap 検出時は状態機械を Idle へ強制遷移する (F2)
 - host→wasm の同期呼び出しはイベント時のみ。毎フレームは差分の一方通行
 - **途中で購読された topic (v0.11)**: 画面の切り替えで新しく購読された topic の値は、同じフレームのうちにもう一巡 (begin_frame → state push → end_frame) だけ回して届ける。そうしないと、最初の 1 フレームだけ初期値が見える。二巡目で更に増えたぶんは次のフレームに回す
-- **コールバックの中で呼んだもの (C14、v0.16 で確認)**: Delivering で呼ばれたゲームの関数から `Solfege.*` を呼ぶと、次のように働く。見本のゲーム (`examples/i6/`) では、この決まりのままで困る場面が無かったので、API は変えない。勧める書き方は、**コールバックでは求めを覚えておくだけにして、次のフレームの始めにまとめて行う**。1 フレームのうちに画面が 2 度変わることも、フレームの途中で UI を作り直すこともなくなる
+- **コールバックの中で呼んだもの (C14、v0.16 で確認、v0.17 でどのコールバックでも同じに)**: `on`・`onUiFault`・`onReport` に渡したゲームの関数は、`init`・`recycleUi` や、`endFrame` が画面を作っている途中を含めて、いろいろな所から呼ばれる。どこから呼ばれたときも、その中から `Solfege.*` を呼ぶと次のように働き、途中の処理には割り込まない。見本のゲーム (`examples/i6/`) では、この決まりのままで困る場面が無かったので、API は変えない。勧める書き方は、**コールバックでは求めを覚えておくだけにして、次のフレームの始めにまとめて行う**。1 フレームのうちに画面が 2 度変わることも、フレームの途中で UI を作り直すこともなくなる
 
 | 呼んだもの | 働くとき |
 |---|---|
@@ -148,8 +148,9 @@ object Node:
 | `recycleUi` | 次の `beginFrame` |
 | `resize` | 大きさはその場で変わり、UI には次の `endFrame` で届く |
 | `setFont` / `setAtlas` | その場 |
-| `beginFrame` / `endFrame` / `shutdown` | できない (`InvalidState`)。終わるときは、覚えておいてフレームの後で呼ぶ |
+| `init` / `beginFrame` / `handleInput` / `endFrame` / `shutdown` | できない (`InvalidState`)。終わるときは、覚えておいてフレームの後で呼ぶ |
 
+- **コールバックが例外を投げたとき (v0.17)**: 例外は、ゲームが呼んだ関数 (`endFrame` など) から、そのまま出ていく。残りの知らせは届かないが、UI の停止は数えてあり、止まったインスタンスは残らず、次の `beginFrame` から続けられる
 
 ### 5.4 リソース制限
 

@@ -11,6 +11,11 @@ final class RogueTurn(val gen: Int, val frame: Long, val full: Boolean):
   var bits = 0
   /** Some なら end_frame で止まる。 */
   var fault = Option.empty[SolfegeError]
+  val notices = PatchBuffer()
+  val lines = scala.collection.mutable.ArrayBuffer.empty[String]
+
+  /** イベントを 1 つ送る。 */
+  def notify(kind: Int, a: Long = 0L): Unit = notices.emit(kind, 0L, a, 0L)
 
   /** 中身のない full snapshot か、差分の始まり。 */
   def begin(nodes: Int = 0): Unit =
@@ -18,8 +23,10 @@ final class RogueTurn(val gen: Int, val frame: Long, val full: Boolean):
   def end(): Unit = if full then out.emit(Abi.Op.SnapshotEnd, 0L, frame, 0L)
   def send(ps: Patch*): Unit = PatchCodec.encodeAll(ps, out)
 
-/** 悪意のある UI。`turn` が 1 巡ごとに、好きなパッチ・購読・故障を選ぶ。 */
-final class Rogue(turn: RogueTurn => Unit) extends UiModule:
+/** 悪意のある UI。`turn` が 1 巡ごとに、好きなパッチ・購読・故障・イベント・ログを選ぶ。
+  * @param greeting 作られたときに残すログ
+  */
+final class Rogue(greeting: List[String] = Nil)(turn: RogueTurn => Unit) extends UiModule:
   var created = 0
   /** `arm` に渡った値。 */
   val arms = scala.collection.mutable.ArrayBuffer.empty[Boolean]
@@ -35,6 +42,7 @@ final class Rogue(turn: RogueTurn => Unit) extends UiModule:
     private var frames = 0L
     private var now = RogueTurn(0, 0L, true)
     private var subs = 0
+    private val lines = scala.collection.mutable.ArrayBuffer.from(greeting)
     var value = 0
     private def ok(): Boolean =
       value = 0
@@ -55,6 +63,7 @@ final class Rogue(turn: RogueTurn => Unit) extends UiModule:
     def pushState(topic: Int, version: Int, a: Long, b: Long, c: Long): Boolean = ok()
     def endFrame(): Boolean =
       turn(now)
+      lines ++= now.lines
       subs |= now.subscribe
       value = now.bits
       now.fault.isEmpty
@@ -62,9 +71,10 @@ final class Rogue(turn: RogueTurn => Unit) extends UiModule:
     def arm(building: Boolean): Unit = arms += building
     def patches: PatchSource = now.out
     def overflowed: Int = now.lost
-    def notices: PatchSource = PatchBuffer()
+    def notices: PatchSource = now.notices
     def subscriptions: Int = subs
     def setClock(ms: Long): Unit = ()
-    def drainLogs(f: String => Unit): Unit = ()
+    def drainLogs(f: String => Unit): Unit =
+      while lines.nonEmpty do f(lines.remove(0))
     def fuelUsed: Long = 0L
     def close(): Unit = ()
