@@ -13,7 +13,7 @@ val munitCheckVersion = "1.3.1"
 
 ThisBuild / scalaVersion := scala3
 ThisBuild / organization := "solfege"
-ThisBuild / version      := "0.1.0-SNAPSHOT"
+ThisBuild / version      := "0.1.0"
 
 val commonScala3 = Seq(
   scalacOptions ++= Seq(
