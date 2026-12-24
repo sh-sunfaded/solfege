@@ -1,59 +1,65 @@
 import Answers.Tree
 import Answers.Small
 import Answers.Emit
+import Answers.Glyphs
 /-!
 使い方 (`proofs/` で):
 
-* `lake exe answers` … 答え (`proofs/answers/*.txt`) を書き直す
-* `lake exe answers tree <種>` … 1 つの種について、フレームごとの詳しい様子を出す
+* `lake exe answers` … 答え (`proofs/expected/*.txt`) を書き直す
+* `lake exe answers tree <種>`・`glyphs <種>` … 1 つの種について、フレームごとの詳しい様子を出す
 -/
 open Solfege Solfege.Answers
 
 def write (name head : String) (lines : Array String) : IO Unit := do
-  IO.FS.createDirAll "answers"
-  IO.FS.writeFile s!"answers/{name}.txt" (s!"# {head}\n" ++ String.join (lines.toList.map (· ++ "\n")))
+  IO.FS.createDirAll "expected"
+  IO.FS.writeFile s!"expected/{name}.txt" (s!"# {head}\n" ++ String.join (lines.toList.map (· ++ "\n")))
+
+/-- 種ごとの答えを、並べて作る。 -/
+def each (n : Nat) (f : Nat → IO α) : IO (Array α) := do
+  let tasks ← (Array.range n).mapM fun seed => IO.asTask (f seed)
+  tasks.mapM fun t => IO.ofExcept t.get
 
 def tree : IO Unit := do
-  let mut out := #[]
-  let mut codes := Array.replicate 24 0
-  let mut frames := 0
-  let mut patches := 0
-  let mut rebuilt := 0
-  let mut carried := 0
-  for seed in [0:120] do
-    let s ← treeRun seed fun _ => pure ()
-    out := out.push s!"{seed} {s.patches} {hex s.hash}"
-    codes := codes.zipWith (· + ·) s.codes
-    frames := frames + Answers.frames
-    patches := patches + s.patches
-    rebuilt := rebuilt + s.rebuilt
-    carried := carried + s.carried
-  let total := s!"total {frames} {patches} {rebuilt} {carried} {" ".intercalate (codes.toList.map toString)}"
+  let runs ← each 120 fun seed => treeRun seed fun _ => pure ()
+  let out := runs.mapIdx fun seed s => s!"{seed} {s.patches} {hex s.hash}"
+  let sum (f : State → Nat) : Nat := runs.foldl (fun n s => n + f s) 0
+  let codes := runs.foldl (fun n s => n.zipWith (· + ·) s.codes) (Array.replicate 24 0)
+  let total := s!"total {runs.size * frames} {sum (·.patches)} {sum (·.rebuilt)} {sum (·.carried)} {" ".intercalate (codes.toList.map toString)}"
   write "tree" "木とパッチの読み取り: 種・パッチの数・要約。最後の行は、フレーム・パッチ・組み立て直し・見つかった前の Id の数と、エラー番号ごとの回数" (out.push total)
 
 def small : IO Unit := do
-  let mut out := #[]
-  for p in [0:260] do
+  let values ← each 260 fun p => do
     let (n, h) := valueRun p
-    out := out.push s!"value {p} {n} {hex h}"
-  for (k, n, h) in utf8Run do
-    out := out.push s!"utf8 {k} {n} {hex h}"
-  for seed in [0:40] do
+    return s!"value {p} {n} {hex h}"
+  let utf8 := utf8Run.toArray.map fun (k, n, h) => s!"utf8 {k} {n} {hex h}"
+  let maps ← each 40 fun seed => do
     let (n, h) ← mapRun seed
-    out := out.push s!"map {seed} {n} {hex h}"
-  write "small" "値の検査 (プロパティ・受け付けた数・要約)、UTF-8 (長さ・正しい数・要約)、安定キーの表 (種・読み飛ばした数・要約)" out
+    return s!"map {seed} {n} {hex h}"
+  write "small" "値の検査 (プロパティ・受け付けた数・要約)、UTF-8 (長さ・正しい数・要約)、安定キーの表 (種・読み飛ばした数・要約)" (values ++ utf8 ++ maps)
 
 def emit : IO Unit := do
-  let mut out := #[]
-  for seed in [0:40] do
+  let out ← each 40 fun seed => do
     let (n, h) ← emitRun seed
-    out := out.push s!"{seed} {n} {hex h}"
+    return s!"{seed} {n} {hex h}"
   write "emit" "import のバッファ: 種・止めた回数・要約" out
+
+def glyphs : IO Unit := do
+  let caches ← each 40 fun seed => do
+    let (n, h) ← cacheRun seed
+    return s!"cache {seed} {n} {hex h}"
+  let stores ← each 40 fun seed => do
+    let r ← glyphRun seed fun _ => pure ()
+    return s!"store {seed} {r.store.pages} {r.store.evictions} {" ".intercalate (r.seen.toList.map toString)} {hex r.hash}"
+  write "glyphs" "忘れてもよいものの表 (種・見つかった数・要約)、字形の絵の置き場 (種・板の数・空にした回数・置いた絵・空白・置けない・手間切れ・要約)"
+    (caches ++ stores)
 
 def main (args : List String) : IO UInt32 := do
   match args with
-  | [] => tree; small; emit; return 0
+  | [] => tree; small; emit; glyphs; return 0
   | ["tree", seed] =>
     let _ ← treeRun seed.toNat! IO.println
     return 0
-  | _ => IO.eprintln "使い方: answers [tree <種>]"; return 2
+  | ["glyphs", seed] =>
+    let _ ← glyphRun seed.toNat! IO.println
+    return 0
+  | _ => IO.eprintln "使い方: answers [tree <種> | glyphs <種>]"; return 2

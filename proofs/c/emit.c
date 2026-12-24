@@ -1,5 +1,5 @@
 // wasm から呼ばれる側のバッファの突き合わせ。proofs/Answers/Emit.lean と同じ操作を、実物の関数 (slf_wasmtime.c) に対して行う。
-// scripts/run-proofs.sh が ASan と UBSan を付けて動かし、proofs/answers/emit.txt と比べる。
+// scripts/run-proofs.sh が ASan と UBSan を付けて動かし、proofs/expected/emit.txt と比べる。
 static void* the_inst;
 #include <wasm.h>
 #include <wasmtime.h>

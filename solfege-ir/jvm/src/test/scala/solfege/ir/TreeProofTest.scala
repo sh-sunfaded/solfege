@@ -1,25 +1,10 @@
 package solfege.ir
 
-import java.nio.file.{Files, Path}
-
-/** `proofs/Answers` (Lean) と同じ乱数。引き方を変えるときは、両方を直すこと。 */
-final class ProofRandom(seed: Long):
-  private var s = LongMap.mix(seed)
-  def next(): Long =
-    val r = LongMap.mix(s)
-    s += 0x9e3779b97f4a7c15L
-    r
-  def below(n: Int): Int = ((next() >>> 1) % n).toInt
-  def chance(percent: Int): Boolean = below(100) < percent
-  def pick(xs: Array[Long]): Long = xs(below(xs.length))
-
-object ProofRandom:
-  /** 要約に 1 語を足す。 */
-  def add(h: Long, x: Long): Long = LongMap.mix(h ^ x)
+import solfege.proof.{Proof, ProofRandom}
 
 /** `proofs/Answers/Tree.lean` と同じ入力を、実物の `RetainedTree` に当てる。 */
 final class ProofTree(seed: Int, say: Option[String => Unit]):
-  import ProofRandom.add
+  import Proof.add
 
   /** 兄弟の多い木を作る */
   private val wide = seed % 5 == 4
@@ -339,7 +324,7 @@ final class ProofTree(seed: Int, say: Option[String => Unit]):
         if rnd.chance(10) then buf.truncate(rnd.below(buf.length + 1))
       say.foreach { p =>
         (0 until buf.length).foreach { i =>
-          p(s"  ${ProofAnswers.hex(buf.op(i).toLong & 0xffffffffL)} ${ProofAnswers.hex(buf.id(i))} ${ProofAnswers.hex(buf.a(i))} ${ProofAnswers.hex(buf.b(i))}")
+          p(s"  ${Proof.hex(buf.op(i).toLong & 0xffffffffL)} ${Proof.hex(buf.id(i))} ${Proof.hex(buf.a(i))} ${Proof.hex(buf.b(i))}")
         }
       }
       val e = t.apply(buf, frame)
@@ -352,7 +337,7 @@ final class ProofTree(seed: Int, say: Option[String => Unit]):
       told.foreach(id => hash = add(hash, id))
       hash = add(hash, summary())
       say.foreach(_(s"$k: ${buf.length} patches, error $e at ${t.failedAt}, work ${t.lastWork}, nodes ${t.nodeCount}, text ${t.textLength}, " +
-        s"told ${told.map(ProofAnswers.hex)}, ${ProofAnswers.hex(hash)}"))
+        s"told ${told.map(Proof.hex)}, ${Proof.hex(hash)}"))
       val bad = t.checkInvariants()
       if bad.nonEmpty then throw new AssertionError(s"seed=$seed frame=$k: ${bad.mkString("; ")}")
       patches += buf.length
@@ -377,36 +362,27 @@ final class ProofTree(seed: Int, say: Option[String => Unit]):
     }
 
 object ProofTree:
+  val Frames = 250
   private val scrolls = Array(0L, 0x80000000L, 0x3f800000L, 0x41200000L)
 
-object ProofAnswers:
-  val Frames = 250
-
-  def hex(x: Long): String = String.format("%016x", Long.box(x))
-
-  /** 答えのファイル (見出しを除いた行)。 */
-  def lines(name: String): Vector[String] =
-    val file = Iterator.iterate(Path.of("").toAbsolutePath)(_.getParent).map(_.resolve(s"proofs/answers/$name.txt")).take(8).find(Files.exists(_))
-    val path = file.getOrElse(throw new AssertionError(s"proofs/answers/$name.txt が見つからない"))
-    Files.readString(path).linesIterator.filterNot(_.startsWith("#")).toVector
-
+object ProofTreeTrace:
   /** 1 つの種について、フレームごとの詳しい様子を出す (`lake exe answers tree <種>` と見比べる)。 */
-  def main(args: Array[String]): Unit = ProofTree(args(0).toInt, Some(println)).run(Frames)
+  def main(args: Array[String]): Unit = ProofTree(args(0).toInt, Some(println)).run(ProofTree.Frames)
 
 /** Lean で証明した関数と、ここの実装が、同じ入力に同じ答えを出すこと。答えは `scripts/run-proofs.sh` が書き出す。 */
-class ProofAnswersTest extends munit.FunSuite:
-  import ProofRandom.add
+class TreeProofTest extends munit.FunSuite:
+  import Proof.add
 
   test("木とパッチの読み取りが、証明した関数と同じ答えを出す (30,000 フレーム)") {
-    val want   = ProofAnswers.lines("tree")
+    val want   = Proof.lines("tree")
     val codes  = new Array[Int](24)
     var frames, patches, rebuilt, carried = 0
     want.init.foreach { line =>
       val seed = line.takeWhile(_ != ' ').toInt
       val r = ProofTree(seed, None)
-      r.run(ProofAnswers.Frames)
-      assertEquals(s"$seed ${r.patches} ${ProofAnswers.hex(r.hash)}", line)
-      frames += ProofAnswers.Frames
+      r.run(ProofTree.Frames)
+      assertEquals(s"$seed ${r.patches} ${Proof.hex(r.hash)}", line)
+      frames += ProofTree.Frames
       patches += r.patches
       rebuilt += r.rebuilt
       carried += r.carried
@@ -439,7 +415,7 @@ class ProofAnswersTest extends munit.FunSuite:
     if unit < 4 then (v & 0xffffffffL) | (unit.toLong << 32) else v
 
   test("値の検査が、証明した関数と同じ答えを出す (プロパティごとに 2,000 個)") {
-    ProofAnswers.lines("small").filter(_.startsWith("value ")).foreach { line =>
+    Proof.lines("small").filter(_.startsWith("value ")).foreach { line =>
       val p = line.split(' ')(1).toInt
       val r = ProofRandom(1000L + p)
       var h = 0L
@@ -449,7 +425,7 @@ class ProofAnswersTest extends munit.FunSuite:
         if e == PatchError.Ok then good += 1
         h = add(h, e.toLong)
       }
-      assertEquals(s"value $p $good ${ProofAnswers.hex(h)}", line)
+      assertEquals(s"value $p $good ${Proof.hex(h)}", line)
     }
   }
 
@@ -466,7 +442,7 @@ class ProofAnswersTest extends munit.FunSuite:
       ok
     def one(len: Int): Unit = h = add(h, if valid(len) then 1L else 0L)
     def done(len: Int): Unit =
-      out += s"utf8 $len $n ${ProofAnswers.hex(h)}"
+      out += s"utf8 $len $n ${Proof.hex(h)}"
       h = 0L
       n = 0
     val all = 0 until 256
@@ -503,11 +479,11 @@ class ProofAnswersTest extends munit.FunSuite:
       b(4) = w.toByte
       one(5)
     done(5)
-    assertEquals(out.result(), ProofAnswers.lines("small").filter(_.startsWith("utf8 ")))
+    assertEquals(out.result(), Proof.lines("small").filter(_.startsWith("utf8 ")))
   }
 
   test("安定キーの表が、証明した関数と同じ答えを出す") {
-    ProofAnswers.lines("small").filter(_.startsWith("map ")).foreach { line =>
+    Proof.lines("small").filter(_.startsWith("map ")).foreach { line =>
       val seed = line.split(' ')(1).toInt
       val r = ProofRandom(2000L + seed)
       val m = LongMap()
@@ -526,6 +502,6 @@ class ProofAnswersTest extends munit.FunSuite:
           h = add(h, m.skipped)
         }
       }
-      assertEquals(s"map $seed ${m.skipped} ${ProofAnswers.hex(h)}", line)
+      assertEquals(s"map $seed ${m.skipped} ${Proof.hex(h)}", line)
     }
   }

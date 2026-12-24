@@ -36,10 +36,11 @@ private[text] final class GlyphStore(engine: FontEngine, val pages: GlyphPages):
   private val packers  = Array.fill(GlyphPages.Max)(Skyline(GlyphPages.Size - 1))
   private val used     = new Array[Long](GlyphPages.Max)
   private var paint    = 0L // 何回目の描画か
-  private var work     = 0L // 絵を用意するのにかけた手間。`collect` と `begin` で 0 に戻す
   private val image    = GlyphImage()
   private val arrived  = SdfImage()
 
+  /** 絵を用意するのにかけた手間。`collect` と `begin` で 0 に戻す。 */
+  var work = 0L
   /** 板を空にした回数。変わったら、覚えておいた `Cell` は引き直す。 */
   var evictions = 0
   /** 距離の絵を受け取った回数。変わったら、待っていた字は引き直す。 */
