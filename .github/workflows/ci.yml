@@ -182,6 +182,12 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: sbt
+          # 要るライブラリがほかの job より少ないので、写しの鍵を分ける (同じ鍵だと、先に終わったほうの中身だけが残る)
+          cache-dependency-path: |
+            build.sbt
+            project/*
+            examples/fuda/build.sbt
+            examples/fuda/project/*
       - uses: sbt/setup-sbt@2d98761b02a153b0c275caec4789da651da234dd # v1.6.1
       - name: ネイティブの道具 (Linux)
         if: runner.os == 'Linux'
