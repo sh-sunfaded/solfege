@@ -18,7 +18,9 @@ final class TextEngine(engine: FontEngine):
   /** 字形の絵。変わった行を GPU へ送ること。 */
   val pages: GlyphPages = GlyphPages()
   private val store = GlyphStore(engine, pages)
+  /** 組んだ結果。添字は `TreeNode.index`。木にいる文字の要素のぶんだけを持つ (`refresh`)。 */
   private var nodes = new Array[NodeText](0)
+  private var shape = -1L // 直前の `refresh` での `structureRevision`
   private var waited = false // 直前に描いた画面に代用品があったか
 
   /** フォントを読む。font は `FontRef` の番号。読めたら、測った寸法はすべて無効になる。 */
@@ -41,13 +43,25 @@ final class TextEngine(engine: FontEngine):
   /** フレームの始めに呼ぶ。別のスレッドで作っていた字形を受け取る。画面を描き直すとよくなるなら true。 */
   def collect(): Boolean = store.collect() && waited
 
-  /** このフレームに変わった文字を調べる。`tree` の dirty が残っているうちに、`measure` と `draw` より前に呼ぶ。 */
+  /** このフレームに変わった文字と、いなくなった要素のぶんを捨てる。`tree` の dirty が残っているうちに、`measure` と `draw` より前に呼ぶ。
+    *
+    * 文字列の量には上限があるが、それは今の木にいるぶんだけの話なので、いなくなった要素のぶんを残すと、番号を変えながら文字を出しては
+    * 消す UI に、いくらでもメモリを使わされる。
+    */
   def refresh(tree: RetainedTree): Unit =
     if nodes.length < tree.capacity then
       val more = Array.fill(tree.capacity)(NodeText.none)
       System.arraycopy(nodes, 0, more, 0, nodes.length)
       nodes = more
     var i = 0
+    if shape != tree.structureRevision then
+      shape = tree.structureRevision
+      while i < nodes.length do
+        if nodes(i) ne NodeText.none then
+          val n = tree.nodeAt(i)
+          if n.kind != Text || n.id != nodes(i).id then nodes(i) = NodeText.none
+        i += 1
+    i = 0
     while i < tree.dirtyCount do
       val n = tree.dirtyNode(i)
       if n.kind == Text && (tree.dirtyBitsOf(n) & (TreeNode.DirtyText | TreeNode.DirtyNew)) != 0 then nodes(n.index) = NodeText.none
@@ -83,6 +97,9 @@ final class TextEngine(engine: FontEngine):
     if (color & 0xff) != 0 then draw(scene, block(NodeText(Id.none, text, style, fonts.version), w), x, y, w, w, color, 1f)
 
   def close(): Unit = engine.close()
+
+  /** 組んだ結果を持っている要素の数 (計測用)。 */
+  private[text] def kept: Int = nodes.count(_ ne NodeText.none)
 
   // ---- 組む ----
   private def of(n: TreeNode): NodeText =

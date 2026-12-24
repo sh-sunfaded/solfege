@@ -28,7 +28,7 @@ object Main:
     val some = Attacks.all.zipWithIndex.collect {
       case (a, i) if i % args.int("parts", 1) == part && (args.positional.isEmpty || args.positional.exists(a.name.contains(_))) => a
     }
-    some.foreach(a => Bout(a, font(a)).run(args.int("frames", 12)))
+    some.foreach(a => Bout(a, font(a)).run(args.int("frames", a.frames)))
     some.filter(_.refused.nonEmpty).foreach(a => Bout(a, font(a)).leave())
     Check.finish()
 

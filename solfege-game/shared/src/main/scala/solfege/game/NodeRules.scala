@@ -167,6 +167,7 @@ final class FocusSpots(tree: RetainedTree, rects: Rects):
 
   /** 木の順に集める。modal があればその中だけ。 */
   def collect(modal: TreeNode): Unit =
+    val before = n
     n = 0
     if modal eq nil then
       Layer.values.foreach { l =>
@@ -174,6 +175,11 @@ final class FocusSpots(tree: RetainedTree, rects: Rects):
         under(r, 0f, 0f, 0f, 0f, rects.w(r.index), rects.h(r.index))
       }
     else visit(modal, 0f, 0f, 0f, 0f, rects.w(Layer.Popup.code), rects.h(Layer.Popup.code))
+    // 前に集めたものを残さない。もう木にいない要素は、その子孫と文字まで抱えている
+    var i = n
+    while i < before do
+      nodes(i) = nil
+      i += 1
 
   private def under(p: TreeNode, ox: Float, oy: Float, x0: Float, y0: Float, x1: Float, y1: Float): Unit =
     var i = 0

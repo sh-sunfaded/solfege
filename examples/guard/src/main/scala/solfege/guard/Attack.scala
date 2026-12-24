@@ -24,6 +24,8 @@ abstract class Attack(val name: String):
   def each(p: Pen, n: Int): Iterator[Patch] = Iterator.empty
   /** 同じフレームに届く入力。 */
   def input(n: Int): Seq[Input] = Nil
+  /** 画面ができてから続けるフレームの数。 */
+  def frames: Int = 12
   /** 1 フレームおきに出力をあふれさせ、画面全体を送り直す。そのときは `build` だけを使う。 */
   def resend: Boolean = false
   def limits: Limits = Limits()
