@@ -1,76 +1,53 @@
 package solfege.ir
 
-/** Long → Int の開番地ハッシュ表 (boxing なし)。値は 0 以上であること。
+/** Long → Int の開番地ハッシュ表 (boxing なし)。入れる数の上限を先に決めて使う。値は 0 以上であること。
   *
-  * 安定キー → ノード番号のような小さい表に使う。キー 0 も入れられる。
+  * 安定キー → ノード番号のような、作っては捨てる表に使う。キー 0 も入れられる。
   */
-final class LongMap(initialCapacity: Int = 16):
-  private var cap  = LongMap.roundUp(initialCapacity)
-  private var keys = new Array[Long](cap)
-  private var vals = Array.fill(cap)(-1) // -1 = 空
+final class LongMap:
+  private var keys = new Array[Long](8)
+  private var vals = Array.fill(8)(-1) // -1 = 空
   private var n    = 0
+  /** 引いたり入れたりするときに、別のキーが入っていて読み飛ばした場所の数 (これまでの合計)。キーを選べば、いくらでも 1 か所に
+    * 集められる。外から来たキーを入れる側は、これで手間を数えること。
+    */
+  var skipped = 0L
 
   def size: Int = n
+  /** 用意してある場所の数。 */
+  private[ir] def capacity: Int = vals.length
 
-  def clear(): Unit =
-    if n > 0 then
-      java.util.Arrays.fill(vals, -1)
-      n = 0
+  /** 空にして、`room` 個まで入れられるようにする。 */
+  def reset(room: Int): Unit =
+    // 半分より多くは詰めない
+    if vals.length < room * 2 then
+      val cap = Integer.highestOneBit(room * 2 - 1) * 2
+      keys = new Array[Long](cap)
+      vals = new Array[Int](cap)
+    java.util.Arrays.fill(vals, -1)
+    n = 0
 
   /** 見つからなければ -1。 */
-  def get(k: Long): Int =
-    var i = slot(k)
-    while vals(i) >= 0 && keys(i) != k do i = (i + 1) & (cap - 1)
-    vals(i)
+  def get(k: Long): Int = vals(place(k))
 
-  def contains(k: Long): Boolean = get(k) >= 0
+  /** まだないキーなら入れる。`reset` で決めた数を超えて入れてはならない。 */
+  def add(k: Long, v: Int): Unit =
+    val i = place(k)
+    if vals(i) < 0 then
+      keys(i) = k
+      vals(i) = v
+      n += 1
 
-  def put(k: Long, v: Int): Unit =
-    if (n + 1) * 4 > cap * 3 then grow()
-    var i = slot(k)
-    while vals(i) >= 0 && keys(i) != k do i = (i + 1) & (cap - 1)
-    if vals(i) < 0 then n += 1
-    keys(i) = k
-    vals(i) = v
-
-  def remove(k: Long): Unit =
-    var i = slot(k)
-    while vals(i) >= 0 && keys(i) != k do i = (i + 1) & (cap - 1)
-    if vals(i) >= 0 then
-      n -= 1
-      vals(i) = -1
-      // 後続を詰め直す (墓標を置かない)
-      var j = (i + 1) & (cap - 1)
-      while vals(j) >= 0 do
-        val kj = keys(j)
-        val vj = vals(j)
-        vals(j) = -1
-        var t = slot(kj)
-        while vals(t) >= 0 do t = (t + 1) & (cap - 1)
-        keys(t) = kj
-        vals(t) = vj
-        j = (j + 1) & (cap - 1)
-
-  private def slot(k: Long): Int = LongMap.mix(k).toInt & (cap - 1)
-
-  private def grow(): Unit =
-    val ok = keys
-    val ov = vals
-    cap *= 2
-    keys = new Array[Long](cap)
-    vals = Array.fill(cap)(-1)
-    n = 0
-    var i = 0
-    while i < ov.length do
-      if ov(i) >= 0 then put(ok(i), ov(i))
-      i += 1
+  /** k のある場所。なければ、入れるべき空き。空きは必ずある。 */
+  private def place(k: Long): Int =
+    val mask  = vals.length - 1
+    val first = LongMap.mix(k).toInt & mask
+    var i     = first
+    while vals(i) >= 0 && keys(i) != k do i = (i + 1) & mask
+    skipped += (i - first) & mask
+    i
 
 object LongMap:
-  private def roundUp(n: Int): Int =
-    var c = 8
-    while c < n do c *= 2
-    c
-
   /** splitmix64 の仕上げ。連番キーでも偏らせない。 */
   def mix(x: Long): Long =
     var z = x + 0x9e3779b97f4a7c15L

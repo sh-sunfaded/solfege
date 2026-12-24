@@ -5,7 +5,7 @@ import scala.collection.mutable.ArrayBuffer
 import solfege.gfx.{AtlasPool, Gfx, ImageData, Scene}
 import solfege.host.*
 import solfege.ir.*
-import solfege.layout.LayoutEngine
+import solfege.layout.{LayoutEngine, LayoutError}
 import solfege.text.{FontEngine, TextEngine, TextStyle}
 
 /** ゲームに組み込む Solfege 一式 (SPEC §5.3 / §6 / §16)。
@@ -29,7 +29,8 @@ final class Solfege(
 ):
   private val cfg   = host.cfg
   private val pool  = AtlasPool(gfx, cfg.atlasBudgetMiB.toLong << 20)
-  private var stale = true // 木は変わっていないが描き直しが要る
+  private var stale   = true  // 木は変わっていないが描き直しが要る
+  private var noticed = false // UI を諦めたことを画面に出した
 
   private val scroller    = Scroller(host.tree, layout.rects)
   private val router      = InputRouter(host, layout.rects, scroller)
@@ -87,7 +88,9 @@ final class Solfege(
         case -1 => Left(SolfegeError.ConfigInvalid(field, s"$name は登録されていません"))
         case i  => Right(i)
 
-  /** 別のスレッドで作っている大きな文字の数。0 でない間は代わりの絵で描いていて、できしだい差し替わる。 */
+  /** まだ仕上がっていない文字の数の目安。別のスレッドで作っている大きな文字と、1 フレームでは描ききれなかった文字がある。
+    * 0 でない間は、代わりの絵で描いているか、まだ出ていない文字があり、できしだい差し替わる。
+    */
   def lettersPending: Int = text.pending
 
   /** フレームを始める。フレームの外で届いた入力をここで処理する (結果は `takeConsumed`)。
@@ -99,16 +102,18 @@ final class Solfege(
       frameUs = math.max(0L, dtUs)
       handled.clear()
       router.begin(frameUs)
-      var e = queue.pop()
-      while e.nonEmpty do
-        e.foreach(x => handled += Handled(x, router.route(x)))
-        e = queue.pop()
+      queue.drain(handled)(router.route)
       val merged = queue.takeMerged()
       if merged > 0 then host.event(Event.QueueOverflow(merged)): Unit
     }
 
+
+
   // ---- 入力 (SPEC §8) ----
   /** 入力を 1 つ渡し、UI が使ったかをその場で返す。`beginFrame` と `endFrame` の間で呼ぶ。
+    *
+    * 移動は、呼ぶたびにポインタの下を探す。1 フレームにいくつも届いたら、最後のものだけを渡せばよい
+    * (フレームの外で `injectEvent` に渡しておけば、そうなる)。
     *
     * true ならゲームでは使わないこと。UI が止まっている間は false になる (UI が押したのを受け取っていたものを離したときだけ true)。
     * この入力の処理で UI が止まったら、その理由を返す。false と同じに扱ってよい。
@@ -150,43 +155,61 @@ final class Solfege(
 
   /** UI を動かして画面を作り、GPU へ送る。レンダーパスの外で呼ぶこと。
     *
-    * UI が止まったフレームでも、そのとき見せられる画面を用意してからエラーを返す。
+    * UI が止まったフレームでも、そのとき見せられる画面を用意してからエラーを返す。ゲームの関数が投げた例外も、画面を用意してから出ていく。
     */
   def endFrame(): Result[SolfegeError, FrameInfo] =
     if host.phase != Phase.InFrame then host.endFrame() // 呼ぶ順序の誤り。理由は host が返す
     else
-      val r = host.endFrame()
-      val shown = present()
+      var shown: Result[SolfegeError, Unit] = Right(())
+      val r = try host.endFrame() finally shown = present()
       animating = transitions.moving || scroller.moving
       // 動いている途中のもの、知らせていないこと、届いていない絵があれば、次のフレームも要る
       val more = animating || router.hasNews || queue.length > 0 || text.pending > 0
       r.flatMap(info => shown.map(_ => if more then info.copy(needsNextFrame = true) else info))
 
-  /** レイアウト → 入力の対象の選び直し → Scene → アップロード。 */
+  /** レイアウトを決めて、画面を作り、GPU へ送る。
+    *
+    * 木のどこが変わったかの一覧は、次の `beginFrame` で消える。途中でやめると、その変化は画面に出ないまま残るので、`host.reject` から
+    * ゲームの関数の例外が抜けてくるときも、残りは必ず済ませる。
+    */
   private def present(): Result[SolfegeError, Unit] =
     val t0 = nowNs()
-    val tree = host.tree
     if text.collect() then stale = true
-    text.refresh(tree)
+    text.refresh(host.tree)
     // 位置を決められなくても、前のフレームの位置のまま描く
-    val placed = layout.run(tree, host.surfaceWidth.toFloat, host.surfaceHeight.toFloat).left.map(SolfegeError.LayoutFailed(_))
-    val changed = placed.contains(true) || tree.dirtyCount > 0
+    layout.run(host.tree, host.surfaceWidth.toFloat, host.surfaceHeight.toFloat) match
+      case Right(moved) => show(t0, moved)
+      case Left(LayoutError.TooMuchWork(most)) =>
+        Left(try host.reject(s"レイアウトの手間が上限 ($most) を超えました") finally show(t0, false): Unit)
+      case Left(LayoutError.Failed(r)) =>
+        show(t0, false): Unit
+        Left(SolfegeError.LayoutFailed(r))
+
+  /** 入力の対象の選び直し → Scene → アップロード。
+    * @param t0 レイアウトを始めた時刻
+    * @param moved 要素の位置か大きさが変わった
+    */
+  private def show(t0: Long, moved: Boolean): Result[SolfegeError, Unit] =
+    val changed = moved || host.tree.dirtyCount > 0
     // 止まっていたものが動き出すフレームが長くても、動きの始めを飛ばさない
     val step = if animating then frameUs else math.min(frameUs, Solfege.FirstStepUs)
     router.settle(changed, step)
     val t1 = nowNs()
     layoutNs = t1 - t0
     val restyled = router.takeChanged()
-    repainted = changed || stale || restyled || transitions.moving
+    val notice   = host.gaveUp.nonEmpty && !noticed
+    repainted = changed || stale || restyled || transitions.moving || notice
     val ready =
       if repainted then
         stale = false
         host.gaveUp match
-          case Some(e) => unavailable(e)
-          case None    => painter.paint(host.surfaceWidth, host.surfaceHeight, step)
+          case Some(e) =>
+            noticed = true
+            unavailable(e)
+          case None => painter.paint(host.surfaceWidth, host.surfaceHeight, step)
         pool.prepare(scene).left.map(SolfegeError.GfxFailed(_)).flatMap { _ =>
-          if text.missing == 0 then Right(())
-          else Left(SolfegeError.LimitExceeded(s"1 画面に出せる字形の数 (${text.missing} 字を描けませんでした)"))
+          if text.missing > 0 then Left(SolfegeError.LimitExceeded(s"1 画面に出せる字形の数 (${text.missing} 字を描けませんでした)"))
+          else Right(())
         }
       else Right(())
     val t2 = nowNs()
@@ -195,7 +218,8 @@ final class Solfege(
     val glyphs = gfx.uploadGlyphs(text.pages)
     val sent   = gfx.upload(scene)
     uploadNs = nowNs() - t2
-    placed.flatMap(_ => ready).flatMap(_ => glyphs.flatMap(_ => sent).left.map(SolfegeError.GfxFailed(_)))
+    if repainted && scene.truncated then Left(host.reject("1 画面に描ける量を超えました"))
+    else ready.flatMap(_ => glyphs.flatMap(_ => sent).left.map(SolfegeError.GfxFailed(_)))
 
   /** UI を諦めた後に出す画面 (SPEC §15.3)。wasm にも登録したフォントにも頼らない。 */
   private def unavailable(e: SolfegeError): Unit =
@@ -235,5 +259,6 @@ final class Solfege(
 object Solfege:
   /** 止まっていたアニメーションが動き出すフレームで進める時間の上限 (µs)。 */
   private inline val FirstStepUs = 16_667L
+
   /** 内蔵フォント (ASCII だけ) で書くお知らせの文字。 */
   private val notice = TextStyle(font = FontEngine.Builtin, size = 16f)

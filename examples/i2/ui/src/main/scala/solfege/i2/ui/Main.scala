@@ -145,6 +145,13 @@ object Main extends SolfegeApp:
       box(at(440, 150, 60, 60), overflow := Overflow.Hidden, icon(1, at(-20, -20, 80, 80)))
     )
 
+  /** 画像を 200 枚 (番号 0〜199) と、文字を 1 つ、同時に出す。登録されていない番号は透明になる。 */
+  private def crowd(): Element = box(
+    at(0, 0, 640, 480),
+    style((0 until 200).map(i => image(AtlasRef.of(i), Vec2.of(0f, 0f), Vec2.of(1f, 1f), at(i % 20 * 32, i / 20 * 32, 24, 24)))*),
+    text("OK", at(20, 400, 200, 40), fontSize := 32f, textColor := White)
+  )
+
   val UnitCount = 20
 
   /** HUD: 1 ユニット 5 ノード × 20 = 100 ノード。値が変わると見た目の変わるノードがすべて更新される。
@@ -184,6 +191,7 @@ object Main extends SolfegeApp:
         case 3 => order()
         case 4 => images()
         case 5 => hud()
+        case 6 => crowd()
         case _ => box()
       }
     )

@@ -94,3 +94,40 @@ class TextEngineTest extends munit.FunSuite:
     r.text.close()
     assert(r.engine.closed)
   }
+
+  test("木からいなくなった要素の、組んだ結果を残さない") {
+    val r = Rig("all")
+    val t = RetainedTree()
+    var frame = 0L
+    /** パッチを 1 フレームぶん適用し、いる文字をすべて測る。戻り値は、組んだ結果を持っている要素の数。 */
+    def turn(head: Long => Patch, ps: Iterable[Patch], tail: Long => Option[Patch] = _ => None): Int =
+      frame += 1
+      val b = PatchBuffer()
+      PatchCodec.encodeAll(head(frame) +: (ps.toVector ++ tail(frame)), b)
+      t.clearDirty()
+      assertEquals(PatchError.describe(t.apply(b, frame)), "ok")
+      r.text.refresh(t)
+      for i <- 0 until t.capacity; n = t.nodeAt(i) if !t.isNil(n) do r.text.measure(n, 100f): Unit
+      r.text.kept
+    def delta(ps: Patch*): Int = turn(Patch.DeltaBegin(_), ps)
+    def full(count: Int, ps: Patch*): Int = turn(Patch.SnapshotBegin(_, count), ps, f => Some(Patch.SnapshotEnd(f)))
+    val base = Id.layer(1, Layer.Base)
+    def id(i: Int) = Id.make(1, 0, Layer.Count + i)
+    def add(i: Int, parent: Id = base, kind: NodeKind = NodeKind.Text) = Vector(Patch.Add(id(i), parent, 0, kind)) ++
+      (if kind == NodeKind.Text then Vector(Patch.text(id(i), Props.TextContent, s"文字 $i")) else Vector.empty)
+
+    assertEquals(full(3, add(0) ++ add(1) ++ add(2)*), 3)
+    // 番号を変えながら、出しては消す
+    for k <- 0 until 400 do assertEquals(delta(Patch.Remove(id(k)) +: add(k + 3)*), 3)
+    // 入れ物ごと消す
+    assertEquals(delta(add(500, kind = NodeKind.Box) ++ add(501, id(500)) ++ add(502, id(500))*), 5)
+    assertEquals(delta(Patch.Remove(id(500))), 3)
+    // 同じ番号が、文字でない要素になる
+    assertEquals(delta(Patch.Remove(id(400)) +: add(400, kind = NodeKind.Box)*), 2)
+    // 画面全体を送り直す
+    assertEquals(full(1, add(600)*), 1)
+    // UI を諦める
+    t.clear()
+    r.text.refresh(t)
+    assertEquals(r.text.kept, 0)
+  }

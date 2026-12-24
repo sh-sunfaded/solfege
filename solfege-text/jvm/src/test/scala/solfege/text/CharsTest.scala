@@ -8,9 +8,11 @@ class CharsTest extends munit.FunSuite:
     val b = Utf8.encode(s)
     val out = StringBuilder()
     var i = 0
+    var last = 0
     while i < b.length do
       val cp = Chars.at(b, i)
-      if i > 0 && Chars.canBreak(Chars.before(b, 0, i), cp) then out += '|'
+      if i > 0 && Chars.canBreak(last, cp) then out += '|'
+      if i == 0 || !Chars.isSkipped(cp) then last = cp
       out ++= Character.toString(cp)
       i += Chars.length(b, i)
     out.result()
@@ -48,9 +50,8 @@ class CharsTest extends munit.FunSuite:
     assertEquals(cut("「\ufe00葛"), "「\ufe00葛")
   }
 
-  test("UTF-8 を前後にたどる") {
+  test("UTF-8 をたどる") {
     val b = Utf8.encode("aé漢😀")
     assertEquals(List(0, 1, 3, 6).map(Chars.at(b, _)), List('a'.toInt, 0xe9, 0x6f22, 0x1f600))
     assertEquals(List(0, 1, 3, 6).map(Chars.length(b, _)), List(1, 2, 3, 4))
-    assertEquals(List(1, 3, 6, 10).map(Chars.before(b, 0, _)), List('a'.toInt, 0xe9, 0x6f22, 0x1f600))
   }

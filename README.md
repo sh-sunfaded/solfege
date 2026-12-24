@@ -5,6 +5,7 @@ Scala Native 製のゲームに、WebView を使わず Scala 3 だけで UI を�
 - UI の計算は Scala.js で作った wasm を、wasmtime でゲームのプロセスに埋め込んで動かします。UI が無限ループやメモリ不足で止まってもゲームは落ちず、UI だけを作り直して続けます
 - 描画は sokol_gfx で GPU に直接行い、ゲームのレンダーパスの中に混ざります
 - UI とゲームの約束 (差分・イベント・状態) は Scala 3 の型で定義し、違反はコンパイル時に見つけます
+- UI が何を送ってきても、ゲームのメモリを壊したり、決まった量を超えて使ったりできないように作っています。守りの中心の部品は Lean 4 で証明し、残りは悪意のある UI の役などで検査しています (言えたことと、証明していないことは [proofs/README.md](proofs/README.md))
 
 仕様の正本は [SPEC.md](SPEC.md)、進み具合は [docs/stages.md](docs/stages.md)、increment ごとの結果は [docs/increments/](docs/increments/) にあります。
 
@@ -75,6 +76,8 @@ Launcher.start(HostConfig(fonts = Vector("main"), surfaceWidth = 1280, surfaceHe
 
 どの呼び出しも失敗を `Result` で返し (上の例では受け取っていません)、例外は投げません。UI が止まったフレームでも `draw()` は最後の画面を描きます。
 
+Solfege は sokol の画像と view の枠を、「`HostConfig.atlases` に書いた画像の数 + 2」ずつ使います。`sg_setup` に渡す `image_pool_size` (既定 128) と `view_pool_size` (既定 256) は、ゲームが使う数にこれを足しても足りるようにしてください。足りないときは、`Launcher.start` が理由を返します。
+
 UI から届くイベントは `ui.host.on(heal)(n => …)` で受けます。呼ばれるのは `endFrame` の中です。そこでは求めを覚えておくだけにして、次のフレームの始めにまとめて行うと、ゲームの絵と UI が同じフレームで変わります。
 
 ウィンドウに sokol_app を使っているなら、届いたイベントは `SappInput.of(…)` で `Input` に変わります。ウィンドウを開くところから終わるところまでの見本は [Window.scala](examples/i6/game/src/main/scala/solfege/i6/Window.scala) と [Game.scala](examples/i6/game/src/main/scala/solfege/i6/Game.scala) です。
@@ -130,6 +133,14 @@ scripts/run-i3.sh          # 文字: 整形の既知答案、輪郭との比較�
 scripts/run-i4.sh          # 操作: マウス・キーボードから画面の変化まで、ゴールデン画像、計測
 scripts/run-i5.sh          # レイアウトとウィジェット: ブラウザーの答えとの比較、差分 = 全体の試験、ゴールデン画像、計測
 scripts/run-i6.sh          # 見本のゲーム: 台本どおりの操作、本物のウィンドウ、長時間の自動操作、フレーム時間、起動の時間
+scripts/run-guard.sh       # 守り: 悪意のある UI の役を動かし、上限で止まることを確かめる
+```
+
+守りの証明の検査は Linux だけで動きます。先に Lean などを取得してください (Lean は 661 MB、広げると 3.3 GB)。
+
+```sh
+python3 deps/fetch.py wasmtime lean yoga harfbuzz freetype mplus1p-regular notosansjp
+scripts/run-proofs.sh check
 ```
 
 個別に動かす場合:
@@ -139,7 +150,7 @@ sbt "irJVM/testFull; uiJVM/testFull; hostJVM/testFull; layoutJVM/testFull; gfxJV
 sbt "irNegative/checkNegative"                           # コンパイルできてはいけないコードの検査
 ```
 
-CI は同じ検査を Linux x64 と Windows x64 で回します。
+CI は同じ検査を Linux x64 と Windows x64 で回します (証明は Linux だけ)。
 
 ## 構成
 
@@ -154,7 +165,8 @@ CI は同じ検査を Linux x64 と Windows x64 で回します。
 | `solfege-text/` | 文字: 整形 (HarfBuzz)、行分割と禁則、字形の絵 (FreeType) |
 | `solfege-game/` | ゲームに組み込む入口 (`Launcher` と `Solfege`)。上の 4 つを束ね、入力の振り分け・スクロール・アニメーションを受け持つ |
 | `solfege-precompile/` | UI の wasm を、実行ファイルに入れる形にするビルド用の道具 |
-| `examples/` | increment ごとの検査とサンプル。`examples/i6/` は見本のゲーム、`examples/i0a/` は最初の実証の記録 |
+| `examples/` | increment ごとの検査とサンプル。`examples/i6/` は見本のゲーム、`examples/guard/` は悪意のある UI の役、`examples/i0a/` は最初の実証の記録 |
+| `proofs/` | 守りの証明 (Lean 4) と、実装との突き合わせ |
 
 ## 制限 (v1)
 

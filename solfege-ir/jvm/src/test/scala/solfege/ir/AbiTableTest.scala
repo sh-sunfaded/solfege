@@ -11,6 +11,10 @@ class AbiTableTest extends munit.FunSuite:
     }
   }
 
+  test("Lean の証明が使う表 = コードから描いた表") {
+    assertNoDiff(AbiTables.read(ProofTable.file), ProofTable.rendered, "runMain solfege.ir.updateProofTable で書き直し、証明が通ることを確かめる")
+  }
+
   test("Abi.scala の定数がすべて表に載っている") {
     // `inline val` は実行時に残らないので、ソースから名前を集める
     val Obj = """  object (\w+):""".r

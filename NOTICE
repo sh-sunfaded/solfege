@@ -1,4 +1,4 @@
-# NOTICE — 依存ライブラリのライセンス一覧 (2026-12-23)
+# NOTICE — 依存ライブラリのライセンス一覧 (2026-12-24)
 
 Solfege 本体は LGPL-3.0-only (LICENSE参照)。以下の依存はすべてpermissiveライセンスであり、LGPL-3.0-only と両立する。版のピン留め正本は SPEC.md §18 と deps/lock。
 
@@ -40,6 +40,7 @@ FreeType のライセンス (FTL) は、配布物の説明書に次の表示を�
 | Xvfb と libXtst (I6 の検査で、本物のウィンドウを画面なしで開いて操作する。OS の配布版) | Ubuntu 24.04 のもの | MIT 系 (X.Org) | https://www.x.org/ |
 | fontTools (内蔵フォントの切り出しと、整形の答案づくり) | 4.69.1 | MIT | https://github.com/fonttools/fonttools |
 | uharfbuzz (整形の答案づくり) | 0.57.0 | Apache-2.0 | https://github.com/harfbuzz/uharfbuzz |
+| Lean 4 (`proofs/` の証明の検査。同梱の `leanchecker` と `nanoda` も使う) | 4.37.1 | Apache-2.0。配布版の中に GMP と glibc (LGPL) が入っている | https://github.com/leanprover/lean4 |
 
 `solfege-ui` のリアクティブコアは自前の実装で、設計の参考に Airstream (MIT、https://github.com/raquo/Airstream) を読んでいる。コードは取り込んでいない。
 

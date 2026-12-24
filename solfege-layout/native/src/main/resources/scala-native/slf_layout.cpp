@@ -3,26 +3,31 @@
 //  - 関数はすべて 1 つのスレッドから呼ぶ。番号 0〜roots-1 は層の根で、最初からある
 //  - Yoga の検査の失敗とメモリ不足は例外で届く。ここですべて受け止めて 1 を返し、理由は slf_layout_error で読む。
 //    失敗した後の木は途中まで変わっていることがあるので、slf_layout_reset で空にして作り直すこと
+//  - 計算の手間には上限がある (spend を見よ)。超えたら途中でやめて 2 を返す
 //  - 画素への丸めは Yoga にさせない。丸めた値が木に残ると、変わった所だけを計算し直した結果が、
 //    全体を計算した結果とずれる。丸めるのは結果を読む側 (YogaLayout.scala)
 #include <yoga/Yoga.h>
 #include <yoga/algorithm/Align.h>
 #include <yoga/algorithm/Baseline.h>
+#include <yoga/event/event.h>
 #include <yoga/node/Node.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <exception>
 #include <new>
+#include <stdexcept>
 #include <vector>
 
 extern "C" {
+// どちらも、かかった手間 (spend の単位) を返す。0 以下は失敗で、計算をそこでやめる。
 // 中身の大きさ。width は折り返す幅 (無限大なら制限なし)。size に幅と高さを書く。枠と余白は含まない
-typedef void (*slf_measure_fn)(int node, float width, float* size);
-// 中身の上端から 1 行目のベースラインまで
-typedef float (*slf_baseline_fn)(int node, float width);
+typedef int (*slf_measure_fn)(int node, float width, float* size);
+// 中身の上端から 1 行目のベースラインまでを out に書く
+typedef int (*slf_baseline_fn)(int node, float width, float* out);
 }
 
 namespace {
@@ -32,6 +37,17 @@ using namespace facebook::yoga;
 // NodeKind の番号
 constexpr int KindText = 2;
 constexpr int KindImage = 3;
+
+/** まだ並べていない要素の見積もり (likely_height と likely_baseline)。1 回の計算の間は、大きさが同じなら同じ値になる。 */
+struct Guess {
+  uint64_t tall = 0; // 高さを求めた計算
+  float width = 0.0f;
+  float height = 0.0f;
+  uint64_t lined = 0; // ベースラインを求めた計算
+  float line_width = 0.0f;
+  float line_height = 0.0f;
+  float baseline = 0.0f;
+};
 
 struct Layout {
   YGConfigRef config = nullptr;
@@ -45,6 +61,11 @@ struct Layout {
   std::vector<uint32_t> relative;
   std::vector<int> watched; // relative が 0 でないノード。0 に戻ったものは次の計算のときに外す
   std::vector<uint8_t> lined; // 子を行に分けて並べる入れ物か (lost_margin を見よ)。結果を読むときに書く
+  std::vector<uint64_t> touched; // touch_line が最後に見た計算
+  std::vector<Guess> guesses;
+  uint64_t pass = 0; // 何回目の計算か
+  int64_t work = 0;  // いまの計算でかかった手間
+  int64_t most = 0;  // その上限
   char error[160] = "";
 };
 
@@ -54,8 +75,54 @@ constexpr uint32_t Spread = 1u << 4;  // justifyContent が SpaceAround
 int index_of(YGNodeConstRef n) {
   return static_cast<int>(reinterpret_cast<intptr_t>(YGNodeGetContext(n)));
 }
-const Layout& layout_of(YGNodeConstRef n) {
-  return *static_cast<const Layout*>(YGConfigGetContext(YGNodeGetConfig(const_cast<YGNodeRef>(n))));
+Layout& layout_of(YGNodeConstRef n) {
+  return *static_cast<Layout*>(YGConfigGetContext(YGNodeGetConfig(const_cast<YGNodeRef>(n))));
+}
+
+/** 手間が上限を超えた。 */
+struct TooMuch {};
+/** 文字を測る側が失敗した。 */
+struct NotMeasured {};
+
+/** 手間を数える。1 は、要素 1 つを 1 回見るくらいの量。
+  *
+  * Yoga は 1 つの入れ物のために、子をいくつもの大きさで計算し直すことがある。結果を覚えておけるのは 1 つの要素につき 8 通りまで
+  * なので、割合の余白などが入れ子になっていると、計算の回数が深さの指数で増える。そういう木で止まってしまわないように、上限を
+  * 超えたら途中でやめる。時間ではなく回数で数えるので、やめるかどうかは機械の速さによらない。 */
+void spend(Layout& l, int64_t n) {
+  l.work += n;
+  if (l.work > l.most) throw TooMuch{};
+}
+
+/** 自分と子孫の数。 */
+int64_t family(const Node* n) {
+  int64_t k = 1;
+  for (size_t i = 0; i < n->getChildCount(); i++) k += family(n->getChild(i));
+  return k;
+}
+/** 入れ物を 1 回計算するときに見る要素の数。消えている子は、その子孫まで毎回見て回る。 */
+int64_t span(const Node* n) {
+  int64_t k = 1;
+  for (size_t i = 0; i < n->getChildCount(); i++) {
+    const Node* c = n->getChild(i);
+    k += c->style().display() == Display::None ? family(c) : 1;
+  }
+  return k;
+}
+
+/** Yoga が要素 1 つの計算を終えるたびに呼ばれる。 */
+void on_event(YGNodeConstRef ref, Event::Type type, Event::Data data) {
+  if (type != Event::NodeLayout) return;
+  const LayoutType done = data.get<Event::NodeLayout>().layoutType;
+  spend(layout_of(ref), done == LayoutType::kLayout || done == LayoutType::kMeasure ? span(resolveRef(ref)) : 1);
+}
+
+/** 文字を測る。 */
+void measure(const Node* n, float width, float* size) {
+  Layout& l = layout_of(n);
+  const int cost = l.measure(index_of(n), width, size);
+  if (cost <= 0) throw NotMeasured{};
+  spend(l, cost);
 }
 
 int quiet(YGConfigConstRef, YGNodeConstRef, YGLogLevel, const char*, va_list) {
@@ -83,19 +150,27 @@ YGSize on_measure(YGNodeConstRef ref, float width, YGMeasureMode mode, float, YG
   const float least = limit(n->style().minDimension(Dimension::Width), 0.0f);
   const float most = limit(n->style().maxDimension(Dimension::Width), INFINITY);
   const float room = std::fmax(least, std::fmin(most, mode == YGMeasureModeUndefined ? INFINITY : width));
-  const Layout& l = layout_of(ref);
   float size[2] = {0.0f, 0.0f};
-  l.measure(index_of(ref), room, size);
+  measure(n, room, size);
   // 折り返せない語が入りきらなければ、その幅まで広がる。広がった幅で組み直す
   const float wide = std::fmin(size[0], most);
-  if (mode != YGMeasureModeExactly && wide > room) l.measure(index_of(ref), wide, size);
+  if (mode != YGMeasureModeExactly && wide > room) measure(n, wide, size);
   return {size[0], size[1]};
 }
 
+/** 文字の、中身の上端から 1 行目のベースラインまで。 */
+float first_line(const Node* n, float width) {
+  Layout& l = layout_of(n);
+  float at = 0.0f;
+  const int cost = l.baseline(index_of(n), width, &at);
+  if (cost <= 0) throw NotMeasured{};
+  spend(l, cost);
+  return at;
+}
 /** 文字のノードの上端から 1 行目のベースラインまで。width は枠と余白を含む幅。 */
 float text_baseline(const Node* n, float width) {
   const float inner = std::fmax(0.0f, width - edges(n, PhysicalEdge::Left) - edges(n, PhysicalEdge::Right));
-  return edges(n, PhysicalEdge::Top) + layout_of(n).baseline(index_of(n), inner);
+  return edges(n, PhysicalEdge::Top) + first_line(n, inner);
 }
 float on_text_baseline(YGNodeConstRef n, float width, float) {
   return text_baseline(resolveRef(n), width);
@@ -116,6 +191,7 @@ const Node* baseline_child(const Node* n, bool placed) {
 
 /** 並べ終えた箱の、上端から 1 行目のベースラインまで。 */
 float placed_baseline(const Node* n) {
+  spend(layout_of(n), 1 + n->getChildCount());
   if (n->hasMeasureFunc()) return text_baseline(n, n->getLayout().dimension(Dimension::Width));
   const Node* c = baseline_child(n, true);
   if (c == nullptr) return n->getLayout().dimension(Dimension::Height);
@@ -131,8 +207,10 @@ float inner_width(const Node* n, float width) {
       n->style().computeFlexEndPaddingAndBorder(FlexDirection::Row, Direction::LTR, width));
 }
 
-/** 幅 width の中に置いたときの高さ。枠と余白を含み、外側の余白は含まない。 */
-float likely_height(const Node* n, float width) {
+float likely_height(const Node* n, float width);
+float likely_baseline(const Node* n, float width, float height);
+
+float find_height(const Node* n, float width) {
   const auto& style = n->style();
   const float around = style.computeFlexStartPaddingAndBorder(FlexDirection::Column, Direction::LTR, width) +
       style.computeFlexEndPaddingAndBorder(FlexDirection::Column, Direction::LTR, width);
@@ -142,7 +220,7 @@ float likely_height(const Node* n, float width) {
     height = style.dimension(Dimension::Height).value().unwrap();
   } else if (n->hasMeasureFunc()) {
     float size[2] = {0.0f, 0.0f};
-    layout_of(n).measure(index_of(n), inner, size);
+    measure(n, inner, size);
     height = size[1] + around;
   } else {
     const bool row = isRow(style.flexDirection());
@@ -162,31 +240,31 @@ float likely_height(const Node* n, float width) {
   return std::fmax(height, around);
 }
 
-/** 大きさ width × height の箱の、上端から 1 行目のベースラインまで。 */
-float likely_baseline(const Node* n, float width, float height) {
+float find_baseline(const Node* n, float width, float height) {
   const auto& style = n->style();
   const float top = style.computeFlexStartPaddingAndBorder(FlexDirection::Column, Direction::LTR, width);
   const float bottom = style.computeFlexEndPaddingAndBorder(FlexDirection::Column, Direction::LTR, width);
   const float inner = inner_width(n, width);
-  if (n->hasMeasureFunc()) return top + layout_of(n).baseline(index_of(n), inner);
+  if (n->hasMeasureFunc()) return top + first_line(n, inner);
   const Node* child = baseline_child(n, false);
   if (child == nullptr) return height;
   const auto outer = [inner](const Node* c) {
     return likely_height(c, inner) + c->style().computeMarginForAxis(FlexDirection::Column, inner);
   };
-  const float own = likely_baseline(child, inner, likely_height(child, inner));
   float free = height - top - bottom; // 余った高さ
   float lead = 0.0f;                  // そのうち、基準の子の前に入る分
-  if (isRow(style.flexDirection())) {
-    const Align align = resolveChildAlignment(n, child);
-    if (align == Align::Baseline) {
-      for (size_t i = 0; i < n->getChildCount(); i++) {
-        const Node* c = n->getChild(i);
-        if (flows(c) && resolveChildAlignment(n, c) == Align::Baseline)
-          lead = std::fmax(lead, margin_of(c, inner) + likely_baseline(c, inner, likely_height(c, inner)));
-      }
-      return top + lead;
+  const Align align = resolveChildAlignment(n, child);
+  // 同じ子のベースラインを 2 度求めないこと。1 段ごとに倍になる
+  if (isRow(style.flexDirection()) && align == Align::Baseline) {
+    for (size_t i = 0; i < n->getChildCount(); i++) {
+      const Node* c = n->getChild(i);
+      if (flows(c) && resolveChildAlignment(n, c) == Align::Baseline)
+        lead = std::fmax(lead, margin_of(c, inner) + likely_baseline(c, inner, likely_height(c, inner)));
     }
+    return top + lead;
+  }
+  const float own = likely_baseline(child, inner, likely_height(child, inner));
+  if (isRow(style.flexDirection())) {
     free -= outer(child);
     lead = align == Align::Center ? free / 2.0f : align == Align::FlexEnd ? free : 0.0f;
     return top + lead + margin_of(child, inner) + own;
@@ -214,6 +292,33 @@ float likely_baseline(const Node* n, float width, float height) {
   return top + lead + margin_of(child, inner) + own;
 }
 
+/** 幅 width の中に置いたときの高さ。枠と余白を含み、外側の余白は含まない。 */
+float likely_height(const Node* n, float width) {
+  Layout& l = layout_of(n);
+  Guess& g = l.guesses[index_of(n)]; // 計算の間は番号が増えないので、置き場所も動かない
+  if (g.tall != l.pass || g.width != width) {
+    spend(l, 1 + n->getChildCount());
+    g.height = find_height(n, width);
+    g.tall = l.pass;
+    g.width = width;
+  }
+  return g.height;
+}
+
+/** 大きさ width × height の箱の、上端から 1 行目のベースラインまで。 */
+float likely_baseline(const Node* n, float width, float height) {
+  Layout& l = layout_of(n);
+  Guess& g = l.guesses[index_of(n)];
+  if (g.lined != l.pass || g.line_width != width || g.line_height != height) {
+    spend(l, 1 + n->getChildCount());
+    g.baseline = find_baseline(n, width, height);
+    g.lined = l.pass;
+    g.line_width = width;
+    g.line_height = height;
+  }
+  return g.baseline;
+}
+
 /** 箱の上端から 1 行目のベースラインまで。
   *
   * Yoga 自身は、前に並べたときの子の位置からこれを求める。大きさだけを測っている段階では、その位置がまだ無いか古いので、
@@ -230,6 +335,11 @@ int guarded(Layout* l, F&& f) noexcept {
   try {
     f();
     return 0;
+  } catch (const TooMuch&) {
+    std::snprintf(l->error, sizeof l->error, "too much work");
+    return 2;
+  } catch (const NotMeasured&) {
+    std::snprintf(l->error, sizeof l->error, "text not measured");
   } catch (const std::exception& e) {
     std::snprintf(l->error, sizeof l->error, "%s", e.what());
   } catch (...) {
@@ -243,6 +353,8 @@ void create(Layout& l, int node, int kind) {
     l.nodes.resize(node + 1, nullptr);
     l.relative.resize(node + 1, 0u);
     l.lined.resize(node + 1, 0);
+    l.touched.resize(node + 1, 0);
+    l.guesses.resize(node + 1);
   }
   YGNodeRef n = YGNodeNewWithConfig(l.config);
   l.nodes[node] = n;
@@ -263,6 +375,34 @@ void clear(Layout& l) {
   l.relative.clear();
   l.watched.clear();
   l.lined.clear();
+  l.touched.clear();
+  l.guesses.clear();
+}
+
+/** 子の並びから at 番目を抜く (`TreeNode.removeKid` と同じやり方)。`Node::removeChild` は、並びが長いと遅いことがあり、抜けても縮めない。 */
+void take(Node* owner, size_t at) {
+  constexpr size_t Step = 128; // 1 度に写す数。理由は `TreeNode.ShiftStep`
+  auto& kids = const_cast<std::vector<Node*>&>(owner->getChildren());
+  Node** p = kids.data();
+  const size_t last = kids.size() - 1;
+  for (size_t i = at; i < last; i += Step) std::memmove(p + i, p + i + 1, std::min(Step, last - i) * sizeof *p);
+  kids.pop_back();
+  if (kids.capacity() > 4 && kids.size() <= kids.capacity() / 4) kids.shrink_to_fit();
+}
+/** 親の at 番目にいる n を外す。YGNodeRemoveChild は、親の子を先頭から探すので、子が多いと遅い。 */
+void detach(YGNodeRef ref, int at) {
+  Node* n = resolveRef(ref);
+  Node* owner = n->getOwner();
+  if (static_cast<size_t>(at) >= owner->getChildCount() || owner->getChild(at) != n) throw std::out_of_range("child index");
+  take(owner, static_cast<size_t>(at));
+  n->setLayout({});
+  n->setOwner(nullptr);
+  owner->markDirtyAndPropagate();
+}
+/** parent の at 番目に n を入れる。 */
+void attach(YGNodeRef n, YGNodeRef parent, int at) {
+  if (static_cast<size_t>(at) > YGNodeGetChildCount(parent)) throw std::out_of_range("child index");
+  YGNodeInsertChild(parent, n, at);
 }
 
 void drop(Layout& l, YGNodeRef n) {
@@ -389,8 +529,11 @@ void touch(YGNodeRef n) {
 }
 
 /** ベースラインで揃える入れ物の子を、計算し直す対象に加える。子のベースラインは、並べ終えたかどうかで求め方が違うので、
-  * 前の結果が残っていてはいけない。 */
-void touch_line(Node* container) {
+  * 前の結果が残っていてはいけない。子のそれぞれから呼ばれるので、1 回の計算につき 1 度だけ見る。 */
+void touch_line(Layout& l, Node* container) {
+  uint64_t& seen = l.touched[index_of(container)];
+  if (seen == l.pass) return;
+  seen = l.pass;
   if (!isBaselineLayout(container)) return;
   for (size_t i = 0; i < container->getChildCount(); i++) {
     if (flows(container->getChild(i))) container->getChild(i)->markDirtyAndPropagate();
@@ -416,8 +559,8 @@ void touch_relative(Layout& l) {
       Node* n = resolveRef(l.nodes[node]);
       if ((why & Spread) != 0) settle(l.nodes[node]);
       if ((why & ~Spread) != 0) n->markDirtyAndPropagate();
-      if ((why & 1u << 5) != 0) touch_line(n);
-      if ((why & 1u << 6) != 0) touch_line(n->getOwner());
+      if ((why & 1u << 5) != 0) touch_line(l, n);
+      if ((why & 1u << 6) != 0) touch_line(l, n->getOwner());
       l.watched[kept++] = node;
     } else {
       l.relative[node] = 0;
@@ -451,6 +594,8 @@ float lost_margin(YGNodeRef n, YGNodeRef owner, bool row) {
 extern "C" {
 
 Layout* slf_layout_new(int roots, slf_measure_fn measure, slf_baseline_fn baseline) {
+  static const bool counting = (Event::subscribe(on_event), true);
+  (void)counting;
   Layout* l = new (std::nothrow) Layout();
   if (l == nullptr) return nullptr;
   l->roots = roots;
@@ -493,24 +638,23 @@ int slf_layout_reset(Layout* l) {
 int slf_layout_add(Layout* l, int node, int parent, int at, int kind) {
   return guarded(l, [=] {
     create(*l, node, kind);
-    YGNodeInsertChild(l->nodes[parent], l->nodes[node], at);
+    attach(l->nodes[node], l->nodes[parent], at);
   });
 }
 
-int slf_layout_move(Layout* l, int node, int parent, int at) {
+/** 今の親の from 番目から、parent の at 番目へ移す。at は、外した後の並びで数える。 */
+int slf_layout_move(Layout* l, int node, int from, int parent, int at) {
   return guarded(l, [=] {
-    YGNodeRef n = l->nodes[node];
-    YGNodeRemoveChild(YGNodeGetOwner(n), n);
-    YGNodeInsertChild(l->nodes[parent], n, at);
+    detach(l->nodes[node], from);
+    attach(l->nodes[node], l->nodes[parent], at);
   });
 }
 
-/** 子孫ごと消す。 */
-int slf_layout_remove(Layout* l, int node) {
+/** 親の from 番目を、子孫ごと消す。 */
+int slf_layout_remove(Layout* l, int node, int from) {
   return guarded(l, [=] {
-    YGNodeRef n = l->nodes[node];
-    YGNodeRemoveChild(YGNodeGetOwner(n), n);
-    drop(*l, n);
+    detach(l->nodes[node], from);
+    drop(*l, l->nodes[node]);
   });
 }
 
@@ -523,8 +667,11 @@ int slf_layout_touch(Layout* l, int node) {
   return guarded(l, [=] { touch(l->nodes[node]); });
 }
 
-/** 変わった所を計算し直す。大きさは画面 (層の根) のもの。 */
-int slf_layout_run(Layout* l, float width, float height) {
+/** 変わった所を計算し直す。大きさは画面 (層の根) のもの。手間が most を超えたら 2。 */
+int slf_layout_run(Layout* l, float width, float height, long long most) {
+  l->work = 0;
+  l->most = most;
+  l->pass++;
   return guarded(l, [=] {
     touch_relative(*l);
     for (int i = 0; i < l->roots; i++) {
@@ -534,6 +681,11 @@ int slf_layout_run(Layout* l, float width, float height) {
       YGNodeCalculateLayout(root, width, height, YGDirectionLTR);
     }
   });
+}
+
+/** 前の計算でかかった手間。 */
+long long slf_layout_work(Layout* l) {
+  return l->work;
 }
 
 /** 計算した結果。out は順に、左・上 (親の左上の角から)・幅・高さ・内側の余白 (左上右下)・外側の余白 (右下)。丸めていない。

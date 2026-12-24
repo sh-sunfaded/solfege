@@ -24,7 +24,7 @@ class AbsoluteLayoutTest extends FunSuite:
         Patch.Add(id(i), if p < 0 then Id.layer(1, Layer.Base) else id(p), parents.take(i).count(_ == p), NodeKind.Box)
       }
       apply((Patch.SnapshotBegin(frame + 1, parents.length) +: adds) ++ extra :+ Patch.SnapshotEnd(frame + 1)*)
-    def run(w: Float = 200f, h: Float = 100f): Boolean = layout.run(tree, w, h).fold(fail(_), identity)
+    def run(w: Float = 200f, h: Float = 100f): Boolean = layout.run(tree, w, h).fold(e => fail(e.toString), identity)
     def rect(i: Int): (Float, Float, Float, Float) =
       val k = id(i).index
       (layout.rects.x(k), layout.rects.y(k), layout.rects.w(k), layout.rects.h(k))

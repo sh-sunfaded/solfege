@@ -119,8 +119,15 @@ class TextTest extends FunSuite:
       box((0 until 32).map(i => text(line(i), at(0, i * 32), fontSize := 31.5f, textWrap := TextWrap.NoWrap))*),
       cfg.copy(surfaceWidth = 16_384, surfaceHeight = 1100)
     )
-    val e = r.frame()()
-    val missed = 32 * per - r.letters.length
-    assert(missed >= 32 * per - 31 * 31 * 16, missed.toString)
-    assertEquals(e.left.map(_.message), Left(s"上限を超えました: 1 画面に出せる字形の数 ($missed 字を描けませんでした)"))
+    // 1 フレームに描く絵の量には上限があるので、何フレームかに分けて出る
+    val first = r.frame()()
+    assert(first.exists(_.needsNextFrame), first.toString)
+    assert(r.ui.lettersPending > 0 && r.letters.length < 1100, r.letters.length.toString)
+    val told = Iterator.continually(r.frame()()).takeWhile(_ => r.ui.lettersPending > 0).take(60).toList
+    assertEquals(r.ui.lettersPending, 0)
+    // 横に半端な位置の字は 1 px 広いので、ぴったりは詰まらない
+    val drawn = r.letters.length
+    assert(drawn > 31 * 31 * 15 && drawn <= 31 * 31 * 16, drawn.toString)
+    val errors = told.flatMap(_.left.toOption).map(_.message).distinct
+    assert(errors.nonEmpty && errors.forall(_.startsWith("上限を超えました: 1 画面に出せる字形の数 (")), told.toString)
   }

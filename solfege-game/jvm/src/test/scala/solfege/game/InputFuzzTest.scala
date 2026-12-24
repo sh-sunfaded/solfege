@@ -59,6 +59,12 @@ class InputFuzzTest extends FunSuite:
       style(left := 130.px, top := 50.px, width := 60.px, height := 80.px),
       button("s0", 5, 5), button("s1", 5, 30, pointerEvents <-- flags.bool(6).map(b => if b then PointerEvents.None else PointerEvents.Auto))
     ),
+    // 現れては消える、スクロールする入れ物。どこに置かれたかも知りたがる
+    when(flags.bool(10))(box(
+      key := NodeKey.of("pane"), scrollAxis := ScrollAxis.Vertical, style(left := 120.px, top := 90.px, width := 110.px, height := 50.px),
+      onLayout --> { e => expect(e.size.x == 110f, s"pane の幅が ${e.size.x}") },
+      button("r0", 5, 5, onLayout --> { e => expect(e.size.x == 40f, s"r0 の幅が ${e.size.x}") }), button("r1", 60, 100)
+    )),
     layer(Layer.Popup)(
       button("p", 180, 100),
       when(flags.bool(7))(box(
@@ -97,8 +103,10 @@ class InputFuzzTest extends FunSuite:
 
   /** でたらめに動かす。seed ごとに 1 本。
     * @param faults UI をときどき止める
+    * @param steady 差分だけを受け取りながら続け、毎フレーム画面を変える。UI を作り直したり全量を取り直したりすると、溜まったものも
+    *               捨てられて、漏れがあっても分からない
     */
-  private def run(seed: Int, frames: Int, faults: Boolean): Unit =
+  private def run(seed: Int, frames: Int, faults: Boolean, steady: Boolean = false): Unit =
     seen.clear()
     clicks.clear()
     broken.clear()
@@ -112,6 +120,7 @@ class InputFuzzTest extends FunSuite:
       surfaceWidth = 240, surfaceHeight = 150, restart = RestartPolicy(maxRestarts = 10_000, backoffMs = Vector(0L, 40L, 0L))
     ))
     val tree = r.ui.host.tree
+    val gone = Afterlife(tree)
     val state = new Array[Long](Flags)
     var where = ""
     val trail = mutable.Queue.empty[String]
@@ -189,24 +198,29 @@ class InputFuzzTest extends FunSuite:
       seen.filterInPlace((k, _) => live.contains(k)): Unit
       check(true, "")
       res
+    /** 前の画面を覚えているところがあっても、続けるほど溜まることはない。 */
+    def forgotten(): Unit =
+      val left = gone.count(Screen * 2)
+      check(left <= Screen * 2, s"消えた要素が $left 個残っている (足した数 ${gone.added})")
+      check(gone.added > Screen * 20, s"要素を ${gone.added} 個しか足していない")
     for f <- 1 to frames do
       where = s"フレーム $f"
       fragile = faults && f > 1
-      if rnd.nextInt(40) == 0 then
+      if rnd.nextInt(40) == 0 && !steady then
         note("UI を作り直す")
         r.ui.recycleUi(): Unit
-      if rnd.nextInt(30) == 0 then
+      if rnd.nextInt(30) == 0 && !steady then
         note("全量を取り直す")
         r.ui.host.resync()
       step(rnd.nextInt(30).toLong) {
-        if rnd.nextInt(3) == 0 then
+        if rnd.nextInt(3) == 0 || steady then
           val i = rnd.nextInt(Flags)
           state(i) = 1L - state(i)
         r.ui.topics.put(flags, state): Unit
         for _ <- 1 to rnd.nextInt(6) do feed(input(rnd))
       }: Unit
       // 見た目は、いまの状態だけで決まる。どう変わってきたかにはよらない
-      if !faults && rnd.nextInt(8) == 0 then
+      if !faults && !steady && rnd.nextInt(8) == 0 then
         // 動いているものが止まってから比べる
         def still(): Vector[Quad] =
           (1 to 3).foreach(_ => step(500)(): Unit)
@@ -233,17 +247,21 @@ class InputFuzzTest extends FunSuite:
       check(spent < 100, "いつまでも止まらない")
     // UI の知っている状態は、host の状態と一致する
     check(seen.count(_._2.focused) <= 1, "フォーカスが 2 つある")
+    if steady then forgotten()
     // 作り直しても、見た目も状態も変わらない
     val before = r.quads
     assertEquals(r.ui.recycleUi(), Right(()))
     (1 to 4).foreach(_ => step(500)(): Unit)
     check(r.quads == before, s"作り直したら画面が変わった:\n${r.quads.diff(before)}\n${before.diff(r.quads)}")
     assertEquals(module.misuse.toList, Nil)
+    if frames > 150 then forgotten()
 
   private val names: Map[Long, String] =
-    (List("a", "b", "c", "d", "s0", "s1", "p", "m1a", "m1b", "m2a", "t") ++ (0 to 8).map(i => s"l$i")).map(n => NodeKey.of(n).value -> n).toMap
+    (List("a", "b", "c", "d", "s0", "s1", "p", "m1a", "m1b", "m2a", "t", "r0", "r1") ++ (0 to 8).map(i => s"l$i")).map(n => NodeKey.of(n).value -> n).toMap
 
   private inline val Runs = 200
+  /** いちばん多いときの要素の数より多めの数。 */
+  private inline val Screen = 50
 
   test("でたらめな操作と画面の変化") {
     (1 to Runs).foreach(run(_, 150, faults = false))
@@ -251,4 +269,9 @@ class InputFuzzTest extends FunSuite:
 
   test("ときどき UI が止まる中での、でたらめな操作と画面の変化") {
     (1 to Runs).foreach(run(_, 150, faults = true))
+  }
+
+  test("続けても、消えた要素は溜まらない") {
+    (1 to 2).foreach(i => run(Runs + i, 1500, faults = true))
+    (3 to 4).foreach(i => run(Runs + i, 3000, faults = false, steady = true))
   }

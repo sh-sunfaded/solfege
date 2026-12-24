@@ -104,6 +104,19 @@ class RetainedTreeTest extends munit.ScalaCheckSuite:
     assertEquals(t.checkInvariants(), Nil)
   }
 
+  test("消えた要素を誰かが 1 つ覚えたままでも、部分木ごとは残らない") {
+    val t = fresh()
+    def add(i: Int, parent: Id) = Patch.Add(id(i), parent, 0, NodeKind.Box)
+    assertEquals(run(t, 2, add(10, base), add(11, id(10)), add(12, id(11))), PatchError.Ok)
+    val ns = (10 to 12).map(i => t.find(id(i)))
+    assertEquals(run(t, 3, Patch.Remove(id(10))), PatchError.Ok)
+    ns.foreach { n =>
+      assert(!t.isLive(n))
+      assertEquals(n.childCount, 0)
+      assert(n.parent eq n)
+    }
+  }
+
   test("上限: ノード数と深さ") {
     val t = RetainedTree(Limits(maxNodes = 5, maxDepth = 3))
     t.expectInstance(1)
@@ -123,6 +136,133 @@ class RetainedTreeTest extends munit.ScalaCheckSuite:
     assertEquals(v.apply(b, 1), 0)
     assertEquals(run(v, 2, Patch.Add(id(3), base, 0, NodeKind.Box), Patch.Add(id(4), base, 0, NodeKind.Box),
       Patch.Add(id(2 + 3), base, 0, NodeKind.Box)), PatchError.TooManyNodes)
+  }
+
+  /** 上限 limits の、中身のない木 (世代 1)。 */
+  private def limited(limits: Limits): RetainedTree =
+    val t = RetainedTree(limits)
+    t.expectInstance(1)
+    val b = new PatchBuffer
+    snapshot(1, 1, Vector.empty, b)
+    assertEquals(t.apply(b, 1), 0)
+    t
+
+  test("上限: 文字の総量。置き換えや削除で減ったぶんは、また使える") {
+    val t = limited(Limits(maxTextBytes = 100))
+    def text(i: Int, n: Int): Patch  = Patch.text(id(i), Props.TextContent, "x" * n)
+    def label(i: Int, n: Int): Patch = Patch.text(id(i), Props.Label, "x" * n)
+    val many = "上限を超える"
+    assertEquals(run(t, 2, Patch.Add(id(3), base, 0, NodeKind.Text), Patch.Add(id(4), base, 0, NodeKind.Text), text(3, 60), label(4, 40)), 0)
+    assertEquals(t.textLength, 100)
+    // 同じ長さや短いものへの置き換えはいつでもできる。解除と削除で空きが戻る
+    assertEquals(run(t, 3, text(3, 60), text(3, 10), label(3, 50), Patch.UnsetRaw(id(4), Props.Label.id, StyleState.Normal)), 0)
+    assertEquals(t.textLength, 60)
+    assertEquals(run(t, 4, Patch.Remove(id(3)), text(4, 100)), 0)
+    assertEquals(t.textLength, 100)
+    assertEquals(t.checkInvariants(), Nil)
+    val before = t.dump()
+    assertEquals(run(t, 5, label(4, 1)), PatchError.TooMuchText, many)
+    assertEquals(t.dump(), before)
+    assertEquals(t.checkInvariants(), Nil)
+    // full snapshot では 0 から数え直す
+    val b = new PatchBuffer
+    snapshot(1, 6, Vector.empty, b)
+    assertEquals(t.apply(b, 6), 0)
+    assertEquals(t.textLength, 0)
+  }
+
+  /** 子が n 個ずつの入れ物 3 と 4 を持つ木を作る。 */
+  private def wide(n: Int, limits: Limits): RetainedTree =
+    val t = limited(limits)
+    val rows = Vector.tabulate(n)(i => Patch.Add(id(5 + i), id(3), i, NodeKind.Box))
+    assertEquals(run(t, 2, Vector(Patch.Add(id(3), base, 0, NodeKind.Box), Patch.Add(id(4), base, 1, NodeKind.Box)) ++ rows*), 0)
+    t
+
+  test("上限: 木の組み替えの手間。超えたら、次の組み替えから受け付けない") {
+    val n    = 3000
+    val most = 20_000
+    val limits = Limits(maxTreeWork = most)
+    // 1 つの組み替えで増える手間の、いちばん多いもの
+    val step = n + 2 + 2 * n
+    def attack(what: String)(p: Int => Patch): Unit =
+      val t = wide(n, limits)
+      assert(t.lastWork <= most)
+      assertEquals(run(t, 3, Vector.tabulate(19_999)(p)*), PatchError.TooMuchWork, what)
+      assert(t.lastWork > most && t.lastWork <= most + step, s"$what: ${t.lastWork}")
+      assertEquals(t.checkInvariants(), Nil)
+    attack("大きな部分木を行き来させる")(i => Patch.Move(id(3), if i % 2 == 0 then id(4) else base, 0))
+    attack("並びの端から端へ")(i => Patch.Move(id(5 + i % n), id(3), if i % 2 == 0 then 0 else n - 1))
+    attack("先頭に足しては消す")(i => if i % 2 == 0 then Patch.Add(id(9000, slot = 1 + i / 2), id(3), 0, NodeKind.Box) else Patch.Remove(id(9000, slot = 1 + i / 2)))
+    // 手間は 1 回の適用ごとに数え直す
+    val t = wide(n, limits)
+    for f <- 3 until 20 do assertEquals(run(t, f, Patch.Move(id(3), id(4), 0), Patch.Move(id(3), base, 0)), 0)
+  }
+
+  test("上限: いちばん大きな画面でも、1 回の全並べ替えと作り直しは通る") {
+    val n = Limits().maxNodes - 2
+    val t = wide(n, Limits())
+    val ids = scala.util.Random(1).shuffle((0 until n).toVector)
+    assertEquals(run(t, 3, ids.indices.map(i => Patch.Move(id(5 + ids(i)), id(3), i))*), 0)
+    assertEquals((0 until n).map(i => t.find(id(3)).child(i).index - 5).toVector, ids)
+    assertEquals(run(t, 4, ids.map(i => Patch.Move(id(5 + i), id(3), 0))*), 0)
+    assertEquals((0 until n).map(i => t.find(id(3)).child(i).index - 5).toVector, ids.reverse)
+    assertEquals(run(t, 5, ids.flatMap(i => Vector(Patch.Remove(id(5 + i)), Patch.Add(id(5 + i, slot = 1), id(3), 0, NodeKind.Box)))*), 0)
+    assertEquals(t.checkInvariants(), Nil)
+  }
+
+  test("抜けた子の後ろは、長い並びでも 1 つずつ詰まる (分けて写す境目の前後)") {
+    for
+      n  <- Vector(1, 2, 127, 128, 129, 130, 256, 257, 258, 1000)
+      at <- Vector(0, 1, 127, 128, 129, n - 129, n - 128, n - 2, n - 1).distinct if at >= 0 && at < n
+    do
+      val t = wide(n, Limits())
+      def kids = (0 until t.find(id(3)).childCount).map(i => t.find(id(3)).child(i).index - 5).toVector
+      assertEquals(run(t, 3, Patch.Remove(id(5 + at))), 0)
+      assertEquals(kids, (0 until n).toVector.patch(at, Nil, 1), s"$n 個から $at 番目を抜く")
+      assertEquals(t.checkInvariants(), Nil)
+  }
+
+  test("子を次々に渡し歩いても、子の抜けた要素に大きな配列は残らない") {
+    val boxes = 40
+    val n     = 257
+    val t     = fresh()
+    val build = Vector.tabulate(boxes)(i => Patch.Add(id(3 + i), base, i, NodeKind.Box)) ++ Vector.tabulate(n)(i => Patch.Add(id(100 + i), id(3), i, NodeKind.Box))
+    assertEquals(run(t, 2, build*), 0)
+    def room = (0 until boxes).map(i => t.find(id(3 + i)).kids.length).sum
+    for b <- 1 until boxes do
+      // 抜く順も、入れる順も変える
+      val order = scala.util.Random(b).shuffle((0 until n).toVector)
+      assertEquals(run(t, 2 + b, order.zipWithIndex.map((k, i) => Patch.Move(id(100 + k), id(3 + b), if b % 2 == 0 then 0 else i))*), 0)
+      assertEquals(t.checkInvariants(), Nil)
+      assert(room <= 4 * n + 4 * boxes, s"$b 番目まで渡したところで $room")
+    // 境目で出し入れを繰り返しても、作り直してばかりにはならない
+    val box = t.find(id(3 + boxes - 1))
+    val (full, last) = (box.kids, id(100 + n - 1))
+    for f <- 0 until 20 do
+      assertEquals(run(t, 100 + f, Patch.Move(last, id(3), 0), Patch.Move(last, box.id, 0)), 0)
+      assert(box.kids eq full)
+  }
+
+  test("上限: 1 か所に集まる安定キー") {
+    val n = 1000
+    // 表に入れるのは mix(mix(層) ^ mix(キー)) で、その置き場所も mix で決まる。mix は全単射なので、下の桁がそろうキーを逆算できる
+    val scope = LongMap.mix(Layer.Base.code.toLong)
+    def key(i: Int): Long = Unmix(Unmix(Unmix((i.toLong << 20) | 5L)) ^ scope)
+    def rows(slot: Int) = Vector.tabulate(n)(i => Node.Box(id(3 + i, slot), Vector.empty, Style.empty.set(Props.Key, NodeKey.of(key(i)))))
+    def big(limits: Limits): (RetainedTree, Int) =
+      val t = limited(limits)
+      val b = new PatchBuffer
+      snapshot(1, 2, rows(1), b)
+      (t, t.apply(b, 2))
+    // キーを表に入れるだけで、要素の数の 2 乗の半分
+    val (free, ok) = big(Limits())
+    assertEquals(ok, 0)
+    assert(free.lastWork > n.toLong * (n - 1) / 2, free.lastWork.toString)
+    val most = 100_000
+    val (t, stopped) = big(Limits(maxTreeWork = most))
+    assertEquals(stopped, PatchError.TooMuchWork)
+    assert(t.lastWork <= most + n + 1, t.lastWork.toString)
+    assertEquals(t.checkInvariants(), Nil)
   }
 
   test("full snapshot は、中身が空でも「変わった」と印が付く (読む側が前の画面を残さないように)") {
@@ -238,24 +378,47 @@ class RetainedTreeTest extends munit.ScalaCheckSuite:
     assertEquals(t.takeRequests(), Nil)
   }
 
+  test("取り出す人がいなくても、host への要求は溜まり続けない") {
+    val t = fresh()
+    assertEquals(run(t, 2, Patch.Add(id(3), base, 0, NodeKind.Box), Patch.SetFocus(id(3))), 0)
+    t.clearDirty() // host がフレームの始めに呼ぶ
+    assertEquals(t.takeRequests(), Nil)
+  }
+
+/** `LongMap.mix` の逆。衝突するキーを作るため。 */
+object Unmix:
+  private def inverse(m: Long): Long = (1 to 6).foldLeft(m)((x, _) => x * (2L - m * x))
+  private def unshift(z: Long, s: Int): Long = Iterator.iterate(z)(x => z ^ (x >>> s)).drop(64 / s + 1).next()
+  def apply(v: Long): Long =
+    val a = unshift(v, 31) * inverse(0x94d049bb133111ebL)
+    val b = unshift(a, 27) * inverse(0xbf58476d1ce4e5b9L)
+    unshift(b, 30) - 0x9e3779b97f4a7c15L
+
 class LongMapTest extends munit.ScalaCheckSuite:
-  property("標準の Map と同じ振る舞い") {
-    val op = for { k <- Gen.choose(-20L, 20L); v <- Gen.choose(0, 1000); r <- Gen.choose(0, 3) } yield (k, v, r)
-    forAll(Gen.listOf(op)) { ops =>
-      val m = LongMap(4)
-      var want = Map.empty[Long, Int]
-      ops.foreach { (k, v, r) =>
-        if r == 0 then
-          m.remove(k)
-          want -= k
-        else
-          m.put(k, v)
-          want += k -> v
-        assertEquals(m.size, want.size)
-        (-20L to 20L).foreach(x => assertEquals(m.get(x), want.getOrElse(x, -1)))
-      }
-      m.clear()
-      assertEquals(m.size, 0)
-      assertEquals(m.get(1L), -1)
+  property("標準の Map と同じ振る舞い。先に入れたものが残る") {
+    val op = Gen.zip(Gen.choose(-20L, 20L), Gen.choose(0, 1000))
+    forAll(Gen.listOf(op), Gen.listOf(op)) { (first, second) =>
+      val m = LongMap()
+      for ops <- List(first, second) do
+        m.reset(ops.length)
+        var want = Map.empty[Long, Int]
+        ops.foreach { (k, v) =>
+          m.add(k, v)
+          if !want.contains(k) then want += k -> v
+          assertEquals(m.size, want.size)
+          (-20L to 20L).foreach(x => assertEquals(m.get(x), want.getOrElse(x, -1)))
+        }
     }
+  }
+
+  test("同じ場所に集まるキーばかりでも正しく引け、読み飛ばした数を数える") {
+    val n = 1000
+    val keys = Vector.tabulate(n)(i => Unmix((i.toLong << 16) | 7L))
+    assert(keys.forall(k => (LongMap.mix(k) & 0xffffL) == 7L))
+    val m = LongMap()
+    m.reset(n)
+    keys.indices.foreach(i => m.add(keys(i), i))
+    assertEquals(m.skipped, n.toLong * (n - 1) / 2)
+    assert(keys.indices.forall(i => m.get(keys(i)) == i))
+    assertEquals(m.get(Unmix((n.toLong << 16) | 7L)), -1)
   }

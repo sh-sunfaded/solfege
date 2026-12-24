@@ -1,5 +1,7 @@
 package solfege.i1
 
+import java.nio.charset.StandardCharsets.UTF_8
+
 import scala.util.Random
 
 import solfege.host.*
@@ -211,14 +213,34 @@ object Verify:
 
   private def rejects(engine: WasmEngine, dir: String): Unit =
     section("受け付けないモジュール")
-    def tryInit(file: String): Result[SolfegeError, Unit] =
-      WasmModule.fromWat(Io.read(s"$dir/$file")).flatMap(WasmModule.compile(engine, _)).flatMap(m => SolfegeHost(m, HostConfig(), () => Clock.nowNs()).init())
-    val a = tryInit("bad-import.wat")
+    def read(file: String): String = String(Io.read(s"$dir/$file"), UTF_8)
+    def tryInit(wat: String): Result[SolfegeError, Unit] =
+      for
+        wasm <- WasmModule.fromWat(wat.getBytes(UTF_8))
+        m    <- WasmModule.compile(engine, wasm)
+        host = SolfegeHost(m, HostConfig(), () => Clock.nowNs())
+        _    <- host.init()
+        _    <- host.shutdown()
+      yield ()
+    val a = tryInit(read("bad-import.wat"))
     println(s"  solfege 以外の import: ${a.left.map(_.message)}")
     Check(a match { case Left(_: SolfegeError.InitFailed) => true; case _ => false }, "solfege 以外の import は InitFailed")
-    val b = tryInit("abi-mismatch.wat")
+    val b = tryInit(read("abi-mismatch.wat"))
     println(s"  版違い: ${b.left.map(_.message)}")
     Check(b == Left(SolfegeError.AbiMismatch(Abi.Version, 0x00020000)), "major の違いは AbiMismatch")
+    // メモリの上限は線形メモリ 1 本ごと、表 1 つごとに掛かるので、数で逃げられないように、使わないものは 1 つも認めない。
+    // ほかの理由で断られたのと取り違えないように、そのままなら受け付けるモジュールに 1 つだけ足して比べる
+    val plain = read("minimal.wat")
+    Check(tryInit(plain) == Right(()), "何もしない正しいモジュールは受け付ける")
+    val extra = List(
+      "(memory 1)"        -> "線形メモリ",
+      "(table 1 funcref)" -> "表",
+      "(func (result i32) (i32x4.extract_lane 0 (v128.const i32x4 0 0 0 0)))" -> "SIMD"
+    )
+    for (part, what) <- extra do
+      val r = tryInit(plain.replace("(;part;)", part))
+      println(s"  $what: ${r.left.map(_.message)}")
+      Check(r match { case Left(_: SolfegeError.InitFailed) => true; case _ => false }, s"$what を使うものは InitFailed")
 
   private def basics(module: UiModule): Unit =
     section("往復の基本")
@@ -385,15 +407,16 @@ object Verify:
     var same = true
     var start = 0L
     for i <- 0 until 500 do
-      if i == 200 then start = Clock.memoryKiB()
+      if i == 200 then start = Memory.usedKiB()
       val t0 = Clock.nowNs()
       must(r.host.recycleUi(), "recycle")
       r.ok()(): Unit
       s.add(Clock.nowNs() - t0)
       same &&= r.host.tree.dump(withIds = false) == before
     println(s.line)
-    val grown = (Clock.memoryKiB() - start) * 100.0 / start
-    println(f"  メモリ ${Clock.memoryKiB() / 1024} MiB (200 回目からの増分 $grown%+.2f%%)")
+    val used = Memory.usedKiB()
+    val grown = (used - start) * 100.0 / start
+    println(f"  メモリ ${used / 1024} MiB (200 回目からの増分 $grown%+.2f%%)")
     Check(grown <= 2.0, "作り直しを繰り返してもメモリが増え続けない")
     Check(same && r.faults.isEmpty && r.host.instanceGen == 501, "500 回作り直しても同じ画面に戻り、再起動の回数には数えない")
     must(r.host.shutdown(), "shutdown")
@@ -549,10 +572,10 @@ object Soak:
         case Right(i) => patches += i.patches
         case Left(e)  => println(s"  $f フレーム目で停止: ${e.message}")
       s.add(Clock.nowNs() - t)
-      if f == frames / 10 then settled = Clock.memoryKiB()
-      if f % math.max(1, frames / 5) == 0 then println(s"  $f フレーム: メモリ ${Clock.memoryKiB()} KiB")
+      if f == frames / 10 then settled = Memory.usedKiB()
+      if f % math.max(1, frames / 5) == 0 then println(s"  $f フレーム: メモリ ${Memory.usedKiB()} KiB")
       f += 1
-    val growth = (Clock.memoryKiB() - settled) * 100.0 / math.max(1L, settled)
+    val growth = (Memory.usedKiB() - settled) * 100.0 / math.max(1L, settled)
     println(s.line)
     println(f"  ${(Clock.nowNs() - t0) / 1e9}%.1f 秒、${patches / frames} パッチ/フレーム、消費された入力 $clicked、メモリの増分 (10%% 時点→終了) $growth%+.2f%%")
     println(s"  最後の表示: ${r.texts.head}")

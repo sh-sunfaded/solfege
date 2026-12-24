@@ -13,7 +13,7 @@ enum FaultKind derives CanEqual:
   case ScalaException
   /** trap 以外の wasmtime のエラー (GC ヒープの枯渇など)。 */
   case EngineError
-  /** host 側の上限 (import の呼び出し回数 / emit_event の件数) で止めた。 */
+  /** host 側の上限 (import の呼び出し回数 / emit_event の件数 / 画面を出す手間) で止めた。 */
   case HostLimit
 
 object FaultKind:

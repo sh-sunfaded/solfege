@@ -47,6 +47,34 @@ class ShaperTest extends munit.FunSuite:
     assertEquals(s.codes.toList.map(_ & (Shaped.Start | Shaped.Break | Shaped.Space)), List(Shaped.Start, 0, Shaped.Start | Shaped.Break))
   }
 
+  test("付いて働く文字が別のまとまりになっても、行を分けてよいかは、付いている先の文字で決まる") {
+    val r = Rig("all")
+    r.engine.loose = true
+    /** 分けてよい所に | を入れる。 */
+    def cut(s: String): String =
+      r(s).codes.map(c => (if (c & Shaped.Break) != 0 then "|" else "") + Character.toString(Shaped.glyph(c))).mkString
+    assertEquals(cut("葛\u00ad\u200e\u00ad城"), "葛\u00ad\u200e\u00ad|城")
+    assertEquals(cut("「\u00ad\u00ad葛"), "「\u00ad\u00ad葛")
+    assertEquals(cut("漢\u00ad\u2060字"), "漢\u00ad\u2060字")
+    assertEquals(cut("a\u00ad\u00adb c"), "a\u00ad\u00adb |c")
+    // 段落の先頭から付いて働く文字ばかりなら、先頭の文字で決まる
+    assertEquals(cut("\u00ad\u00ada"), "\u00ad\u00ada")
+    assertEquals(cut("漢\n\u00ad\u00ada"), "漢\u00ad\u00ada")
+  }
+
+  test("飛ばされる文字が続きすぎたら、そこで区切って字形に直す") {
+    val r = Rig("all")
+    val most = Shaper.MaxIgnored
+    for c <- List("\u00ad", "\r", "\u200d", "\ufe0f", "\udb40\udd00") do
+      assertEquals(r.runs("あ" + c * most + "い").map(_._3), List("あ" + c * most + "い"))
+      assertEquals(r.runs("あ" + c * (most * 2 + 1) + "い").map(_._3), List("あ" + c * most, c * most, c + "い"))
+      // 途中で切れれば数え直す
+      assertEquals(r.runs((c * most + "a") * 3).map(_._3), List((c * most + "a") * 3))
+    // 区切っても、字形の並びは変わらない
+    val s = "a" + "\u00ad" * 200 + "b"
+    assertEquals(r(s).codes.toList.map(Shaped.glyph(_)), s.map(_.toInt).toList)
+  }
+
   test("改行で段落に分ける") {
     val r = Rig("all")
     assertEquals(r("ab\n\n漢").ends.toList, List(2, 2, 3))
@@ -81,6 +109,34 @@ class ShaperTest extends munit.FunSuite:
     val before = r.shaper.shaped
     val _ = r("値 0")
     assertEquals(r.shaper.shaped, before + 1)
+  }
+
+  test("覚えておく量は、字形にならない文字ばかりでも、大きさで決まる") {
+    val r = Rig("all")
+    // 改行は字形にならないが、段落の数だけ場所を取る。1 つが 0.3 MB あまり
+    for i <- 0 until 300 do
+      val s = r(s"$i" + "\n" * 65_000)
+      assert(s.count <= 3 && s.bytes > 300_000)
+      assert(r.shaper.kept <= 2L * (Shaper.MaxBytes + s.bytes), r.shaper.kept.toString)
+    // 短いものなら、数の上限まで覚えている
+    for i <- 0 until 1000 do r(s"短い $i"): Unit
+    val before = r.shaper.shaped
+    for i <- 0 until 1000 do r(s"短い $i"): Unit
+    assertEquals(r.shaper.shaped, before)
+  }
+
+  test("ハッシュが 1 か所に集まる文字列ばかりでも、違うものを返さない") {
+    val r = Rig("all")
+    // 表は、キーに定数を掛けた上位の桁で場所を決める。同じ場所から始まる文字列を探して集める (2048 個の場所のうちの 1 つ)
+    def slot(s: String): Long = ((Utf8Text.of(s).hash * 31 + 1) * 0x9e3779b97f4a7c15L) >>> 53
+    val crowd = Iterator.from(0).map(i => i.toString).filter(slot(_) == 7L).take(400).toVector
+    for _ <- 0 until 2; s <- crowd do
+      assertEquals(r(s).codes.toList.map(Shaped.glyph(_)), s.map(_.toInt).toList)
+    // 直前に使ったものは残っている
+    val before = r.shaper.shaped
+    val last = r(crowd.last)
+    assert(r(crowd.last) eq last)
+    assertEquals(r.shaper.shaped, before)
   }
 
   test("壊れたフォントは断り、前のフォントを使い続ける") {
