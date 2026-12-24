@@ -5,18 +5,23 @@
 取得済みで lock の行が変わっていなければ何もしない。
 """
 import hashlib
+import http.client
 import platform
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 VENDOR = HERE / "vendor"
+# やり直すまでに待つ秒数。取得元は、混んでいると 429 で断る (CI の機械は、出口の番地をほかの利用者と分け合っている)
+WAITS = (5, 15, 45, 90)
 
 
 def target() -> str:
@@ -34,16 +39,36 @@ def entries():
             yield name, where, kind, digest, url
 
 
-def download(url: str, digest: str, into: Path) -> Path:
-    url, _, name = url.partition("#")
-    path = into / (name or url.rsplit("/", 1)[1])
+def save(url: str, path: Path) -> str:
+    """url の中身を path に書き、SHA-256 を返す。"""
     sha = hashlib.sha256()
     with urllib.request.urlopen(url, timeout=120) as src, open(path, "wb") as dst:
         while block := src.read(1 << 20):
             sha.update(block)
             dst.write(block)
-    if sha.hexdigest() != digest:
-        sys.exit(f"SHA-256 が違います: {url}\n  lock: {digest}\n  実物: {sha.hexdigest()}")
+    return sha.hexdigest()
+
+
+def patiently(url: str, path: Path) -> str:
+    """save と同じ。混んでいて断られたときと、つながらないときは、間を空けてやり直す。"""
+    for wait in WAITS:
+        try:
+            return save(url, path)
+        except (OSError, http.client.HTTPException) as e:
+            # 4xx は、429 のほかはやり直しても同じ
+            if isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code != 429:
+                raise
+            print(f"{e} ({url})。{wait} 秒後にやり直します", file=sys.stderr, flush=True)
+            time.sleep(wait)
+    return save(url, path)
+
+
+def download(url: str, digest: str, into: Path) -> Path:
+    url, _, name = url.partition("#")
+    path = into / (name or url.rsplit("/", 1)[1])
+    got = patiently(url, path)
+    if got != digest:
+        sys.exit(f"SHA-256 が違います: {url}\n  lock: {digest}\n  実物: {got}")
     return path
 
 
