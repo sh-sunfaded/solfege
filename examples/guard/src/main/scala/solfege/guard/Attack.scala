@@ -5,7 +5,8 @@ import solfege.ir.*
 
 /** パッチの書き手。要素は 0 からの番号で指す。 */
 final class Pen(gen: Int):
-  val base: Id = Id.layer(gen, Layer.Base)
+  val base: Id  = Id.layer(gen, Layer.Base)
+  val popup: Id = Id.layer(gen, Layer.Popup)
   def id(i: Int, slot: Int = 0): Id = Id.make(gen, slot, Layer.Count + i)
   def add(i: Int, parent: Id, at: Int, kind: NodeKind = NodeKind.Box, slot: Int = 0): Patch = Patch.Add(id(i, slot), parent, at, kind)
   def set[V](i: Int, prop: Prop[?, V], v: V)(using Bits[V]): Patch = Patch.set(id(i), prop, v)

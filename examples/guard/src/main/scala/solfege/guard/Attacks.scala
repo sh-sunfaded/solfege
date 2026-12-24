@@ -92,6 +92,18 @@ object Attacks:
       def build(p: Pen) = show(p, 0)
       override def each(p: Pen, n: Int) = many(turn)(k => one(Patch.Remove(p.id((n * turn + k) % Nodes, n * turn / Nodes)))) ++ show(p, n + 1)
     ,
+    // 開いているモーダルは、開く前にフォーカスのあった要素を覚えている。それが消えても持ち続けると、モーダルを重ねるたびに溜まっていく
+    new Attack("モーダルを重ねるたびに、前のモーダルの中身が消える"):
+      private val inner = 9_000
+      private val first = Nodes - inner
+      override def frames = 200
+      private def show(p: Pen, n: Int) =
+        Iterator(p.add(n, p.popup, n), p.set(n, Props.Modal, true), p.add(first, p.id(n), 0, slot = n)) ++
+          many(inner - 1)(k => one(p.add(first + 1 + k, p.id(first, n), k, slot = n))) ++
+          Iterator(Patch.set(p.id(first + 1, n), Props.Focusable, true), Patch.SetFocus(p.id(first + 1, n)))
+      def build(p: Pen) = show(p, 0)
+      override def each(p: Pen, n: Int) = one(Patch.Remove(p.id(first, n))) ++ show(p, n + 1)
+    ,
     new Attack("文字の総量を超える"):
       def build(p: Pen) = pages(p, Texts + 1, 16f)(_ => "x" * Bytes)
       override def refused = Some(PatchError.describe(PatchError.TooMuchText))

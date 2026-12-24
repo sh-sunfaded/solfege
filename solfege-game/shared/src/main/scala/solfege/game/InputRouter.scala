@@ -472,6 +472,8 @@ final class InputRouter(host: SolfegeHost, rects: Rects, scroller: Scroller):
     }: Unit
     val opened = (top ne nil) && !scopes.exists(_.modal eq top)
     if opened then scopes += Scope(top, if closed then back else focused)
+    // 消えた要素には戻れない。覚えたままだと、モーダルが開いている間ずっと残る
+    scopes.foreach(s => if !tree.isLive(s.before) then s.before = nil)
     modal = top
     val byKey = shown
     asked.map(tree.find) match

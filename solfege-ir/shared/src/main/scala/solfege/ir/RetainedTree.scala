@@ -373,12 +373,18 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
     structureRev += 1
     release(n)
 
-  /** 部分木を表から外す (深さは maxDepth で抑えてあるので再帰でよい)。 */
+  /** 部分木を表から外す (深さは maxDepth で抑えてあるので再帰でよい)。
+    *
+    * 親子のつながりも切る。消えた要素を誰かが 1 つ覚えたままでも、部分木ごと残ることがないようにするため。
+    */
   private def release(n: TreeNode): Unit =
     var i = 0
     while i < n.nKids do
       release(n.kids(i))
       i += 1
+    n.kids = TreeNode.noKids
+    n.nKids = 0
+    n.parentRef = n
     nodes(n.index) = nil
     count -= 1
     textBytes -= n.textOf.length + n.labelOf.length
