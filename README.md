@@ -5,7 +5,7 @@ Scala Native 製のゲームに、WebView を使わず Scala 3 だけで UI を�
 - UI の計算は Scala.js で作った wasm を、wasmtime でゲームのプロセスに埋め込んで動かします。UI が無限ループやメモリ不足で止まってもゲームは落ちず、UI だけを作り直して続けます
 - 描画は sokol_gfx で GPU に直接行い、ゲームのレンダーパスの中に混ざります
 - UI とゲームの約束 (差分・イベント・状態) は Scala 3 の型で定義し、違反はコンパイル時に見つけます
-- UI が何を送ってきても、ゲームのメモリを壊したり、決まった量を超えて使ったりできないことを、受け取る部品ごとに Lean 4 で証明しています (言えたことと前提は [proofs/README.md](proofs/README.md))
+- UI が何を送ってきても、ゲームのメモリを壊したり、決まった量を超えて使ったりできないように作っています。守りの中心の部品は Lean 4 で証明し、残りは悪意のある UI の役などで検査しています (言えたことと、証明していないことは [proofs/README.md](proofs/README.md))
 
 仕様の正本は [SPEC.md](SPEC.md)、進み具合は [docs/stages.md](docs/stages.md)、increment ごとの結果は [docs/increments/](docs/increments/) にあります。
 
@@ -76,6 +76,8 @@ Launcher.start(HostConfig(fonts = Vector("main"), surfaceWidth = 1280, surfaceHe
 
 どの呼び出しも失敗を `Result` で返し (上の例では受け取っていません)、例外は投げません。UI が止まったフレームでも `draw()` は最後の画面を描きます。
 
+Solfege は sokol の画像と view の枠を、「`HostConfig.atlases` に書いた画像の数 + 2」ずつ使います。`sg_setup` に渡す `image_pool_size` (既定 128) と `view_pool_size` (既定 256) は、ゲームが使う数にこれを足しても足りるようにしてください。足りないときは、`Launcher.start` が理由を返します。
+
 UI から届くイベントは `ui.host.on(heal)(n => …)` で受けます。呼ばれるのは `endFrame` の中です。そこでは求めを覚えておくだけにして、次のフレームの始めにまとめて行うと、ゲームの絵と UI が同じフレームで変わります。
 
 ウィンドウに sokol_app を使っているなら、届いたイベントは `SappInput.of(…)` で `Input` に変わります。ウィンドウを開くところから終わるところまでの見本は [Window.scala](examples/i6/game/src/main/scala/solfege/i6/Window.scala) と [Game.scala](examples/i6/game/src/main/scala/solfege/i6/Game.scala) です。
@@ -134,10 +136,10 @@ scripts/run-i6.sh          # 見本のゲーム: 台本どおりの操作、本�
 scripts/run-guard.sh       # 守り: 悪意のある UI の役を動かし、上限で止まることを確かめる
 ```
 
-守りの証明の検査は Linux だけで動きます。先に Lean を取得してください (661 MB、広げると 3.3 GB)。
+守りの証明の検査は Linux だけで動きます。先に Lean などを取得してください (Lean は 661 MB、広げると 3.3 GB)。
 
 ```sh
-python3 deps/fetch.py lean
+python3 deps/fetch.py wasmtime lean yoga harfbuzz freetype mplus1p-regular notosansjp
 scripts/run-proofs.sh check
 ```
 

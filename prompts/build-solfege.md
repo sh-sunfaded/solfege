@@ -27,7 +27,7 @@
 - GC は boehm または none 固定
 - wasmtime: StoreLimiter (memoryLimitMiB) と init 用 epoch deadline は必須設定。フレーム deadline の既定は 20 ms (暴走検出用、予算監視は p99)。作ったばかりのインスタンスの組み立てフレームだけは init と同じ制限を使う (SPEC §5.4)。host 関数は unchecked 系 (SPEC §5.4/§15.1)
 - **wasm 側で循環参照を作らない** (既定の collector は循環を回収しない、SPEC §15.3 A16)。循環 soak を CI に入れ、`recycleUi()` を実装する
-- sokol は @2d763a0。`sg_update_image` 等は存在しない。動的アトラスは staging buffer + `sg_copy_buffer_to_image` (SPEC §18)。`sg_setup` / `sg_shutdown` とレンダーパスの開始・終了はゲームの持ち物で、Solfege は触らない (SPEC §6)
+- sokol は @2d763a0。`sg_update_image` 等は存在しない。動的アトラスは staging buffer + `sg_copy_buffer_to_image` (SPEC §18)。`sg_setup` / `sg_shutdown` とレンダーパスの開始・終了はゲームの持ち物で、Solfege は触らない (SPEC §6)。画像・view・バッファの枠は `slf_gfx_new` ですべて取り、描いている途中には取り足さない (枠が尽きると sokol の検査に掛かり、ゲームごと落ちる)
 - **見た目を変えたらゴールデン画像を直す前に目で確かめる**。画像は `scripts/run-i2.sh golden` (図形)、`scripts/run-i3.sh golden` (文字)、`scripts/run-i4.sh golden` (操作)、`scripts/run-i5.sh golden` (レイアウトとウィジェット) で作り直し、変わった理由を記録に書く。シェーダを直したら `scripts/shaders.sh` で変換し直す
 - コミットは conventional commits。SHA-256 object format の repo なので push 前に `git status` で確認
 
@@ -192,9 +192,10 @@ I6 実装結果 (`docs/increments/2026-12-23-i6.md`) の反映:
 - 証明で `sorry`・`native_decide`・`partial`・`implemented_by` は使わない (`proofs/Audit.lean` が断る)
 - **UI が増やせる仕事を足したら、回数で数えて上限を付ける** (SPEC §5.4)。時間では止めない。`examples/guard/` にその仕事を使い切る UI を足して、上限いっぱいでも遊べなくなるほどではないことを測る
 - **写すときに実装から省いたものは、証明が何も言わない。** 省いたら、`proofs/README.md` の「証明していないこと」に書き、そこに穴がないかを別に確かめる (子の並びをリストで写していて、配列が縮まないことを見逃した)
+- **UI から届いたものが通る部品を足したら、`proofs/README.md` の 2 つの表 (証明した部品、証明していない部品) のどちらかに必ず載せる** (画像の置き場と GPU に渡す C が、どちらにも載っていなくて、穴を 2 つ見逃した)
 - 要素ごとに伸びる配列を持たせたら、縮める所も書く。縮むことは `checkInvariants` が見る
 - 長い並びを 1 つ手前へずらすときは、1 KiB ずつに分けて写す (`TreeNode.removeKid`)。`memmove` は、CPU によっては 10 倍以上遅くなる。時間は手元だけでなく、CI のログの値も見る
-- 穴を直したら、直しを一時的に外して、足した試験が落ちることを確かめる。空振りの形は 3 つあった: 上限に届かない数しか試していない、途中の作り直しで溜まったものも消える、ほかの理由で断られて合格になる
+- 穴を直したら、直しを一時的に外して、足した試験が落ちることを確かめる。空振りの形は 4 つあった: 上限に届かない数しか試していない、途中の作り直しで溜まったものも消える、ほかの理由で断られて合格になる、片付けを待っているだけの分も含めてメモリを測っていて漏れが埋もれる (`Memory.usedKiB()` で測る)
 - 消えた要素 (`TreeNode`) を覚えておく所を足したら、消えたときに忘れる。`solfege-game` の試験の `Afterlife` が、残っている参照を見つける
 - ゲームの関数を呼ぶ所は `SolfegeHost.tell` を通す。どこから呼ばれても、中から呼べるものが同じになる (SPEC §5.3)
 - 検査は `scripts/run-guard.sh` と `scripts/run-proofs.sh check`
