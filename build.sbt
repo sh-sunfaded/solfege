@@ -34,13 +34,16 @@ val testDeps = Seq(
   )
 )
 
+/** Lean で証明した関数と実装を突き合わせる試験 (`*ProofTest`) が共通で使う部品 (proofs/README.md)。 */
+val proofDeps = testDeps ++ Seq(Test / unmanagedSourceDirectories += file("proofs/scala").getAbsoluteFile)
+
 // ---- IR / ABI 定数 (JS / Native / JVM 共通) ----
 lazy val ir = crossProject(JSPlatform, NativePlatform, JVMPlatform)
   .crossType(CrossType.Full)
   .in(file("solfege-ir"))
   .settings(name := "solfege-ir")
   .settings(commonScala3)
-  .jvmSettings(testDeps)
+  .jvmSettings(proofDeps)
 
 // ---- コンパイルできてはいけないコード。集約に入れず、checkNegative が「狙った理由で失敗すること」を確かめる ----
 val checkNegative = taskKey[Unit]("負例が、印 (// E029 など) を付けた行だけ、その番号のエラーで落ちることを確かめる")
@@ -148,7 +151,7 @@ lazy val host = crossProject(NativePlatform, JVMPlatform)
   .dependsOn(ir)
   .settings(name := "solfege-host")
   .settings(commonScala3)
-  .jvmSettings(testDeps)
+  .jvmSettings(proofDeps)
   .jvmSettings(Test / parallelExecution := false)
   .nativeSettings(nativeSettings)
 lazy val hostJVM    = host.jvm.dependsOn(ui.jvm % Test)
@@ -169,7 +172,7 @@ lazy val gfx = crossProject(NativePlatform, JVMPlatform)
   .in(file("solfege-gfx"))
   .settings(name := "solfege-gfx")
   .settings(commonScala3)
-  .jvmSettings(testDeps)
+  .jvmSettings(proofDeps)
   .nativeSettings(gameSettings)
 
 lazy val text = crossProject(NativePlatform, JVMPlatform)
@@ -178,7 +181,7 @@ lazy val text = crossProject(NativePlatform, JVMPlatform)
   .dependsOn(ir, gfx)
   .settings(name := "solfege-text")
   .settings(commonScala3)
-  .jvmSettings(testDeps)
+  .jvmSettings(proofDeps)
   .nativeSettings(gameSettings)
 
 // ---- ゲームに組み込む入口 (公開 API)。host・レイアウト・テキスト・描画を束ねる ----
