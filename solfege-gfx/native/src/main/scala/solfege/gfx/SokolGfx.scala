@@ -13,7 +13,10 @@ object PassFormat:
   inline val Depth        = 44
   inline val DepthStencil = 45
 
-/** sokol_gfx での描画 (SPEC §6)。ゲームが `sg_setup` を済ませた後に作り、`sg_shutdown` の前に閉じる。 */
+/** sokol_gfx での描画 (SPEC §6)。ゲームが `sg_setup` を済ませた後に作り、`sg_shutdown` の前に閉じる。
+  *
+  * sokol の画像と view の枠は、作るときに、登録する画像の数 + 2 ずつ取る。閉じるまで増えも減りもしない。
+  */
 final class SokolGfx private (handle: GfxShim.Handle) extends Gfx:
   import GfxShim.*
   private var closed = false
@@ -53,8 +56,9 @@ final class SokolGfx private (handle: GfxShim.Handle) extends Gfx:
 
 object SokolGfx:
   private inline val ErrCap = 256
-  def create(pass: PassFormat = PassFormat()): Either[String, SokolGfx] =
+  /** @param atlases 登録する画像の数。`loadAtlas` に使える番号は、0 からこの手前まで */
+  def create(atlases: Int = 0, pass: PassFormat = PassFormat()): Either[String, SokolGfx] =
     val err = stackalloc[CChar](ErrCap)
     !err = 0.toByte
-    val h = GfxShim.slf_gfx_new(pass.color, pass.depth, pass.samples, err, ErrCap)
+    val h = GfxShim.slf_gfx_new(atlases, pass.color, pass.depth, pass.samples, err, ErrCap)
     if h == null then Left(fromCString(err)) else Right(SokolGfx(h))

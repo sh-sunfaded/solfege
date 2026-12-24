@@ -7,7 +7,7 @@ import scala.scalanative.unsafe.*
 private[gfx] object GfxShim:
   type Handle = Ptr[Byte]
 
-  def slf_gfx_new(colorFormat: CInt, depthFormat: CInt, sampleCount: CInt, errbuf: CString, errcap: CInt): Handle = extern
+  def slf_gfx_new(atlases: CInt, colorFormat: CInt, depthFormat: CInt, sampleCount: CInt, errbuf: CString, errcap: CInt): Handle = extern
   def slf_gfx_free(g: Handle): Unit = extern
   def slf_gfx_error(g: Handle): CString = extern
   def slf_gfx_load_atlas(g: Handle, slot: CInt, w: CInt, h: CInt, rgba: Ptr[Byte]): CInt = extern

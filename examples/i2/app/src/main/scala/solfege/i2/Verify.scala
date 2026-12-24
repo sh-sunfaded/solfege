@@ -2,7 +2,7 @@ package solfege.i2
 
 import scala.util.Random
 
-import solfege.game.Solfege
+import solfege.game.{Launcher, Solfege}
 import solfege.gfx.*
 import solfege.host.*
 import solfege.ir.*
@@ -25,6 +25,7 @@ object Verify:
     must(s.ui.shutdown(), "shutdown")
     random(stage)
     atlasChurn(stage)
+    slots(stage, wasm)
     stage.noProblems("全体")
     stage.close()
 
@@ -135,7 +136,7 @@ object Verify:
   /** 上限より多い画像を順に使い、入れ替えながら正しい絵が出るか。 */
   private def atlasChurn(stage: Stage): Unit =
     section("画像の入れ替え (上限 1 MiB に 256 × 256 の画像 8 枚)")
-    val gfx = SokolGfx.create().fold(e => throw IllegalStateException(e), identity)
+    val gfx = SokolGfx.create(8).fold(e => throw IllegalStateException(e), identity)
     val pool = AtlasPool(gfx, 1L << 20)
     val colors = Vector.tabulate(8)(i => 0x102030 + i * 0x181410)
     for i <- 0 until 8 do
@@ -158,6 +159,30 @@ object Verify:
     Check(bad == 0 && peak <= (1L << 20), s"64 フレームとも正しい画像が出て、上限を超えない (最大 $peak バイト)")
     gfx.close()
     stage.noProblems("画像の入れ替え")
+
+  /** sokol の画像の枠を、残り 1 つもなくなるまで使う。UI が画像をすべて並べても、文字を出しても、足りなくなってはいけない。 */
+  private def slots(stage: Stage, wasm: Array[Byte]): Unit =
+    // 既定の 128 から、描画先の 1 枚と、Solfege が自分で使う 2 枚を引いた数
+    val most = 125
+    section(s"sokol の画像の枠を使い切る (画像 $most 枚)")
+    def start(n: Int) = Launcher.start(Main.config.copy(atlases = Vector.tabulate(n)(i => s"a$i")), wasm)
+    def color(i: Int) = 0x204060 + i * 0x010101
+    def dot(c: Int) = ImageData(1, 1, Array((c >>> 16).toByte, (c >>> 8).toByte, c.toByte, 255.toByte))
+    // 断ったときも、閉じたときも、取った枠を返していなければ、2 度目は始められない
+    for round <- 1 to 2 do
+      Check(start(most + 1).left.exists(_.message.contains("image_pool_size")), s"$round 度目: 1 枚でも多ければ、始めに理由つきで断る")
+      stage.forget()
+      val s = Screen(stage, must(start(most), "start"))
+      for i <- 0 until most do must(s.ui.setAtlas(s"a$i", dot(color(i))), s"a$i")
+      s.show(6)
+      s.settle()
+      val im = stage.read()
+      val wrong = (0 until 200).filter(i => Pixel.at(im, i % 20 * 32 + 12, i / 20 * 32 + 12) != (if i < most then color(i) else Pixel.background))
+      Check(wrong.isEmpty, s"$round 度目: すべての画像が 1 画面に出る (違うもの: ${wrong.mkString(" ")})")
+      val ink = (for y <- 400 until 440; x <- 20 until 220 if Pixel.at(im, x, y) == 0xffffff yield 1).sum
+      Check(ink > 50, s"$round 度目: 後から来た文字も出る (白い画素 $ink)")
+      must(s.ui.shutdown(), "shutdown")
+      stage.noProblems(s"$round 度目")
 
 /** 位置ごとの色の期待値。UI のコード (examples/i2/ui) の数字から決まるもの。 */
 object Smoke:

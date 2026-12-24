@@ -53,6 +53,8 @@ final class Stage private (val width: Int, val height: Int):
     Check(n == 0, s"$what: sokol の検査と GPU のエラーが 0 件")
     if n != 0 then println(fromCString(stage_log()))
     stage_log_clear()
+  /** 溜まった報告を捨てる。わざと失敗させた後に呼ぶ。 */
+  def forget(): Unit = stage_log_clear()
   def close(): Unit = stage_close()
 
 object Stage:
