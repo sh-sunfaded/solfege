@@ -1,5 +1,7 @@
 package solfege.game
 
+import scala.util.control.NoStackTrace
+
 import munit.FunSuite
 
 import solfege.gfx.{ImageData, Scene}
@@ -180,6 +182,85 @@ class SolfegeTest extends FunSuite:
     assertEquals(faults, List(e))
     assert(r.frame()(r.ui.topics.put(heavy, Array(0L)): Unit).isRight, "軽い画面に戻れば続けられる")
     assertEquals(r.ui.host.health, UiHealth.Running)
+  }
+
+  test("ゲームの関数が例外を投げて抜けたフレームの変化も、画面に出る") {
+    object Raised extends RuntimeException("試験") with NoStackTrace
+    val level = NumTopic(0, 1)
+    val said  = AppEvent[Unit](0x1001)
+    val seen  = AppEvent[Unit](0x1002)
+    val r = Rig.of {
+      val n = level.int(0).map { v =>
+        said.emit(())
+        v
+      }
+      box(
+        text(n.map("字" * _), at(0, 0, 320, 20)),
+        box(at(0, 30, 10, 10), backgroundColor <-- n.map(v => Color.rgb(v))),
+        children <-- n.map(k => (0 until k).toVector).split(identity)((i, _) => box(at(i, 40, 1, 1), backgroundColor := Blue, onLayout --> (_ => seen.emit(()))))
+      )
+    }
+    var angry = false
+    var placed = 0
+    r.ui.host.on(said)(_ => if angry then throw Raised)
+    r.ui.host.on(seen)(_ => placed += 1)
+    assert(r.frame()().isRight)
+    var before = 0
+    for v <- List(1, 3, 300, 2, 4) do
+      def check(when: String): Unit =
+        assertEquals(r.letters.length, v, s"$when: $v")
+        assertEquals(r.quads.map(_.fill), Color.rgb(v).value +: Vector.fill(v)(Blue.value), s"$when: $v")
+      angry = true
+      intercept[Raised.type](r.frame()(r.ui.topics.put(level, Array(v.toLong)): Unit))
+      check("例外が抜けたフレーム")
+      angry = false
+      placed = 0
+      assert(r.frame()().isRight)
+      assert(r.frame()().isRight)
+      check("その後")
+      assertEquals(placed, math.max(0, v - before), "増えた要素の位置を知らせた数")
+      before = v
+  }
+
+  test("UI を諦めたら、いつどう諦めたのでも、次のフレームまでにはお知らせを出す") {
+    val heavy = NumTopic(0, 1)
+    val once  = HostConfig(surfaceWidth = 2000, surfaceHeight = 1000, restart = RestartPolicy(maxRestarts = 0))
+    def screen = box(at(0, 0, 10, 10), backgroundColor := Red, when(heavy.bool(0))(box((0 until Scene.MaxCover + 2).map(_ => box(at(0, 0, 2000, 1000), backgroundColor := Red))*)))
+    var stop = ""
+    def rig = Rig(Flaky(DirectModule.of(screen), call => Option.when(call == stop)(Flaky.trap())), once)
+    def check(what: String)(quit: Rig => Unit): Unit =
+      stop = ""
+      val r = rig
+      assert(r.frame()().isRight)
+      assertEquals(r.quads.map(_.fill), Vector(Red.value))
+      quit(r)
+      stop = ""
+      assertEquals(r.ui.host.health, UiHealth.Stopped, what)
+      assert(r.frame()().isRight, what)
+      assertEquals(r.quads.map(_.fill), Vector(0x000000cc), what)
+      assert(r.letters.nonEmpty, what)
+      assert(r.frame()().isRight, what)
+      assert(!r.ui.repainted, s"$what: 一度出したら、そのまま")
+    check("描く量が多すぎる")(r => assert(r.frame()(r.ui.topics.put(heavy, Array(1L)): Unit).isLeft))
+    check("レイアウトの手間が多すぎる") { r =>
+      r.layout.tired = true
+      assert(r.frame()().isLeft)
+      r.layout.tired = false
+    }
+    check("作り直しに失敗した") { r =>
+      stop = "init"
+      assert(r.ui.recycleUi().isLeft)
+    }
+    check("フレームの始めの作り直しに失敗した") { r =>
+      assert(r.frame()(assertEquals(r.ui.recycleUi(), Right(()))).isRight)
+      stop = "init"
+      assertEquals(r.ui.beginFrame(16_000L), Right(()))
+      assert(r.ui.endFrame().isRight)
+    }
+    check("入力の途中で止まった") { r =>
+      stop = "end_frame"
+      assert(r.frame()(r.ui.host.resync()).isLeft)
+    }
   }
 
   test("描画の失敗と、呼ぶ順序の誤り") {
