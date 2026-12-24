@@ -135,6 +135,9 @@ object AbiTables:
   val limits: List[(String, Int)] = List(
     "MaxNodes" -> L.maxNodes, "MaxDepth" -> L.maxDepth, "MaxPatches" -> L.maxPatches, "MaxHostCalls" -> L.maxHostCalls,
     "MaxEvents" -> L.maxEvents, "MaxStringBytes" -> L.maxStringBytes, "MaxStateBytes" -> L.maxStateBytes, "InputQueueCap" -> L.inputQueueCap)
+  /** host だけが見る上限。UI には渡さないので key がない。 */
+  val hostLimits: List[(String, Int)] = List(
+    "MaxTextBytes" -> L.maxTextBytes, "MaxTreeWork" -> L.maxTreeWork, "MaxLayoutWork" -> L.maxLayoutWork)
 
   /** (型の名前, 値の並び)。code が 0 からの連番でなければならないものは `CodedCompanion` 側。 */
   val coded: List[(String, CodedCompanion[?])] = List(
@@ -215,8 +218,9 @@ object AbiTables:
       Seq(n, vs.map((k, v) => s"$k=$v").mkString(" / "))))*),
     "event" -> table("kind", "値", "target", "a", "b")(events.map((n, v, t, a, b) => Seq(upper(n), v.toString, t, a, b))*),
     "notice" -> table("kind", "値", "内容")(notices.map((n, v, d) => Seq(upper(n), f"`0x$v%04X`", d))*),
-    "limits" -> table("上限", "既定値", "set_config key")(limits.map((n, v) =>
-      Seq(upper(n), v.toString, config.collectFirst { case (`n`, k, _) => k.toString }.getOrElse("?")))*)
+    "limits" -> table("上限", "既定値", "set_config key")((limits.map((n, v) =>
+      Seq(upper(n), v.toString, config.collectFirst { case (`n`, k, _) => k.toString }.getOrElse("?"))) ++
+      hostLimits.map((n, v) => Seq(upper(n), v.toString, "— (host だけ)")))*)
   )
 
 /** SPEC.md の表をコードに合わせて書き直す。 */

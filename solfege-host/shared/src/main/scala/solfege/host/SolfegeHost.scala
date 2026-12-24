@@ -218,8 +218,10 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
   def resync(): Unit = needFull = true
 
   // ---- 停止と復旧 (SPEC §15.3) ----
-  /** UI が止まった。インスタンスを捨て、方針に従って作り直す。 */
-  private def stopped(e: SolfegeError, t0: Long): Unit =
+  /** UI が止まった。インスタンスを捨て、方針に従って作り直す。
+    * @param remade 作り直したものが動き出せなかった。続けてはやり直さず、次のフレームまで待つ (設定によらず必ず戻るように)
+    */
+  private def stopped(e: SolfegeError, t0: Long, remade: Boolean = false): Unit =
     ui.foreach { u =>
       logs(u)
       u.close()
@@ -242,18 +244,27 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
       val wait = b(math.min(restarts.length, b.length) - 1)
       retryAt = t0 + wait * 1_000_000L
       onUiFault(e, left)
-      if wait == 0L then restart(t0)
+      if wait == 0L && !remade then restart(t0)
 
   private def restart(t0: Long): Unit =
     create() match
       case Right(()) => lastRecoveryNs = nowNs() - t0
-      case Left(e)   => stopped(e, nowNs())
+      case Left(e)   => stopped(e, nowNs(), remade = true)
 
   /** 呼び出しが失敗したときの共通処理。 */
   private def failed[A](u: UiInstance): Result[SolfegeError, A] =
     val e = u.fault
     stopped(e, nowNs())
     Left(e)
+
+  /** 受け取った画面を出すのに、host の仕事が上限を超えた。wasm の中で止まったときと同じに扱う。
+    *
+    * 画面が今の UI のものでなければ、原因の UI はもう止めてあるので、何もしない。
+    */
+  def reject(reason: String): SolfegeError =
+    val e = SolfegeError.UiFault(FaultKind.HostLimit, reason)
+    if attached then stopped(e, nowNs())
+    e
 
   // ---- フレーム ----
   def beginFrame(dt: Long): Result[SolfegeError, Unit] = phaseNow match
@@ -347,6 +358,7 @@ final class SolfegeHost(module: UiModule, val cfg: HostConfig, nowNs: () => Long
           // このフレームの差分は使わず、次のフレームで全量を取り直す。イベントは有効
           needFull = true
           wantsNext = true
+          settled = true // 最初のフレームの 2 巡目でも、画面は 1 巡目で届いている。次からはふだんの制限時間にする
           val k = deliver(u)
           Right(FrameInfo(true, true, 0, false, k, true))
       else

@@ -10,6 +10,8 @@ import solfege.ir.*
   * 木の変化を `TreeListener` で受け取って Yoga の木に写し、変わった所と、その影響を受ける所だけを計算し直す。
   * 位置がずれただけ (名札や当たった数字のように、`left` / `top` だけが毎フレーム変わるもの) なら、Yoga を呼ばずに置き直す。
   * 結果は、木をはじめから計算した場合と同じになる (差分適用 = 全置換)。
+  *
+  * 1 回の計算にかける手間には上限 (`Limits.maxLayoutWork`) がある。Yoga の計算は、入れ子の深さの指数で増えることがあるため。
   */
 final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) extends LayoutEngine:
   import YogaLayout.*
@@ -29,6 +31,7 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
   private var closed  = false
   private var lastW   = -1f
   private var lastH   = -1f
+  private var exceeded = false // 直近の計算で、手間が上限を超えた
   /** 計算の途中で起きた例外。C++ のフレームを越えて投げるわけにいかないので、ここに控える。 */
   private var failure: Option[Throwable] = None
   // 丸める前の、画面上の位置と、外側の余白まで含めた右端と下端
@@ -42,9 +45,12 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
   private var stirred = new Array[Boolean](0)
   private val out  = new Array[Float](10)
 
-  def run(t: RetainedTree, width: Float, height: Float): Either[String, Boolean] =
-    if closed then Left("終了したレイアウトは使えません")
-    else if tree.exists(_ ne t) then Left("別の木には使えません")
+  /** 直近の計算でかかった手間。上限を超えたときは、やめるまでにかけた量。 */
+  def work: Long = if closed then 0L else slf_layout_work(handle)
+
+  def run(t: RetainedTree, width: Float, height: Float): Either[LayoutError, Boolean] =
+    if closed then Left(LayoutError.Failed("終了したレイアウトは使えません"))
+    else if tree.exists(_ ne t) then Left(LayoutError.Failed("別の木には使えません"))
     else
       if tree.isEmpty then
         tree = Some(t)
@@ -58,7 +64,8 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
       if !pending then Right(false)
       else
         pending = false
-        if (!stale || rebuild(t)) && (!dirty || compute(width, height)) then
+        val most = t.limits.maxLayoutWork
+        if (!stale || rebuild(t)) && (!dirty || compute(width, height, most)) then
           dirty = false
           var l = 0
           while l < Layer.Count do
@@ -72,7 +79,7 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
           stale = true
           val reason = failure.fold(fromCString(slf_layout_error(handle)))(_.toString)
           failure = None
-          Left(reason)
+          Left(if exceeded then LayoutError.TooMuchWork(most) else LayoutError.Failed(reason))
 
   def invalidate(): Unit =
     stale = true
@@ -114,13 +121,13 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
       vanish(n) // 計算に失敗しても、前にこの番号を使っていた要素の場所には描かない
       pending = true
       if !stale then create(n, index)
-    override def nodeRemoving(n: TreeNode): Unit =
+    override def nodeRemoving(n: TreeNode, index: Int): Unit =
       pending = true
-      if !stale then tell(slf_layout_remove(handle, n.index))
-    override def nodeMoved(n: TreeNode, from: TreeNode, index: Int): Unit =
+      if !stale then tell(slf_layout_remove(handle, n.index, index))
+    override def nodeMoved(n: TreeNode, from: TreeNode, fromIndex: Int, index: Int): Unit =
       vanish(n)
       pending = true
-      if !stale then tell(slf_layout_move(handle, n.index, n.parent.index, index))
+      if !stale then tell(slf_layout_move(handle, n.index, fromIndex, n.parent.index, index))
     override def propChanged(n: TreeNode, propId: Int): Unit = if inLayout(propId) then
       pending = true
       if !stale then put(n, propId)
@@ -181,6 +188,7 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
   /** Yoga の木をはじめから作る。 */
   private def rebuild(t: RetainedTree): Boolean =
     stale = false
+    exceeded = false
     tell(slf_layout_reset(handle))
     def add(n: TreeNode, at: Int): Unit =
       create(n, at)
@@ -212,12 +220,13 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
       k += 1
 
   // ---- 計算する ----
-  private def compute(width: Float, height: Float): Boolean =
+  private def compute(width: Float, height: Float, most: Int): Boolean =
     runs += 1
     running = Some(this)
-    val code = slf_layout_run(handle, width, height)
+    val code = slf_layout_run(handle, width, height, most.toLong)
     running = None
-    code == 0 && failure.isEmpty
+    exceeded = code == TooMuchWork
+    code == 0
 
   /** 結果を読む。計算し直したノードと、親の位置が変わった (forced) ノード、置き直すノードだけをたどる。
     *
@@ -272,19 +281,27 @@ final class YogaLayout private (handle: YogaShim.Handle, measure: Measure) exten
       if LayoutEngine.clips(n) then rects.far(i, x + w, y + h)
       else rects.far(i, math.max(farX, x + w), math.max(farY, y + h))
 
-  private def size(node: Int, width: Float): Vec2 =
+  /** 文字の大きさを測って out に書く。戻り値はかかった手間。 */
+  private def size(n: TreeNode, width: Float, out: Ptr[CFloat]): Int =
     measured += 1
-    tree.fold(Vec2.zero) { t =>
-      val s = measure(t.nodeAt(node), width)
-      // 大きさは px に切り上げてあるので、幅いっぱいに入った行が端数のぶんだけはみ出して見えることがある
-      if s.x > width && s.x - width < 1f then Vec2.of(width, s.y) else s
-    }
+    val s = measure(n, width)
+    // 大きさは px に切り上げてあるので、幅いっぱいに入った行が端数のぶんだけはみ出して見えることがある
+    out(0) = if s.x > width && s.x - width < 1f then width else s.x
+    out(1) = s.y
+    reading(n)
 
-  private def base(node: Int, width: Float): Float =
-    tree.fold(0f)(t => measure.baseline(t.nodeAt(node), width))
+  private def base(n: TreeNode, width: Float, out: Ptr[CFloat]): Int =
+    out(0) = measure.baseline(n, width)
+    reading(n)
 
 object YogaLayout:
   private val layers: Array[Layer] = Layer.values
+  /** 手間が上限を超えたときに、`slf_layout_run` が返す値。 */
+  private inline val TooMuchWork = 2
+
+  /** n の文字を 1 回組むのにかかる手間。1 は、要素を 1 つ計算するくらいの量。 */
+  private def reading(n: TreeNode): Int = 1 + n.text.length / BytesPerStep
+  private inline val BytesPerStep = 8
   /** スクロールする入れ物を表す Overflow の値 (Yoga の列挙)。 */
   private inline val OverflowScroll = 2L
 
@@ -320,20 +337,20 @@ object YogaLayout:
   /** いま計算しているもの。C から呼び返される関数はクロージャにできないので、ここから取る。 */
   private var running: Option[YogaLayout] = None
 
-  private val onMeasure: YogaShim.Measure = (node: CInt, width: CFloat, size: Ptr[CFloat]) =>
-    val s = guarded(Vec2.zero)(_.size(node, width))
-    size(0) = s.x
-    size(1) = s.y
-  private val onBaseline: YogaShim.Baseline = (node: CInt, width: CFloat) => guarded(0f)(_.base(node, width))
+  private val onMeasure: YogaShim.Measure =
+    (node: CInt, width: CFloat, size: Ptr[CFloat]) => guarded(node)((l, n) => l.size(n, width, size))
+  private val onBaseline: YogaShim.Baseline =
+    (node: CInt, width: CFloat, out: Ptr[CFloat]) => guarded(node)((l, n) => l.base(n, width, out))
 
-  private inline def guarded[A](otherwise: A)(inline f: YogaLayout => A): A = running match
+  /** 測れなければ 0 を返す。C++ の側は、それで計算をやめる。 */
+  private inline def guarded(node: Int)(inline f: (YogaLayout, TreeNode) => Int): Int = running match
     case Some(l) =>
-      try f(l)
+      try l.tree.fold(0)(t => f(l, t.nodeAt(node)))
       catch
         case NonFatal(e) =>
           l.failure = Some(e)
-          otherwise
-    case None => otherwise
+          0
+    case None => 0
 
   /** 大きさや位置に影響するプロパティか。 */
   private def inLayout(propId: Int): Boolean =

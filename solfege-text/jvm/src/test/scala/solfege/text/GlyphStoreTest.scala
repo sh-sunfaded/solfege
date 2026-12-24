@@ -12,6 +12,16 @@ class GlyphStoreTest extends munit.ScalaCheckSuite:
     assertEquals(engine.load(0, "all".getBytes("UTF-8"), 400).isRight, true)
     store.begin()
     def cell(ch: Char, size: Float = 16f, phase: Int = 0): Cell = store.cell(0, ch.toInt, size, phase)
+    /** glyphs を 1 つの画面に描く。1 フレームで描ききれなければ、次のフレームで続ける。戻り値は絵とフレームの数。 */
+    def paint(glyphs: Seq[Int], size: Float): (Seq[Cell], Int) =
+      var cells  = glyphs.map(store.cell(0, _, size, 0))
+      var frames = 1
+      while store.behind do
+        assert(store.collect())
+        store.begin()
+        cells = glyphs.map(store.cell(0, _, size, 0))
+        frames += 1
+      (cells, frames)
     def finish(): Boolean =
       engine.finish()
       store.collect()
@@ -101,14 +111,14 @@ class GlyphStoreTest extends munit.ScalaCheckSuite:
     val r = Rig()
     // 500px の字は 1 枚の板に 4 つ (2 × 2) 入る
     val size = 31.5f
-    def fill(from: Int, n: Int): List[Cell] = (0 until n).toList.map(i => r.store.cell(0, from + i, size, 0))
+    def fill(from: Int, n: Int): Seq[Cell] = r.paint(from until from + n, size)._1
     // 32 × 32 (余白込み 33) が 31 × 31 個で 1 枚
     val perPage = 31 * 31
     val first = fill(0x4e00, perPage)
-    assertEquals(first.map(_.page).distinct, List(0))
+    assertEquals(first.map(_.page).distinct, Seq(0))
     for p <- 1 until GlyphPages.Max do
       r.store.begin()
-      assertEquals(fill(0x4e00 + p * perPage, perPage).map(_.page).distinct, List(p))
+      assertEquals(fill(0x4e00 + p * perPage, perPage).map(_.page).distinct, Seq(p))
     assertEquals(r.store.evictions, 0)
     r.store.begin()
     assert(r.store.cell(0, 0x4e00, size, 0) eq first(0)) // 0 番を使った
@@ -125,13 +135,67 @@ class GlyphStoreTest extends munit.ScalaCheckSuite:
   test("1 つの画面で全部の板を使い切ったら、入らない字を数える") {
     val r = Rig()
     val n = 31 * 31 * GlyphPages.Max
-    for i <- 0 until n do assert(r.store.cell(0, 0x4e00 + i, 31.5f, 0).w > 0, i.toString)
+    assert(r.paint(0x4e00 until 0x4e00 + n, 31.5f)._1.forall(_.w > 0))
     assert(r.store.cell(0, 0x3042, 31.5f, 0) eq Cell.none)
     assertEquals((r.store.missing, r.store.evictions), (1, 0))
     // 次の画面では古いものを捨てて入る
     r.store.begin()
     assert(r.store.cell(0, 0x3042, 31.5f, 0).w > 0)
     assertEquals((r.store.missing, r.store.evictions), (0, 1))
+  }
+
+  test("1 フレームに描く絵の量には上限があり、残りは次のフレームで描く。描いてある字はいつでも出る") {
+    val r = Rig()
+    val old = r.cell('漢')
+    r.store.begin()
+    // 大きさをすべて変えて、使い回せないようにする
+    def all() = (0 until 5000).map(i => r.store.cell(0, 0x4e00 + i, 1f + i / 512f, 0))
+    val first = all()
+    val drawn = r.engine.renders - 1
+    assert(drawn > 900 && drawn <= 1024, drawn.toString)
+    assertEquals(first.indexWhere(_ eq Cell.none), drawn)
+    assert(first.drop(drawn).forall(_ eq Cell.none))
+    assert(r.store.behind && r.store.waiting)
+    assertEquals(r.store.missing, 0) // 描けなかったのではなく、待っている
+    assert(r.cell('漢') eq old)
+    assert(!r.store.waiting)
+    // 描いたものは描き直さずに、何フレームかで追いつく
+    val (done, frames) = r.paint((0 until 5000).map(0x4e00 + _), 1f)
+    assert(done.forall(_.w > 0))
+    assert(frames >= 4 && frames <= 7, frames.toString)
+  }
+
+  test("大きな絵は、画素の数に応じて数える") {
+    val r = Rig()
+    (0 until 200).foreach(i => r.store.cell(0, 0x4e00 + i, 500f + i, 0): Unit)
+    // 1 枚で 1024 + 500 × 500 / 64 = 4930 あまり
+    assert(r.engine.renders > 150 && r.engine.renders <= 200, r.engine.renders.toString)
+    assert(r.store.behind)
+  }
+
+  test("同時に頼む距離の絵の数には上限があり、受け取ると続きを頼む") {
+    val r = Rig()
+    val n = 3000
+    def all() = (0 until n).map(i => r.store.cell(0, 0x4e00 + i, 40f, 0))
+    var frames = 0
+    while all().exists(!_.sdf) && frames < 200 do
+      assert(r.store.inFlight <= 1024)
+      assertEquals(r.engine.asked.size + r.engine.done.size, r.store.inFlight)
+      frames += 1
+      assert(r.finish())
+      r.store.begin()
+    assert(all().forall(_.sdf))
+    assertEquals(r.store.inFlight, 0)
+    assert(frames >= n / 64, frames.toString) // 1 フレームに 64 個まで
+  }
+
+  test("空白をどんな大きさで描いても、覚えておく数は増え続けない") {
+    val r = Rig()
+    // 大きさと横の端数の組は 2048 × 16 通り
+    for s <- 0 until 2048; k <- 0 until 16 do
+      if k == 0 then r.store.begin()
+      assert(r.store.cell(0, if k < 8 then 0x20 else 0x3000, (64 + s * 8 + k % 2) / 64f, k / 2 & 3) eq Cell.blank)
+    assert(r.store.remembered <= 262_144)
   }
 
   property("四角はいちばん低い所に重ならずに置き、断るのは本当に入らないときだけ") {

@@ -39,7 +39,7 @@ object Faults:
     val was = text.all
     text.send(Patch.text(id(0), Props.TextContent, "!"))
     val thrown = text.run()
-    Check(thrown.left.exists(_.contains("測れない")) && text.all == was, s"測る側の例外は理由として返る (${thrown.fold(identity, _.toString)})")
+    Check(thrown.left.exists(_.toString.contains("測れない")) && text.all == was, s"測る側の例外は理由として返る (${thrown.fold(_.toString, _.toString)})")
     text.send(Patch.text(id(0), Props.TextContent, "30,20"))
     Check(text.run().isRight && text.all == was, "測れるようになれば元どおり")
     text.close()

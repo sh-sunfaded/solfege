@@ -75,6 +75,8 @@ final class InputRouter(host: SolfegeHost, rects: Rects, scroller: Scroller):
   /** 次のフレームの始めに送るもの。 */
   private val news    = ArrayBuffer.empty[(Id, Event)]
   private val watches = ArrayBuffer.empty[Watch]
+  /** `watches` にいるか。添字は `TreeNode.index`。`watch` の間だけ使う。 */
+  private var watched = new Array[Boolean](0)
   private var fault: Option[SolfegeError] = None
   private var gen = 0
   private var rebuilt = false
@@ -451,7 +453,7 @@ final class InputRouter(host: SolfegeHost, rects: Rects, scroller: Scroller):
     mark()
 
   /** 押している操作を続けられる要素か。 */
-  private def holds(n: TreeNode): Boolean = usable(n) && ((modal eq nil) || HitTest.inFront(n, modal))
+  private def holds(n: TreeNode): Boolean = usable(n) && ((modal eq nil) || hits.inFront(n))
 
   /** モーダルの出入りに合わせてフォーカスを移す。開いたら中へ、閉じたら元の場所へ。
     * @param asked wasm が求めた行き先 (`Id.none` は外す)
@@ -461,17 +463,13 @@ final class InputRouter(host: SolfegeHost, rects: Rects, scroller: Scroller):
     // 閉じたものを外す。間のものが閉じたら、その「元の場所」は上のものが引き継ぐ
     var back   = nil
     var closed = false
-    var i = 0
-    while i < scopes.length do
-      val s = scopes(i)
-      if tree.isLive(s.modal) && HitTest.isModal(s.modal) then
-        if closed then s.before = back
-        closed = false
-        i += 1
-      else
-        if !closed then back = s.before
-        closed = true
-        scopes.remove(i): Unit
+    scopes.filterInPlace { s =>
+      val open = tree.isLive(s.modal) && HitTest.isModal(s.modal)
+      if open && closed then s.before = back
+      else if !open && !closed then back = s.before
+      closed = !open
+      open
+    }: Unit
     val opened = (top ne nil) && !scopes.exists(_.modal eq top)
     if opened then scopes += Scope(top, if closed then back else focused)
     modal = top
@@ -487,12 +485,20 @@ final class InputRouter(host: SolfegeHost, rects: Rects, scroller: Scroller):
 
   /** 位置と大きさを知りたい要素を拾う。 */
   private def watch(): Unit =
-    watches.filterInPlace(w => tree.isLive(w.node) && w.node.wantsLayout): Unit
+    if watched.length < tree.capacity then watched = new Array[Boolean](tree.capacity)
+    /** 知りたい要素で、まだ拾っていなければ true。 */
+    def fresh(n: TreeNode): Boolean = n.wantsLayout && tree.isLive(n) && !watched(n.index) && {
+      watched(n.index) = true
+      true
+    }
+    // 木が作り直されると、2 つが同じ要素を指すようになることがある
+    watches.filterInPlace(w => fresh(w.node)): Unit
     var i = 0
     while i < tree.dirtyCount do
       val n = tree.dirtyNode(i)
-      if n.wantsLayout && tree.isLive(n) && !watches.exists(_.node eq n) then watches += Watch(n)
+      if fresh(n) then watches += Watch(n)
       i += 1
+    watches.foreach(w => watched(w.node.index) = false)
 
   /** 前に知らせたときと違えば知らせる。 */
   private def report(w: Watch): Unit =

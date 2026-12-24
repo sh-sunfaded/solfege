@@ -112,13 +112,19 @@ object Rects:
     if v != v then 0f else if v > Max then Max else if v < -Max then -Max else v
   private def snap(v: Float): Float = math.floor(v + 0.5).toFloat
 
+/** 位置と大きさを決められなかった理由。 */
+enum LayoutError derives CanEqual:
+  /** 手間が上限 (`Limits.maxLayoutWork`) を超えたので、途中でやめた。機械の速さにはよらず、同じ木なら何度やっても同じ。 */
+  case TooMuchWork(most: Int)
+  case Failed(reason: String)
+
 /** 木の大きさと位置を決める部品。 */
 trait LayoutEngine:
   /** 木の変化を反映して計算し直す。矩形が 1 つでも変わったら true。大きさは UI サーフェス (px)。
     *
     * `tree` の dirty は、前回呼んでからの変化をすべて含んでいること。失敗しても `rects` は読める (増えた要素の大きさは 0)。
     */
-  def run(tree: RetainedTree, width: Float, height: Float): Either[String, Boolean]
+  def run(tree: RetainedTree, width: Float, height: Float): Either[LayoutError, Boolean]
   def rects: Rects
   /** 文字の寸法が変わった (フォントを読み込んだ)。次の `run` ですべて計算し直す。 */
   def invalidate(): Unit
@@ -170,7 +176,7 @@ final class AbsoluteLayout(measure: Measure = Measure.none) extends LayoutEngine
   private var lastW = -1f
   private var lastH = -1f
 
-  def run(tree: RetainedTree, width: Float, height: Float): Either[String, Boolean] =
+  def run(tree: RetainedTree, width: Float, height: Float): Either[LayoutError, Boolean] =
     if width == lastW && height == lastH && !AbsoluteLayout.affected(tree) then Right(false)
     else
       lastW = width

@@ -19,7 +19,7 @@ final class AtlasPool(gfx: Gfx, budgetBytes: Long):
   /** 画像を登録する。すでにあれば置き換える。 */
   def register(atlas: Int, image: ImageData): Either[String, Unit] =
     if atlas < 0 || atlas >= AtlasPool.Slots then Left(s"アトラス番号が範囲外です: $atlas")
-    else if image.width < 1 || image.height < 1 || image.rgba.length != image.width * image.height * 4 then
+    else if image.width < 1 || image.height < 1 || image.rgba.length != bytes(image) then
       Left(s"アトラス $atlas の画素の数が大きさと合いません")
     else if bytes(image) > budgetBytes then Left(s"アトラス $atlas だけで上限 (${budgetBytes >> 20} MiB) を超えます")
     else

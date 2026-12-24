@@ -28,15 +28,17 @@ final class TextEngine(engine: FontEngine):
       store.clear()
     }
 
-  /** 別のスレッドで作っている字形の数。0 になれば、画面の文字はすべて仕上がった絵になっている。 */
-  def pending: Int = store.inFlight
+  /** 別のスレッドで作っている字形の数に、1 フレームでは描ききれなかった字があれば 1 を足したもの。0 になれば、画面の文字は
+    * すべて仕上がった絵になっている。
+    */
+  def pending: Int = store.inFlight + (if store.behind then 1 else 0)
   /** 直前に描いた画面で、置く場所がなくて描けなかった字の数。 */
   def missing: Int = store.missing
   /** 文字列を字形に直した回数と、濃さの絵を描いた回数 (計測用)。 */
   def shapedCount: Long   = shaper.shaped
   def renderedCount: Long = store.rendered
 
-  /** 別のスレッドで作っていた字形を受け取る。画面を描き直すとよくなるなら true。 */
+  /** フレームの始めに呼ぶ。別のスレッドで作っていた字形を受け取る。画面を描き直すとよくなるなら true。 */
   def collect(): Boolean = store.collect() && waited
 
   /** このフレームに変わった文字を調べる。`tree` の dirty が残っているうちに、`measure` と `draw` より前に呼ぶ。 */
@@ -108,9 +110,10 @@ final class TextEngine(engine: FontEngine):
       val font = fonts.resolve(t.style.font)
       // 字間を空けるときは合字にしない (くっついた字の間は空けられない)
       val ligatures = t.style.letterSpacing == 0f
+      if t.shaped eq Shaped.none then t.shaped = shaper(t.text, font, ligatures)
       val dots = if t.style.overflow == TextOverflow.Ellipsis then shaper(ellipsis, font, ligatures) else Shaped.none
       t.other = t.last
-      t.last = setter.compose(shaper(t.text, font, ligatures), t.style, fonts.metrics(font), limit, dots)
+      t.last = setter.compose(t.shaped, t.style, fonts.metrics(font), limit, dots)
       t.last
 
   // ---- 描く ----
@@ -202,6 +205,8 @@ object TextEngine:
 
   /** ノード 1 つの文字と、組んだ結果。 */
   private final class NodeText(val id: Id, val text: Utf8Text, val style: TextStyle, val version: Int):
+    /** 字形に直したもの。幅を変えて何度も測られるので、ここにも持っておく。まだなら `Shaped.none`。 */
+    var shaped: Shaped = Shaped.none
     var last: TextBlock  = NodeText.nothing
     var other: TextBlock = NodeText.nothing
   private object NodeText:

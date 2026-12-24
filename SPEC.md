@@ -719,6 +719,9 @@ Align は 3 つの指定で共通の型なので、その指定で意味を持�
 | MAX_STRING_BYTES | 4096 | 21 |
 | MAX_STATE_BYTES | 4096 | 22 |
 | INPUT_QUEUE_CAP | 1024 | 23 |
+| MAX_TEXT_BYTES | 524288 | — (host だけ) |
+| MAX_TREE_WORK | 4000000 | — (host だけ) |
+| MAX_LAYOUT_WORK | 400000 | — (host だけ) |
 <!-- /abi:limits -->
 
 ## 18. 依存ライブラリ (ピン留め、2026-12-13、v0.9 で改訂)

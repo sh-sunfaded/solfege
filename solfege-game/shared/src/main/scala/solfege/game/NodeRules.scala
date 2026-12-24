@@ -83,13 +83,29 @@ final class HitTest(tree: RetainedTree, rects: Rects):
   private val nil = tree.noNode
   private var px = 0f
   private var py = 0f
+  /** 直近の `topModal` が見つけたものと、それより手前に出ているもの。 */
+  private val front = NodeSet()
 
   /** いちばん手前のモーダル。なければ番兵。 */
   def topModal: TreeNode =
     val r = tree.root(Layer.Popup)
-    var i = r.childCount - 1
-    while i >= 0 && !HitTest.isModal(r.child(i)) do i -= 1
-    if i >= 0 then r.child(i) else nil
+    front.clear()
+    var top = nil
+    var i   = r.childCount - 1
+    while i >= 0 && (top eq nil) do
+      val c = r.child(i)
+      front.add(c)
+      if HitTest.isModal(c) then top = c
+      i -= 1
+    top
+
+  /** 直近の `topModal` が見つけたモーダルを開いたままでも、押せる所にあるか (`at` が当たりを調べる範囲)。モーダルの中か、
+    * それより手前に出ているもの。
+    */
+  def inFront(n: TreeNode): Boolean =
+    var top = n
+    while !top.isLayerRoot && !top.parent.isLayerRoot do top = top.parent
+    !top.isLayerRoot && (top.parent.index > Layer.Popup.code || front.has(top))
 
   /** (x, y) にある要素。modal があれば、それより奥のものには当たらない。なければ番兵。 */
   def at(x: Float, y: Float, modal: TreeNode): TreeNode =
@@ -133,13 +149,6 @@ final class HitTest(tree: RetainedTree, rects: Rects):
 
 object HitTest:
   def isModal(n: TreeNode): Boolean = n.get(Props.Modal) && !NodeRules.hidden(n)
-
-  /** modal を開いたままでも押せる所にあるか (`at` が当たりを調べる範囲)。modal の中か、それより手前に出ているもの。 */
-  def inFront(n: TreeNode, modal: TreeNode): Boolean =
-    var top = n
-    while !top.isLayerRoot && !top.parent.isLayerRoot do top = top.parent
-    !top.isLayerRoot && (top.parent.index > modal.parent.index ||
-      ((top.parent eq modal.parent) && top.indexInParent >= modal.indexInParent))
 
 /** フォーカスを受けられる要素の一覧 (SPEC §8 A5)。 */
 final class FocusSpots(tree: RetainedTree, rects: Rects):
