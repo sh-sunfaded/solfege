@@ -32,9 +32,14 @@ object Main:
     some.filter(_.refused.nonEmpty).foreach(a => Bout(a, font(a)).leave())
     Check.finish()
 
-/** 受け取ったことにするだけの GPU。 */
-private object Nowhere extends Gfx:
-  def loadAtlas(atlas: Int, image: ImageData): Either[String, Unit] = Right(())
+/** 何もしない GPU。画像は、送られた量だけを数える。 */
+private final class Nowhere(refuse: Boolean) extends Gfx:
+  var images = 0
+  var bytes  = 0L
+  def loadAtlas(atlas: Int, image: ImageData): Either[String, Unit] =
+    images += 1
+    bytes += image.rgba.length
+    if refuse then Left(s"アトラス $atlas を受け取れません") else Right(())
   def unloadAtlas(atlas: Int): Unit = ()
   def uploadGlyphs(pages: GlyphPages): Either[String, Unit] =
     pages.clean()
@@ -46,7 +51,7 @@ private object Nowhere extends Gfx:
 /** 攻撃 1 つと、その相手をする host。 */
 final class Bout(attack: Attack, font: Array[Byte]):
   import Bout.*
-  private val cfg  = HostConfig(limits = attack.limits, fonts = Vector("font"))
+  private val cfg  = HostConfig(limits = attack.limits, fonts = Vector("font"), atlases = Vector.tabulate(attack.images)(i => s"image $i"))
   private var skip = 0L // 再起動の待ち時間を飛ばすために進めた時間
   private def now(): Long = Clock.nowNs() + skip
 
@@ -89,22 +94,29 @@ final class Bout(attack: Attack, font: Array[Byte]):
   private val engine = must(NativeFontEngine.create().left.map(SolfegeError.InitFailed(_)), "フォント")
   private val text   = TextEngine(engine)
   private val layout = must(YogaLayout.create(TextMeasure(text)).left.map(SolfegeError.LayoutFailed(_)), "レイアウト")
-  private val ui     = Solfege(SolfegeHost(rogue, cfg, () => now()), layout, text, Nowhere, () => now())
+  private val gpu    = Nowhere(attack.unplaceable)
+  private val ui     = Solfege(SolfegeHost(rogue, cfg, () => now()), layout, text, gpu, () => now())
   private var faults = Vector.empty[SolfegeError]
   ui.host.onUiFault = (e, _) => faults :+= e
   must(ui.init(), "init")
   must(ui.setFont("font", font), "setFont")
+  private val picture = ImageData(512, 512, new Array[Byte](1 << 20))
+  cfg.atlases.foreach(n => must(ui.setAtlas(n, picture), "setAtlas"))
 
   // いちばん重かったフレーム
   private var worst = Cost(0L, 0L, 0L, 0L, 0L, "")
   private var tree  = 0L
   private var place = 0L
   private var memory = 0L
+  private var images = 0  // 1 フレームに送った画像の数
+  private var sent   = 0L // 1 フレームに送った画素のバイト数
 
   private def frame(): Long =
     val es = if built then attack.input(turns) else Nil
     es.foreach(e => Check.quiet(must(ui.injectEvent(e), "injectEvent"), s"$e を受け取れない"))
     val when = if built then "" else " (組み立て)"
+    gpu.images = 0
+    gpu.bytes = 0L
     val t0 = Clock.nowNs()
     must(ui.beginFrame(16_667L), "beginFrame")
     val t1 = Clock.nowNs()
@@ -115,6 +127,8 @@ final class Bout(attack: Attack, font: Array[Byte]):
     tree = math.max(tree, ui.host.tree.lastWork)
     place = math.max(place, layout.work)
     memory = math.max(memory, Clock.memoryKiB())
+    images = math.max(images, gpu.images)
+    sent = math.max(sent, gpu.bytes)
     all
 
   def run(frames: Int): Unit =
@@ -144,6 +158,8 @@ final class Bout(attack: Attack, font: Array[Byte]):
     Check.quiet(ui.host.tree.checkInvariants().isEmpty, s"${attack.name}: ${ui.host.tree.checkInvariants()}")
     Check(worst.all < Hang, f"${attack.name}: 1 フレームは必ず終わる (最大 ${worst.all / 1e6}%.1f ms)")
     Check(memory - start < attack.memory * 1024L, s"${attack.name}: メモリを使い切らない (増えた量 ${math.max(0L, memory - start) / 1024} MiB)")
+    if attack.images > 0 then
+      Check(images > 0 && images <= attack.images && sent <= (cfg.atlasBudgetMiB.toLong << 20), s"${attack.name}: 1 フレームに送る画像は、同じものを 1 度まで、合わせて上限まで (最大 $images 枚、${sent >> 20} MiB)")
     must(ui.shutdown(), "shutdown")
 
   /** UI の停止を知らされたゲームが、その場で (`onUiFault` の中から) 片付けようとする。

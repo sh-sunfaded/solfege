@@ -34,6 +34,10 @@ abstract class Attack(val name: String):
   /** 1 フレームおきに出力をあふれさせ、画面全体を送り直す。そのときは `build` だけを使う。 */
   def resend: Boolean = false
   def limits: Limits = Limits()
+  /** ゲームが登録しておく画像の数。1 枚は 1 MiB。 */
+  def images: Int = 0
+  /** GPU が、画像を 1 枚も受け取らないか。 */
+  def unplaceable: Boolean = false
   /** 字詰めの表が大きいフォントを使うか。 */
   def kerned: Boolean = false
   /** 上限を超えるので断られるはずのもの。エラーの文に含まれる言葉。 */
