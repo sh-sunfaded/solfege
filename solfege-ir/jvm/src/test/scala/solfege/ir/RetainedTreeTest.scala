@@ -104,6 +104,19 @@ class RetainedTreeTest extends munit.ScalaCheckSuite:
     assertEquals(t.checkInvariants(), Nil)
   }
 
+  test("消えた要素を誰かが 1 つ覚えたままでも、部分木ごとは残らない") {
+    val t = fresh()
+    def add(i: Int, parent: Id) = Patch.Add(id(i), parent, 0, NodeKind.Box)
+    assertEquals(run(t, 2, add(10, base), add(11, id(10)), add(12, id(11))), PatchError.Ok)
+    val ns = (10 to 12).map(i => t.find(id(i)))
+    assertEquals(run(t, 3, Patch.Remove(id(10))), PatchError.Ok)
+    ns.foreach { n =>
+      assert(!t.isLive(n))
+      assertEquals(n.childCount, 0)
+      assert(n.parent eq n)
+    }
+  }
+
   test("上限: ノード数と深さ") {
     val t = RetainedTree(Limits(maxNodes = 5, maxDepth = 3))
     t.expectInstance(1)

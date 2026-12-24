@@ -1,6 +1,7 @@
 package solfege.game
 
 import scala.collection.mutable
+import scala.ref.WeakReference
 
 import munit.Assertions.*
 
@@ -89,3 +90,27 @@ final class Rig(module: UiModule, val cfg: HostConfig = HostConfig(surfaceWidth 
 
 object Rig:
   def of(v: => Element): Rig = Rig(DirectModule.of(v))
+
+/** 木からいなくなったのに、まだどこかから参照されている要素を数える。作ったらすぐ、木が変わる前に付ける。 */
+final class Afterlife(tree: RetainedTree):
+  private val all = mutable.ArrayBuffer.empty[WeakReference[TreeNode]]
+  /** これまでに木に足された要素の数。 */
+  var added = 0
+  tree.addListener(new TreeListener:
+    override def nodeAdded(n: TreeNode, index: Int): Unit =
+      all += WeakReference(n)
+      added += 1
+  )
+  /** 参照の残っている数。most を超えていたら、ごみ集めを何度かやり直す。 */
+  def count(most: Int): Int =
+    def now(): Int =
+      System.gc()
+      all.filterInPlace(_.get.nonEmpty): Unit
+      all.count(_.get.exists(n => !tree.isLive(n)))
+    var n = now()
+    var i = 0
+    while n > most && i < 20 do
+      Thread.sleep(5)
+      n = now()
+      i += 1
+    n

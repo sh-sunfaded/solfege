@@ -112,6 +112,7 @@ class InputFuzzTest extends FunSuite:
       surfaceWidth = 240, surfaceHeight = 150, restart = RestartPolicy(maxRestarts = 10_000, backoffMs = Vector(0L, 40L, 0L))
     ))
     val tree = r.ui.host.tree
+    val gone = Afterlife(tree)
     val state = new Array[Long](Flags)
     var where = ""
     val trail = mutable.Queue.empty[String]
@@ -239,11 +240,18 @@ class InputFuzzTest extends FunSuite:
     (1 to 4).foreach(_ => step(500)(): Unit)
     check(r.quads == before, s"作り直したら画面が変わった:\n${r.quads.diff(before)}\n${before.diff(r.quads)}")
     assertEquals(module.misuse.toList, Nil)
+    if frames > 150 then
+      // 前の画面を覚えているところがあっても、続けるほど溜まることはない
+      val left = gone.count(Screen * 2)
+      check(left <= Screen * 2, s"消えた要素が $left 個残っている (足した数 ${gone.added})")
+      check(gone.added > Screen * 20, s"要素を ${gone.added} 個しか足していない")
 
   private val names: Map[Long, String] =
     (List("a", "b", "c", "d", "s0", "s1", "p", "m1a", "m1b", "m2a", "t") ++ (0 to 8).map(i => s"l$i")).map(n => NodeKey.of(n).value -> n).toMap
 
   private inline val Runs = 200
+  /** いちばん多いときの要素の数より多めの数。 */
+  private inline val Screen = 50
 
   test("でたらめな操作と画面の変化") {
     (1 to Runs).foreach(run(_, 150, faults = false))
@@ -251,4 +259,8 @@ class InputFuzzTest extends FunSuite:
 
   test("ときどき UI が止まる中での、でたらめな操作と画面の変化") {
     (1 to Runs).foreach(run(_, 150, faults = true))
+  }
+
+  test("続けても、消えた要素は溜まらない") {
+    (1 to 4).foreach(i => run(Runs + i, 1500, faults = i % 2 == 0))
   }

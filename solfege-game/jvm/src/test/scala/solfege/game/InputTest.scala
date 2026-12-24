@@ -904,3 +904,20 @@ class InputTest extends FunSuite:
     assertEquals(collect(), 1)
     assert((1 until 40).forall(i => spots(i) eq r.ui.host.tree.noNode))
   }
+
+  test("モーダルを開いたままでも、消えてしまった「元の場所」は残さない") {
+    val Levels = 60
+    val top = NumTopic(0, 1) // 開いているモーダルの数
+    def level(i: Int): Child = when(top.int(0).map(_ > i))(box(
+      modal := true, at(i, 0, 100, 100), backgroundColor := Blue,
+      when(top.int(0).map(_ == i + 1))(button(s"$i", at(0, 0, 50, 20)))
+    ))
+    val r = Rig.of(box(layer(Layer.Popup)((0 until Levels).map(level)*)))
+    val gone = Afterlife(r.ui.host.tree)
+    (0 to Levels).foreach { n =>
+      r.frame()(r.ui.topics.put(top, Array(n.toLong)): Unit): Unit
+      r.play(tab): Unit // フォーカスは、いちばん手前のモーダルのボタンへ。次のフレームで消える
+    }
+    val left = gone.count(2)
+    assert(left <= 2, s"消えたボタン ${Levels - 1} 個のうち $left 個が残っている")
+  }
