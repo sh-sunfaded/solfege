@@ -18,6 +18,8 @@ final class FakeEngine extends FontEngine:
   val done = mutable.Queue[(Int, Int)]()
   /** 距離の絵にすると痩せる字。 */
   var poor = Set.empty[Int]
+  /** 付いて働く文字を、前の字に付けずに 1 つずつのまとまりにするか。HarfBuzz は、任意のハイフンや書字方向の指定をこう扱う。 */
+  var loose = false
   var renders = 0
   var closed  = false
   private var shown = GlyphImage()
@@ -54,7 +56,7 @@ final class FakeEngine extends FontEngine:
     while i < until do
       val cp = Chars.at(utf8, i)
       val n  = Chars.length(utf8, i)
-      if cp == 0x3099 || Chars.isAttached(cp) then out.add(cp, cluster, 0f, 0f, 0.1f)
+      if cp == 0x3099 || (Chars.isAttached(cp) && !loose) then out.add(cp, cluster, 0f, 0f, 0.1f)
       else if ligatures && cp == 'f' && i + 1 < until && utf8(i + 1) == 'i' then
         out.add(0xfb01, i, 0.75f, 0f, 0f)
         cluster = i

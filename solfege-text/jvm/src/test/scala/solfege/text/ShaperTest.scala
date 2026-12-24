@@ -47,6 +47,34 @@ class ShaperTest extends munit.FunSuite:
     assertEquals(s.codes.toList.map(_ & (Shaped.Start | Shaped.Break | Shaped.Space)), List(Shaped.Start, 0, Shaped.Start | Shaped.Break))
   }
 
+  test("付いて働く文字が別のまとまりになっても、行を分けてよいかは、付いている先の文字で決まる") {
+    val r = Rig("all")
+    r.engine.loose = true
+    /** 分けてよい所に | を入れる。 */
+    def cut(s: String): String =
+      r(s).codes.map(c => (if (c & Shaped.Break) != 0 then "|" else "") + Character.toString(Shaped.glyph(c))).mkString
+    assertEquals(cut("葛\u00ad\u200e\u00ad城"), "葛\u00ad\u200e\u00ad|城")
+    assertEquals(cut("「\u00ad\u00ad葛"), "「\u00ad\u00ad葛")
+    assertEquals(cut("漢\u00ad\u2060字"), "漢\u00ad\u2060字")
+    assertEquals(cut("a\u00ad\u00adb c"), "a\u00ad\u00adb |c")
+    // 段落の先頭から付いて働く文字ばかりなら、先頭の文字で決まる
+    assertEquals(cut("\u00ad\u00ada"), "\u00ad\u00ada")
+    assertEquals(cut("漢\n\u00ad\u00ada"), "漢\u00ad\u00ada")
+  }
+
+  test("飛ばされる文字が続きすぎたら、そこで区切って字形に直す") {
+    val r = Rig("all")
+    val most = Shaper.MaxIgnored
+    for c <- List("\u00ad", "\r", "\u200d", "\ufe0f", "\udb40\udd00") do
+      assertEquals(r.runs("あ" + c * most + "い").map(_._3), List("あ" + c * most + "い"))
+      assertEquals(r.runs("あ" + c * (most * 2 + 1) + "い").map(_._3), List("あ" + c * most, c * most, c + "い"))
+      // 途中で切れれば数え直す
+      assertEquals(r.runs((c * most + "a") * 3).map(_._3), List((c * most + "a") * 3))
+    // 区切っても、字形の並びは変わらない
+    val s = "a" + "\u00ad" * 200 + "b"
+    assertEquals(r(s).codes.toList.map(Shaped.glyph(_)), s.map(_.toInt).toList)
+  }
+
   test("改行で段落に分ける") {
     val r = Rig("all")
     assertEquals(r("ab\n\n漢").ends.toList, List(2, 2, 3))

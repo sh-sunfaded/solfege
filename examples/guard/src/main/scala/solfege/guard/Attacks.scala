@@ -17,6 +17,14 @@ object Attacks:
   private def grey(n: Int): Color = Color.rgb(0x101010 + (n % 200) * 0x010101)
   private def many(n: Int)(f: Int => Iterator[Patch]): Iterator[Patch] = Iterator.range(0, n).flatMap(f)
 
+  /** 字形に直すときに飛ばされる字だけの文字。長さの 2 乗の手間があれば目立つように、設定で許される中でいちばん長い文字列にする。 */
+  private class Skipped(name: String) extends Attack(name):
+    private val bytes = 65_536
+    override def limits = Limits(maxStringBytes = bytes)
+    private def text(s: String) = s + "\u00ad" * ((bytes - s.length) / 2)
+    def build(p: Pen) = pages(p, limits.maxTextBytes / bytes, 16f)(_ => text(""))
+    override def each(p: Pen, n: Int) = many(Patches / (bytes / 24 + 3))(i => one(p.write(i, text(f"$n%04d$i%04d"))))
+
   /** 重ねた文字。i 番目は text(i)。 */
   private def pages(p: Pen, n: Int, size: Float)(text: Int => String): Iterator[Patch] = many(n)(i =>
     one(p.add(i, p.base, i, NodeKind.Text)) ++ Iterator(
@@ -38,6 +46,12 @@ object Attacks:
     new Attack("結合文字だけの文字"):
       def build(p: Pen) = pages(p, Texts, 16f)(i => repeat("か\u3099"))
       override def each(p: Pen, n: Int) = many(Rewrites)(i => one(p.write(i, f"$n%04d$i%04d" + repeat("か\u3099").drop(8))))
+    ,
+    // 任意のハイフンは、前の字に付いて働くが、どれも 1 つのまとまりになる。行を分けてよいかを決めるときに見る「前の字」は、ずっと前にある
+    new Skipped("任意のハイフンだけの文字"),
+    // 字詰めの表にハイフンが載っていると、HarfBuzz は、1 つごとに、続くハイフンを飛ばして次の字を探す
+    new Skipped("任意のハイフンだけの文字を、字詰めのあるフォントで"):
+      override def kerned = true
     ,
     new Attack("1 px の字で画面を埋める"):
       def build(p: Pen) = pages(p, Texts, 1f)(_ => repeat("x"))
