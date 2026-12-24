@@ -11,6 +11,9 @@ namespace Solfege.Answers
 
 abbrev Gen := StateM UInt64
 
+/-- 途中で様子を書き出す関数の中でも、同じように引けるようにする。 -/
+instance : MonadLift Gen (StateT UInt64 IO) := ⟨fun g => modifyGet g.run⟩
+
 /-- splitmix64 -/
 def next : Gen UInt64 := modifyGet fun s => (mix s, s + 0x9e3779b97f4a7c15)
 
