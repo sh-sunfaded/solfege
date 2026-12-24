@@ -1,8 +1,8 @@
 package solfege.game
 
-import scala.collection.mutable.ArrayDeque
+import scala.collection.mutable.{ArrayBuffer, ArrayDeque}
 
-import solfege.ir.{KeyCode, Mods, PointerInfo}
+import solfege.ir.{F32, KeyCode, Mods, PointerInfo}
 
 /** ホイールの量の単位。環境による違いをここで吸収する (SPEC §8)。 */
 enum WheelUnit(val px: Float) derives CanEqual:
@@ -59,6 +59,27 @@ final class InputQueue(cap: Int):
   /** 先頭から取り出す。空なら None。 */
   def pop(): Option[Input] = items.removeHeadOption()
 
+  /** 溜まっている入力をすべて処理し、届いた順に、1 つずつの結果を out に足す。route は、UI が使ったかを返す。
+    *
+    * 続けて届いた移動は、最後のものだけを route に渡して、結果はどれも同じとする。移動のたびに、ポインタの下を探して画面の要素を
+    * 調べ直すため。1 秒に千回も届くマウスでは、要素が多いと、それだけでほかのことをする時間がなくなる。
+    */
+  def drain(out: ArrayBuffer[Handled])(route: Input => Boolean): Unit =
+    var next = pop()
+    var from = out.length // まだ結果の決まっていない移動の始まり
+    while next.nonEmpty do
+      val e = next
+      next = pop()
+      e.foreach { x =>
+        out += Handled(x, false)
+        if !InputQueue.superseded(x, next) then
+          if route(x) then
+            while from < out.length do
+              out(from) = out(from).copy(consumed = true)
+              from += 1
+          from = out.length
+      }
+
   /** 前に聞いてからまとめて消えた数。 */
   def takeMerged(): Int =
     val n = merged
@@ -92,3 +113,9 @@ final class InputQueue(cap: Int):
     flush()
     merged += items.length - out.length
     items = out
+
+object InputQueue:
+  /** x が移動で、すぐ後にも移動が届いているか。位置として扱えない移動は、前の位置を消さない。 */
+  private def superseded(x: Input, next: Option[Input]): Boolean = (x, next) match
+    case (_: Input.Move, Some(Input.Move(a, b, _))) => F32.ok(a) && F32.ok(b)
+    case _                                          => false

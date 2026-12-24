@@ -5,3 +5,9 @@ import Solfege.SceneProof
 import Solfege.HostProof
 import Solfege.LinesProof
 import Solfege.Memo
+import Solfege.UiLog
+import Solfege.NodeSet
+import Solfege.Input
+import Solfege.Topics
+import Solfege.Sha
+import Solfege.Shim

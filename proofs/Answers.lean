@@ -5,6 +5,7 @@ import Answers.Glyphs
 import Answers.Scene
 import Answers.Host
 import Answers.Text
+import Answers.Parts
 /-!
 使い方 (`proofs/` で):
 
@@ -79,8 +80,35 @@ def text : IO Unit := do
   write "text" "文字の分類 (面・要約)、字形に直して組む (種・直した回数・行の数・「…」の付いた数・幅で分けた数・要約)、覚えておく表 (種・直した回数・覚えた量の最大・要約)"
     (planes ++ runs ++ memos)
 
+def parts : IO Unit := do
+  let logs ← each 40 fun seed => do
+    let (n, bad, h) ← Parts.logRun seed
+    return s!"log {seed} {n} {bad} {hex h}"
+  let nodes ← each 40 fun seed => do
+    let (n, h) ← Parts.nodeRun seed
+    return s!"nodes {seed} {n} {hex h}"
+  let queues ← each 60 fun seed => do
+    let (n, m, h) ← Parts.queueRun seed
+    return s!"queue {seed} {n} {m} {hex h}"
+  let topics ← each 40 fun seed => do
+    let (n, m, h) ← Parts.topicRun seed
+    return s!"topics {seed} {n} {m} {hex h}"
+  write "parts" "小さい部品: UI のログ (種・行・読めない行・要約)、要素の集まり (種・いちばん多いとき・要約)、入力の置き場 (種・まとめて消えた数・調べ直した回数・要約)、状態の受け渡し (種・渡した回数・断った回数・要約)"
+    (logs ++ nodes ++ queues ++ topics)
+
+/-- SHA-256 を確かめる長さ -/
+def lengths : Array Nat := Array.range 200 ++ #[1000, 4095, 4096, 4097, 65536, 100001]
+
+def shim : IO Unit := do
+  let shas ← each lengths.size fun i => do return s!"sha {lengths[i]!} {← Parts.shaRun lengths[i]!}"
+  let messages ← each 20 fun seed => do return s!"message {seed} {hex (← Parts.messageRun seed)}"
+  let calls ← each Shim.params.size fun i => do
+    let (n, h) ← Parts.callRun i
+    return s!"call {i} {n} {hex h}"
+  write "shim" "C の残り: SHA-256 (長さ・値)、エラーの文を写す (種・要約)、引数を並べ直す (関数の番号・引数の数・要約)" (shas ++ messages ++ calls)
+
 def groups : List (String × IO Unit) :=
-  [("tree", tree), ("small", small), ("emit", emit), ("glyphs", glyphs), ("scene", scene), ("host", host), ("text", text)]
+  [("tree", tree), ("small", small), ("emit", emit), ("glyphs", glyphs), ("scene", scene), ("host", host), ("text", text), ("parts", parts), ("shim", shim)]
 
 def rewrite (chosen : List (String × IO Unit)) : IO UInt32 := do
   for (name, f) in chosen do
