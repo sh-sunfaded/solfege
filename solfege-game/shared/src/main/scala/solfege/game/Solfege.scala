@@ -101,16 +101,37 @@ final class Solfege(
       frameUs = math.max(0L, dtUs)
       handled.clear()
       router.begin(frameUs)
-      var e = queue.pop()
-      while e.nonEmpty do
-        e.foreach(x => handled += Handled(x, router.route(x)))
-        e = queue.pop()
+      drain()
       val merged = queue.takeMerged()
       if merged > 0 then host.event(Event.QueueOverflow(merged)): Unit
     }
 
+  /** 溜まった入力を処理する。続けて届いた移動は、最後のものだけを UI に渡して、結果はどれも同じとする。
+    *
+    * 移動のたびに、ポインタの下を探して画面の要素を調べ直すため。1 秒に千回も届くマウスでは、要素が多いと、それだけで
+    * ほかのことをする時間がなくなる。
+    */
+  private def drain(): Unit =
+    var next = queue.pop()
+    var from = handled.length // まだ結果の決まっていない移動の始まり
+    while next.nonEmpty do
+      val e = next
+      next = queue.pop()
+      e.foreach { x =>
+        handled += Handled(x, false)
+        if !Solfege.superseded(x, next) then
+          if router.route(x) then
+            while from < handled.length do
+              handled(from) = handled(from).copy(consumed = true)
+              from += 1
+          from = handled.length
+      }
+
   // ---- 入力 (SPEC §8) ----
   /** 入力を 1 つ渡し、UI が使ったかをその場で返す。`beginFrame` と `endFrame` の間で呼ぶ。
+    *
+    * 移動は、呼ぶたびにポインタの下を探す。1 フレームにいくつも届いたら、最後のものだけを渡せばよい
+    * (フレームの外で `injectEvent` に渡しておけば、そうなる)。
     *
     * true ならゲームでは使わないこと。UI が止まっている間は false になる (UI が押したのを受け取っていたものを離したときだけ true)。
     * この入力の処理で UI が止まったら、その理由を返す。false と同じに扱ってよい。
@@ -241,5 +262,9 @@ final class Solfege(
 object Solfege:
   /** 止まっていたアニメーションが動き出すフレームで進める時間の上限 (µs)。 */
   private inline val FirstStepUs = 16_667L
+  /** x が移動で、すぐ後にも移動が届いているか。位置として扱えない移動は、前の位置を消さない。 */
+  private def superseded(x: Input, next: Option[Input]): Boolean = (x, next) match
+    case (_: Input.Move, Some(Input.Move(a, b, _))) => F32.ok(a) && F32.ok(b)
+    case _                                          => false
   /** 内蔵フォント (ASCII だけ) で書くお知らせの文字。 */
   private val notice = TextStyle(font = FontEngine.Builtin, size = 16f)

@@ -1,0 +1,179 @@
+package solfege.guard
+
+import solfege.game.Input
+import solfege.ir.*
+
+/** 部品ごとに、いちばん手間のかかるものを選んだもの。上限のすぐ下で動き続けるものと、上限を超えて断られるものがある。 */
+object Attacks:
+  private val Nodes   = 9_990 // 層の根と合わせて、要素の数の上限まで
+  private val Patches = 19_990
+  private val Bytes   = Limits().maxStringBytes
+  private val Texts   = Limits().maxTextBytes / Bytes
+  /** 1 フレームに書き換えられる、いちばん長い文字列の数。 */
+  private val Rewrites = Patches / (Bytes / 24 + 3)
+  private val Red = Color.rgb(0xc04040)
+
+  private def one(p: Patch): Iterator[Patch] = Iterator(p)
+  private def grey(n: Int): Color = Color.rgb(0x101010 + (n % 200) * 0x010101)
+  private def many(n: Int)(f: Int => Iterator[Patch]): Iterator[Patch] = Iterator.range(0, n).flatMap(f)
+
+  /** 重ねた文字。i 番目は text(i)。 */
+  private def pages(p: Pen, n: Int, size: Float)(text: Int => String): Iterator[Patch] = many(n)(i =>
+    one(p.add(i, p.base, i, NodeKind.Text)) ++ Iterator(
+      p.set(i, Props.PositionType, Position.Absolute), p.set(i, Props.Width, Dim.px(1280f)), p.set(i, Props.FontSize, size), p.write(i, text(i))
+    )
+  )
+  private def repeat(s: String): String = s * (Bytes / s.getBytes("UTF-8").length)
+
+  val all: Vector[Attack] = Vector(
+    // ---- 文字 ----
+    new Attack("改行だけの文字"):
+      def build(p: Pen) = pages(p, Texts, 16f)(_ => "\n" * Bytes)
+      override def each(p: Pen, n: Int) = many(Texts)(i => one(p.set(i, Props.FontSize, 16f + n % 2)))
+    ,
+    new Attack("用字系が 1 字ごとに変わる文字"):
+      def build(p: Pen) = pages(p, Texts, 16f)(i => repeat("aあ"))
+      override def each(p: Pen, n: Int) = many(Rewrites)(i => one(p.write(i, f"$n%04d$i%04d" + repeat("aあ").drop(8))))
+    ,
+    new Attack("結合文字だけの文字"):
+      def build(p: Pen) = pages(p, Texts, 16f)(i => repeat("か\u3099"))
+      override def each(p: Pen, n: Int) = many(Rewrites)(i => one(p.write(i, f"$n%04d$i%04d" + repeat("か\u3099").drop(8))))
+    ,
+    new Attack("1 px の字で画面を埋める"):
+      def build(p: Pen) = pages(p, Texts, 1f)(_ => repeat("x"))
+      override def each(p: Pen, n: Int) = one(p.set(0, Props.Opacity, 0.5f + n % 2 * 0.1f))
+    ,
+    new Attack("毎フレーム、見たことのない大きさの字"):
+      def build(p: Pen) = pages(p, 20, 16f)(i => String(Array.tabulate(1000)(k => (0x4e00 + i * 1000 + k).toChar)))
+      override def each(p: Pen, n: Int) = many(20)(i => one(p.set(i, Props.FontSize, 9f + n * 0.25f)))
+    ,
+    new Attack("毎フレーム、見たことのない大きさの大きな字"):
+      def build(p: Pen) = pages(p, 20, 100f)(i => String(Array.tabulate(1000)(k => (0x4e00 + i * 1000 + k).toChar)))
+      override def each(p: Pen, n: Int) = many(20)(i => one(p.set(i, Props.FontSize, 100f + n * 0.25f)))
+    ,
+    new Attack("文字の総量を超える"):
+      def build(p: Pen) = pages(p, Texts + 1, 16f)(_ => "x" * Bytes)
+      override def refused = Some(PatchError.describe(PatchError.TooMuchText))
+    ,
+    // ---- レイアウト ----
+    new Attack("計算が深さの指数で増える入れ子を、たくさん"):
+      private val (chains, depth) = (60, 12)
+      def build(p: Pen) = many(chains)(c => many(depth)(d =>
+        val i = c * depth + d
+        Iterator(p.add(i, if d == 0 then p.base else p.id(i - 1), if d == 0 then c else 0), p.set(i, Props.FlexDirection, FlexDirection.Row), p.set(i, Props.MarginLeft, Dim.percent(33f)))
+      ))
+      override def each(p: Pen, n: Int) = many(chains)(c => one(p.set(c * depth + depth - 1, Props.Height, Dim.px(1f + n % 2))))
+    ,
+    new Attack("計算が深さの指数で増える入れ子を、深く"):
+      def build(p: Pen) = many(40)(i =>
+        Iterator(p.add(i, if i == 0 then p.base else p.id(i - 1), 0), p.set(i, Props.FlexDirection, FlexDirection.Row), p.set(i, Props.MarginLeft, Dim.percent(33f)))
+      )
+      override def refused = Some("レイアウトの手間")
+    ,
+    new Attack("折り返す箱に文字を詰めて、幅を変え続ける"):
+      def build(p: Pen) = one(p.add(0, p.base, 0)) ++ Iterator(p.set(0, Props.FlexDirection, FlexDirection.Row), p.set(0, Props.FlexWrap, Wrap.Wrap)) ++
+        many(Nodes - 1)(i => Iterator(p.add(i + 1, p.id(0), i, NodeKind.Text), p.write(i + 1, s"文字 $i")))
+      override def each(p: Pen, n: Int) = one(p.set(0, Props.Width, Dim.px(1000f + n % 200)))
+    ,
+    new Attack("すべての要素の位置の知らせを頼み、動かし続ける"):
+      def build(p: Pen) = one(p.add(0, p.base, 0)) ++ p.place(0, 0, 0, 100, 100) ++ many(Nodes - 1)(i =>
+        val d = i % 60 // 深いほど、画面上の位置を求めるのに手間がかかる
+        Iterator(p.add(i + 1, if d == 0 then p.id(0) else p.id(i), if d == 0 then i / 60 else 0), Patch.SubscribeLayout(p.id(i + 1), true))
+      )
+      override def each(p: Pen, n: Int) = one(p.set(0, Props.Left, Dim.px((n % 100).toFloat)))
+    ,
+    // ---- 木 ----
+    new Attack("並びの端から端への移動"):
+      def build(p: Pen) = many(Nodes)(i => one(p.add(i, p.base, i)))
+      override def each(p: Pen, n: Int) = Iterator.range(0, 16_000).map(k => Patch.Move(p.id((k + n * 7) % Nodes), p.base, if k % 2 == 0 then 0 else Nodes - 1))
+    ,
+    new Attack("並びの端から端への移動を、上限を超えて"):
+      def build(p: Pen) = many(Nodes)(i => one(p.add(i, p.base, i)))
+      override def each(p: Pen, n: Int) = Iterator.range(0, Patches).map(k => Patch.Move(p.id(k % Nodes), p.base, if k % 2 == 0 then 0 else Nodes - 1))
+      override def refused = Some(PatchError.describe(PatchError.TooMuchWork))
+    ,
+    new Attack("大きな部分木の移動"):
+      private val size = Nodes - 2
+      def build(p: Pen) = Iterator(p.add(0, p.base, 0), p.add(1, p.base, 1), p.add(2, p.id(0), 0)) ++ many(size - 1)(i => one(p.add(i + 3, p.id(2), i, NodeKind.Text)))
+      override def each(p: Pen, n: Int) = Iterator.range(0, Limits().maxTreeWork / (size + 1)).map(k => Patch.Move(p.id(2), p.id((k + 1) % 2), 0))
+    ,
+    new Attack("すべて消して、すべて足す"):
+      def build(p: Pen) = many(Nodes)(i => one(p.add(i, p.base, 0)))
+      override def each(p: Pen, n: Int) =
+        Iterator.range(0, Nodes).map(i => Patch.Remove(p.id(i, n))) ++ Iterator.range(0, Nodes).map(i => p.add(i, p.base, 0, slot = n + 1))
+    ,
+    new Attack("表の 1 か所に集まる安定キー"):
+      private val clash = 1_700
+      def build(p: Pen) = many(Nodes)(i => Iterator(p.add(i, p.base, i), p.set(i, Props.Key, NodeKey.of(if i < clash then Clash(i) else i.toLong))))
+      override def resend = true
+    ,
+    new Attack("表の 1 か所に集まる安定キーを、上限を超えて"):
+      def build(p: Pen) = many(Nodes)(i => Iterator(p.add(i, p.base, i), p.set(i, Props.Key, NodeKey.of(Clash(i)))))
+      override def resend = true
+      override def refused = Some(PatchError.describe(PatchError.TooMuchWork))
+    ,
+    // ---- 描画 ----
+    new Attack("画面いっぱいの箱を重ねる"):
+      def build(p: Pen) = many(1_500)(i => one(p.add(i, p.base, i)) ++ (if i < 290 then p.place(i, 0, 0, 1280, 720) else p.place(i, i % 1200, i % 700, 20, 20)) ++ one(p.set(i, Props.BackgroundColor, Red)))
+      override def each(p: Pen, n: Int) = one(p.set(0, Props.BackgroundColor, grey(n)))
+    ,
+    new Attack("画面いっぱいの箱を重ねて、上限を超える"):
+      def build(p: Pen) = many(300)(i => one(p.add(i, p.base, i)) ++ p.place(i, 0, 0, 1280, 720) ++ one(p.set(i, Props.BackgroundColor, Red)))
+      override def refused = Some("描ける量")
+    ,
+    new Attack("箱と文字を交互に重ねて、描画命令を増やす"):
+      def build(p: Pen) = many(4_000)(i =>
+        one(p.add(i, p.base, i, if i % 2 == 0 then NodeKind.Box else NodeKind.Text)) ++ p.place(i, 0, 0, 20, 20) ++ one(if i % 2 == 0 then p.set(i, Props.BackgroundColor, Red) else p.write(i, "字"))
+      )
+      override def each(p: Pen, n: Int) = one(p.set(0, Props.BackgroundColor, grey(n)))
+    ,
+    new Attack("すべての要素の色を、毎フレーム別の色へ移り変わらせる"):
+      def build(p: Pen) = many(Nodes)(i =>
+        one(p.add(i, p.base, i)) ++ Iterator(
+          p.set(i, Props.Height, Dim.px(3f)), p.set(i, Props.BorderWidth, 1f), p.set(i, Props.BackgroundColor, Red),
+          Patch.transition(p.id(i), Props.BackgroundColor, 60_000, Easing.EaseInOut), Patch.transition(p.id(i), Props.BorderColor, 60_000, Easing.EaseInOut),
+          Patch.transition(p.id(i), Props.Opacity, 60_000, Easing.EaseInOut), Patch.transition(p.id(i), Props.CornerRadius, 60_000, Easing.EaseInOut)
+        ))
+      override def each(p: Pen, n: Int) = many(Nodes)(i => Iterator(p.set(i, Props.BackgroundColor, grey(n + i)), p.set(i, Props.BorderColor, grey(n * 3 + i))))
+    ,
+    // ---- 操作 ----
+    new Attack("フォーカスできる要素を敷き詰めて、キーを押し続ける"):
+      private val keys = Vector(KeyCode.Tab, KeyCode.Down, KeyCode.Right, KeyCode.Tab, KeyCode.Up, KeyCode.Left)
+      def build(p: Pen) = many(Nodes)(i => one(p.add(i, p.base, i)) ++ Iterator(p.set(i, Props.Focusable, true), p.set(i, Props.Height, Dim.px(1f))))
+      override def input(n: Int) = Vector.tabulate(1_024)(k => if k % 2 == 0 then Input.KeyDown(keys(k / 2 % keys.length)) else Input.KeyUp(keys(k / 2 % keys.length)))
+    ,
+    new Attack("要素を重ねて、ポインタとホイールを動かし続ける"):
+      def build(p: Pen) = many(Nodes)(i =>
+        val d = i % 60
+        one(p.add(i, if d == 0 then p.base else p.id(i - 1), if d == 0 then i / 60 else 0)) ++ (if d == 0 then p.place(i, 0, 0, 1280, 720) else Iterator.empty)
+      )
+      override def input(n: Int) = Vector.tabulate(1_024)(k =>
+        if k % 8 == 0 then Input.Wheel(k.toFloat, 300f, 0f, 1f) else Input.Move((k * 7 % 1280).toFloat, (k % 720).toFloat))
+    ,
+    new Attack("すべての入れ物を、何度もスクロールさせる"):
+      def build(p: Pen) = many(Nodes / 2)(i =>
+        Iterator(p.add(i * 2, p.base, i), p.set(i * 2, Props.ScrollAxis, ScrollAxis.Both), p.set(i * 2, Props.Height, Dim.px(10f)), p.add(i * 2 + 1, p.id(i * 2), 0), p.set(i * 2 + 1, Props.Height, Dim.px(1000f)))
+      )
+      override def each(p: Pen, n: Int) = Iterator.range(0, Patches).map(k => Patch.SetScroll(p.id(k % (Nodes / 2) * 2), 0f, ((k * 31 + n * 17) % 900).toFloat, k % 3 != 0))
+    ,
+    // ---- 設定できる上限まで ----
+    new Attack("いちばん深い入れ子"):
+      override def limits = Limits(maxDepth = 256)
+      def build(p: Pen) = many(30)(c => many(255)(d =>
+        val i = c * 255 + d
+        Iterator(p.add(i, if d == 0 then p.base else p.id(i - 1), if d == 0 then c else 0)) ++ (if d == 0 then p.place(i, c * 10, 0, 1000, 700) else Iterator(p.set(i, Props.PositionType, Position.Absolute)))
+          ++ Iterator(p.set(i, Props.ScrollAxis, ScrollAxis.Both), p.set(i, Props.Focusable, true)) ++ (if d == 254 then one(p.set(i, Props.BackgroundColor, Red)) else Iterator.empty)
+      ))
+      override def each(p: Pen, n: Int) = Iterator.tabulate(30)(c => p.set(c * 255, Props.Left, Dim.px((c * 10 + n % 5).toFloat)))
+      override def input(n: Int) = Vector(Input.Move((n * 13 % 1000).toFloat, 300f), Input.Wheel(500f, 300f, 0f, -1f), Input.KeyDown(KeyCode.Tab), Input.KeyUp(KeyCode.Tab))
+  )
+
+/** `LongMap` の同じ場所に集まる安定キー。表はキーを混ぜて場所を決めるが、混ぜ方が分かっていれば逆算できる。 */
+object Clash:
+  private def inverse(m: Long): Long = (1 to 6).foldLeft(m)((x, _) => x * (2L - m * x))
+  private def unshift(z: Long, s: Int): Long = Iterator.iterate(z)(x => z ^ (x >>> s)).drop(64 / s + 1).next()
+  private val m1 = inverse(0x94d049bb133111ebL)
+  private val m2 = inverse(0xbf58476d1ce4e5b9L)
+  private def unmix(v: Long): Long = unshift(unshift(unshift(v, 31) * m1, 27) * m2, 30) - 0x9e3779b97f4a7c15L
+  private val scope = LongMap.mix(Layer.Base.code.toLong)
+  def apply(i: Int): Long = unmix(unmix(unmix((i.toLong << 20) | 5L)) ^ scope)

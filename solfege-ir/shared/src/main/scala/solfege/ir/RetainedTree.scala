@@ -711,5 +711,5 @@ final class RetainedTree(val limits: Limits = Limits()) extends PatchVisitor:
     sb.toString
 
 object RetainedTree:
-  /** 子の並びを探したりずらしたりするとき、手間 1 で済む子の数。1 つずつ中を見るのと違って、並んだ番号を読むだけなので速い。 */
-  private inline val SiblingsPerStep = 32
+  /** 子の並びを探したりずらしたりするとき、手間 1 で済む子の数。要素の中身は見ず、並んだ参照を読むだけなので速い。 */
+  private inline val SiblingsPerStep = 128

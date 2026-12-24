@@ -219,6 +219,11 @@ object Verify:
     val b = tryInit("abi-mismatch.wat")
     println(s"  版違い: ${b.left.map(_.message)}")
     Check(b == Left(SolfegeError.AbiMismatch(Abi.Version, 0x00020000)), "major の違いは AbiMismatch")
+    // メモリの上限は線形メモリ 1 本ごと、表 1 つごとに掛かるので、数で逃げられないように、使わないものは 1 つも認めない
+    for (file, what) <- List("memory.wat" -> "線形メモリ", "table.wat" -> "表", "simd.wat" -> "SIMD") do
+      val r = tryInit(file)
+      println(s"  $what: ${r.left.map(_.message)}")
+      Check(r match { case Left(_: SolfegeError.InitFailed) => true; case _ => false }, s"$what を使うものは InitFailed")
 
   private def basics(module: UiModule): Unit =
     section("往復の基本")

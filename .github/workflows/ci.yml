@@ -107,7 +107,7 @@ jobs:
         # 実行ファイルに入れる UI は、wasm の job がリンクしたものを使う (両方の OS で同じ .wasm になる)
         env:
           SOLFEGE_PREBUILT_WASM: "1"
-        run: sbt "i1/nativeLink; i2/nativeLink; i3/nativeLink; i4/nativeLink; i5/nativeLink; i6Game/nativeLink; i6/nativeLink"
+        run: sbt "i1/nativeLink; i2/nativeLink; i3/nativeLink; i4/nativeLink; i5/nativeLink; i6Game/nativeLink; i6/nativeLink; guard/nativeLink"
       - name: I1 の検査
         run: scripts/run-i1.sh check out/i1
       - name: I2 の検査 (描画)
@@ -130,6 +130,9 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         id: i6
         run: scripts/run-i6.sh check out/i6
+      - name: 信頼できない UI への守りの検査
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/run-guard.sh check out/guard
       - name: 描いた画像をログに書く (scripts/images.py)
         if: ${{ !cancelled() && (steps.i2.outcome == 'failure' || steps.i3.outcome == 'failure' || steps.i4.outcome == 'failure' || steps.i5.outcome == 'failure' || steps.i6.outcome == 'failure') }}
         run: |
