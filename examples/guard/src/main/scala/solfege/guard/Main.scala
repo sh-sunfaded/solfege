@@ -20,13 +20,16 @@ import solfege.text.{NativeFontEngine, TextEngine}
 object Main:
   def main(raw: Array[String]): Unit =
     val args = Args(raw)
-    val font = Io.read(s"${args.get("fonts").getOrElse("deps/vendor")}/mplus1p-regular/MPLUS1p-Regular.ttf")
+    val dir  = args.get("fonts").getOrElse("deps/vendor")
+    val mplus = Io.read(s"$dir/mplus1p-regular/MPLUS1p-Regular.ttf")
+    val noto  = Io.read(s"$dir/notosansjp/NotoSansJP-wght.ttf")
+    def font(a: Attack) = if a.kerned then noto else mplus
     val part = args.int("part", 0)
     val some = Attacks.all.zipWithIndex.collect {
       case (a, i) if i % args.int("parts", 1) == part && (args.positional.isEmpty || args.positional.exists(a.name.contains(_))) => a
     }
-    some.foreach(a => Bout(a, font).run(args.int("frames", 12)))
-    some.filter(_.refused.nonEmpty).foreach(a => Bout(a, font).leave())
+    some.foreach(a => Bout(a, font(a)).run(args.int("frames", 12)))
+    some.filter(_.refused.nonEmpty).foreach(a => Bout(a, font(a)).leave())
     Check.finish()
 
 /** 受け取ったことにするだけの GPU。 */
@@ -43,7 +46,7 @@ private object Nowhere extends Gfx:
 /** 攻撃 1 つと、その相手をする host。 */
 final class Bout(attack: Attack, font: Array[Byte]):
   import Bout.*
-  private val cfg  = HostConfig(limits = attack.limits, fonts = Vector("mplus"))
+  private val cfg  = HostConfig(limits = attack.limits, fonts = Vector("font"))
   private var skip = 0L // 再起動の待ち時間を飛ばすために進めた時間
   private def now(): Long = Clock.nowNs() + skip
 
@@ -90,7 +93,7 @@ final class Bout(attack: Attack, font: Array[Byte]):
   private var faults = Vector.empty[SolfegeError]
   ui.host.onUiFault = (e, _) => faults :+= e
   must(ui.init(), "init")
-  must(ui.setFont("mplus", font), "setFont")
+  must(ui.setFont("font", font), "setFont")
 
   // いちばん重かったフレーム
   private var worst = Cost(0L, 0L, 0L, 0L, 0L, "")

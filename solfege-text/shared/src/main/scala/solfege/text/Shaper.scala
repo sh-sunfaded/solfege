@@ -116,14 +116,19 @@ private[text] final class Shaper(engine: FontEngine, fonts: Fonts):
         g += 1
       a
 
-  /** 1 段落を、同じフォントで同じ用字系の範囲に分ける。 */
+  /** 1 段落を、同じフォントで同じ用字系の範囲に分ける。
+    *
+    * 字詰めは「飛ばされる文字」を越えて次の字を探すので、飛ばされる文字が続くと、フォントによっては手間がその長さの 2 乗になる。
+    * ふつうの文章では数個しか続かないので、`MaxIgnored` 個続いたらそこで区切る。
+    */
   private def split(from: Int, until: Int, font: Int, ligatures: Boolean): Unit =
     if fonts.hasAscii(font) && ascii(from, until) then run(font, Latin, from, until, ligatures)
     else
       var start  = from
-      var f      = -1
-      var script = Undecided
-      var i      = from
+      var f       = -1
+      var script  = Undecided
+      var ignored = 0 // start から i までの終わりに、飛ばされる文字がいくつ続いているか
+      var i       = from
       while i < until do
         val cp = Chars.at(bytes, i)
         val s  = engine.scriptOf(cp)
@@ -133,10 +138,13 @@ private[text] final class Shaper(engine: FontEngine, fonts: Fonts):
           case Common | Inherited | Unknown => Undecided // 記号や数字は隣に合わせる
           case Han | Katakana               => Hiragana  // 和文は、漢字と仮名をまたぐ字詰めが効くように 1 つにまとめる
           case _                            => s
-        if f >= 0 && (g != f || (k != Undecided && script != Undecided && k != script)) then
+        val skip = Chars.isIgnorable(cp)
+        if f >= 0 && (g != f || (k != Undecided && script != Undecided && k != script) || (skip && ignored == MaxIgnored)) then
           run(f, script, start, i, ligatures)
           start = i
           script = Undecided
+          ignored = 0
+        ignored = if skip then ignored + 1 else 0
         f = g
         if script == Undecided then script = k
         i += Chars.length(bytes, i)
@@ -151,28 +159,40 @@ private[text] final class Shaper(engine: FontEngine, fonts: Fonts):
       codes(g) = Shaped.code(buf.glyphs(g), font)
       g += 1
 
-  /** from から始まる段落の、まとまりの先頭の字形に印を付ける。 */
+  /** from から始まる段落の、まとまりの先頭の字形に印を付ける。
+    *
+    * 「前の文字」は、段落を前から 1 度だけなぞって覚えておく。まとまりごとに後ろへ探すと、飛ばす文字ばかりの文字列で、手間が長さの 2 乗になる。
+    */
   private def mark(first: Int, from: Int): Unit =
-    var g = first
+    var g    = first
+    var seen = from // ここまでなぞった
+    var last = 0    // なぞった中で、最後の飛ばさない文字
     while g < buf.count do
       val at = buf.clusters(g)
       if g == first || at != buf.clusters(g - 1) then
+        while seen < at do
+          val c = Chars.at(bytes, seen)
+          if seen == from || !Chars.isSkipped(c) then last = c
+          seen += Chars.length(bytes, seen)
         val cp = Chars.at(bytes, at)
         var f  = Shaped.Start
         if Chars.isSpace(cp) then f |= Shaped.Space
-        if g > first && Chars.canBreak(Chars.before(bytes, from, at), cp) then f |= Shaped.Break
+        if g > first && Chars.canBreak(last, cp) then f |= Shaped.Break
         codes(g) |= f
       g += 1
 
+  /** 復帰を除く ASCII の文字だけか。 */
   private def ascii(from: Int, until: Int): Boolean =
     var i = from
-    while i < until && bytes(i) >= 0 do i += 1
+    while i < until && bytes(i) >= 0 && bytes(i) != '\r' do i += 1
     i == until
 
 private[text] object Shaper:
   /** 1 世代に覚える文字列の数と、字形の数の上限。 */
   private inline val MaxEntries = 1024
   private inline val MaxGlyphs  = 65_536
+  /** 1 度に字形に直す範囲で、飛ばされる文字が続いてよい数。 */
+  private[text] inline val MaxIgnored = 64
   private def table = Cache(Shaped.none, MaxEntries * 2)
 
   // ISO 15924 の 4 文字を整数にしたもの

@@ -27,5 +27,7 @@ abstract class Attack(val name: String):
   /** 1 フレームおきに出力をあふれさせ、画面全体を送り直す。そのときは `build` だけを使う。 */
   def resend: Boolean = false
   def limits: Limits = Limits()
+  /** 字詰めの表が大きいフォントを使うか。 */
+  def kerned: Boolean = false
   /** 上限を超えるので断られるはずのもの。エラーの文に含まれる言葉。 */
   def refused: Option[String] = None
