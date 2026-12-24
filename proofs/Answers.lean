@@ -4,11 +4,12 @@ import Answers.Emit
 import Answers.Glyphs
 import Answers.Scene
 import Answers.Host
+import Answers.Text
 /-!
 使い方 (`proofs/` で):
 
 * `lake exe answers` … 答え (`proofs/expected/*.txt`) を書き直す。`lake exe answers only scene host` のように、組を選ぶこともできる
-* `lake exe answers tree <種>`・`glyphs <種>`・`scene <種>`・`host <種>` … 1 つの種について、フレームや呼び出しごとの詳しい様子を出す
+* `lake exe answers tree <種>`・`glyphs <種>`・`scene <種>`・`host <種>`・`text <種>` … 1 つの種について、フレームや呼び出しごとの詳しい様子を出す
 -/
 open Solfege Solfege.Answers
 
@@ -67,8 +68,19 @@ def host : IO Unit := do
     return s!"{seed} {r.asked} {r.made} {r.arms} {hex r.hash}"
   write "host" "UI の寿命とフレームの流れ: 種・外に聞いた回数・UI を起こした回数・制限時間を設定した回数・要約" out
 
+def text : IO Unit := do
+  let planes ← each 17 fun p => do return s!"chars {p} {hex (Letters.planeRun p)}"
+  let runs ← each 80 fun seed => do
+    let (r, d) ← Letters.textRun seed fun _ => pure ()
+    return s!"text {seed} {d.memo.shaped} {r.lines} {r.dotted} {r.broken} {hex r.hash}"
+  let memos ← each 12 fun seed => do
+    let (n, most, h) ← Letters.memoRun seed
+    return s!"memo {seed} {n} {most} {hex h}"
+  write "text" "文字の分類 (面・要約)、字形に直して組む (種・直した回数・行の数・「…」の付いた数・幅で分けた数・要約)、覚えておく表 (種・直した回数・覚えた量の最大・要約)"
+    (planes ++ runs ++ memos)
+
 def groups : List (String × IO Unit) :=
-  [("tree", tree), ("small", small), ("emit", emit), ("glyphs", glyphs), ("scene", scene), ("host", host)]
+  [("tree", tree), ("small", small), ("emit", emit), ("glyphs", glyphs), ("scene", scene), ("host", host), ("text", text)]
 
 def rewrite (chosen : List (String × IO Unit)) : IO UInt32 := do
   for (name, f) in chosen do
@@ -96,4 +108,7 @@ def main (args : List String) : IO UInt32 := do
   | ["host", seed] =>
     let _ ← Life.lifeRun seed.toNat! IO.println
     return 0
-  | _ => IO.eprintln "使い方: answers [only <組>... | tree <種> | glyphs <種> | scene <種> | host <種>]"; return 2
+  | ["text", seed] =>
+    let _ ← Letters.textRun seed.toNat! IO.println
+    return 0
+  | _ => IO.eprintln "使い方: answers [only <組>... | tree <種> | glyphs <種> | scene <種> | host <種> | text <種>]"; return 2
