@@ -1,5 +1,7 @@
 package solfege.i1
 
+import java.nio.charset.StandardCharsets.UTF_8
+
 import scala.util.Random
 
 import solfege.host.*
@@ -211,17 +213,32 @@ object Verify:
 
   private def rejects(engine: WasmEngine, dir: String): Unit =
     section("受け付けないモジュール")
-    def tryInit(file: String): Result[SolfegeError, Unit] =
-      WasmModule.fromWat(Io.read(s"$dir/$file")).flatMap(WasmModule.compile(engine, _)).flatMap(m => SolfegeHost(m, HostConfig(), () => Clock.nowNs()).init())
-    val a = tryInit("bad-import.wat")
+    def read(file: String): String = String(Io.read(s"$dir/$file"), UTF_8)
+    def tryInit(wat: String): Result[SolfegeError, Unit] =
+      for
+        wasm <- WasmModule.fromWat(wat.getBytes(UTF_8))
+        m    <- WasmModule.compile(engine, wasm)
+        host = SolfegeHost(m, HostConfig(), () => Clock.nowNs())
+        _    <- host.init()
+        _    <- host.shutdown()
+      yield ()
+    val a = tryInit(read("bad-import.wat"))
     println(s"  solfege 以外の import: ${a.left.map(_.message)}")
     Check(a match { case Left(_: SolfegeError.InitFailed) => true; case _ => false }, "solfege 以外の import は InitFailed")
-    val b = tryInit("abi-mismatch.wat")
+    val b = tryInit(read("abi-mismatch.wat"))
     println(s"  版違い: ${b.left.map(_.message)}")
     Check(b == Left(SolfegeError.AbiMismatch(Abi.Version, 0x00020000)), "major の違いは AbiMismatch")
-    // メモリの上限は線形メモリ 1 本ごと、表 1 つごとに掛かるので、数で逃げられないように、使わないものは 1 つも認めない
-    for (file, what) <- List("memory.wat" -> "線形メモリ", "table.wat" -> "表", "simd.wat" -> "SIMD") do
-      val r = tryInit(file)
+    // メモリの上限は線形メモリ 1 本ごと、表 1 つごとに掛かるので、数で逃げられないように、使わないものは 1 つも認めない。
+    // ほかの理由で断られたのと取り違えないように、そのままなら受け付けるモジュールに 1 つだけ足して比べる
+    val plain = read("minimal.wat")
+    Check(tryInit(plain) == Right(()), "何もしない正しいモジュールは受け付ける")
+    val extra = List(
+      "(memory 1)"        -> "線形メモリ",
+      "(table 1 funcref)" -> "表",
+      "(func (result i32) (i32x4.extract_lane 0 (v128.const i32x4 0 0 0 0)))" -> "SIMD"
+    )
+    for (part, what) <- extra do
+      val r = tryInit(plain.replace("(;part;)", part))
       println(s"  $what: ${r.left.map(_.message)}")
       Check(r match { case Left(_: SolfegeError.InitFailed) => true; case _ => false }, s"$what を使うものは InitFailed")
 
