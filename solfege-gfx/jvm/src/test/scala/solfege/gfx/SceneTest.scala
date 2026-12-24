@@ -170,6 +170,76 @@ class SceneTest extends ScalaCheckSuite:
     }
   }
 
+  /** バッチの表とインスタンスの数が合っていて、どの図形も 1 つのバッチだけに入っていること。 */
+  private def consistent(s: Scene): Unit =
+    var first = 0
+    for b <- 0 until s.batchCount do
+      assertEquals(s.batches(b * Scene.BatchWords + 2), first)
+      first += s.batches(b * Scene.BatchWords + 3)
+    assertEquals(first, s.count)
+
+  test("図形の数の上限を超えたぶんは描かずに知らせる。次の場面には持ち越さない") {
+    val s = Scene(maxShapes = 10)
+    def fill(n: Int): Unit =
+      s.begin(640, 480)
+      for i <- 0 until n do solid(s, i * 4f, 0f, 3f, 3f): Unit
+      s.finish()
+    fill(10)
+    assertEquals((s.count, s.truncated), (10, false))
+    fill(11)
+    assertEquals((s.count, s.truncated), (10, true))
+    consistent(s)
+    // まとめて置く文字は、途中で打ち切る
+    s.begin(640, 480)
+    val b = s.open(Scene.KindText, 0, 0f, 0f, 200f, 10f)
+    for i <- 0 until 25 do s.put(b, i * 8f, 0f, 8f, 8f, 0f, 0f, 1f, 1f, -1, 0, 0f, 0f, 0f, 0f)
+    s.finish()
+    assertEquals((s.count, s.truncated), (10, true))
+    consistent(s)
+    fill(3)
+    assertEquals((s.count, s.truncated), (3, false))
+  }
+
+  test("描画命令の数の上限") {
+    val s = Scene(maxDraws = 5)
+    s.begin(640, 480)
+    // 背景と文字を交互に重ねて、まとめられないようにする
+    for i <- 0 until 20 do if i % 2 == 0 then solid(s, 10f, 10f, 50f, 50f): Unit else glyphs(s, 20f, 20f, 20f, 20f)
+    s.finish()
+    // 上限の後の文字は描かない。背景は、最後のバッチに足せるので描く
+    assertEquals(s.batchCount, 5)
+    assertEquals((0 until 5).map(b => s.batches(b * Scene.BatchWords + 3)).toVector, Vector(1, 1, 1, 1, 8))
+    assert(s.truncated)
+    consistent(s)
+  }
+
+  test("塗る量の上限は、面の広さの何倍かで決まる。見えている部分だけを数える") {
+    val s = Scene(maxCover = 3)
+    val (w, h) = (2000, 1000)
+    s.begin(w, h)
+    for _ <- 0 until 3 do assert(solid(s, -500f, -500f, 5000f, 5000f))
+    assertEquals(s.cover, 3.0 * w * h)
+    s.finish()
+    assert(!s.truncated)
+    s.begin(w, h)
+    for _ <- 0 until 100 do solid(s, 0f, 0f, 2000f, 1000f): Unit
+    s.finish()
+    assertEquals(s.count, 4, "上限を超えた 1 つまで")
+    assertEquals(s.cover, 4.0 * w * h)
+    assert(s.truncated)
+    consistent(s)
+    // クリップで隠れる部分は数えない
+    s.begin(w, h)
+    s.pushClip(0f, 0f, 100f, 100f)
+    for _ <- 0 until 500 do assert(solid(s, -10f, -10f, 5000f, 5000f))
+    assertEquals(s.cover, 500.0 * 100 * 100)
+    assert(!s.truncated)
+    // 小さな面では、小さいことを理由に減らさない
+    s.begin(64, 64)
+    for _ <- 0 until 700 do solid(s, 0f, 0f, 64f, 64f): Unit
+    assert(!s.truncated)
+  }
+
   test("大きさを変えて使い回しても、前の内容は残らない") {
     val s = Scene()
     for (w, h) <- Seq((1920, 1080), (320, 200), (2560, 1440)) do

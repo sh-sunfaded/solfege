@@ -57,7 +57,7 @@ final class Transitions(tree: RetainedTree):
   /** 時刻 t での値。 */
   private def at(k: Int, t: Long, spec: Int, color: Boolean): Long =
     val p = (t - start(k)).toFloat / span(spec)
-    if !(p < 1f) then goal(k) // 長さ 0 なら、割り算は非数になることがある
+    if p >= 1f then goal(k)
     else
       val e = ease(spec & 0xff, p)
       if color then mix(from(k), goal(k), e)

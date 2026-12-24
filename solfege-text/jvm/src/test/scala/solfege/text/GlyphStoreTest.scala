@@ -218,6 +218,29 @@ class GlyphStoreTest extends munit.ScalaCheckSuite:
     }
   }
 
+  property("字形の表は、番号で引く Map と同じもの。板ごとに忘れられる") {
+    val glyph = Gen.oneOf(Gen.choose(0, 40), Gen.choose(250, 260), Gen.choose(0, 65535))
+    val op = Gen.zip(Gen.choose(0, 29), Gen.oneOf(0, 1, FontEngine.Slots - 1), glyph, Gen.choose(0, 3))
+    forAllNoShrink(Gen.listOf(op)) { ops =>
+      val t = GlyphTable()
+      var m = Map.empty[(Int, Int), Cell]
+      ops.foreach { (what, font, glyph, page) =>
+        if what == 0 then
+          t.forget(page)
+          m = m.filter((_, c) => c.w == 0 || c.page != page)
+        else if what == 1 then
+          t.clear()
+          m = Map.empty
+        else
+          val c = if what < 6 then Cell.blank else Cell(page, 0, 0, 1, 1, 0, 0, what % 2 == 0)
+          t(font, glyph) = c
+          m += (font, glyph) -> c
+        assert(t.capacity <= FontEngine.Slots * 65536)
+      }
+      ops.forall((_, font, glyph, _) => t(font, glyph) eq m.getOrElse((font, glyph), Cell.unknown))
+    }
+  }
+
   test("字の絵くらいの大きさなら、板の 9 割は埋まる") {
     val side = GlyphPages.Size - 1
     for seed <- 0 until 20 do

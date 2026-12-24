@@ -72,6 +72,10 @@ class AtlasPoolTest extends FunSuite:
     assert(p.register(256, image(1)).isLeft)
     assert(p.register(0, ImageData(2, 2, new Array[Byte](15))).isLeft)
     assert(p.register(0, image(1024, 1024)).isLeft, "1 枚で上限を超える")
+    // 画素の数を 32 ビットで掛けると 0 になる大きさ。通すと、空の配列の外を読むことになる
+    for (w, h) <- Seq((65536, 65536), (1 << 30, 4), (1 << 30, 1 << 30), (Int.MaxValue, Int.MaxValue)) do
+      assert(p.register(0, ImageData(w, h, new Array[Byte](0))).isLeft, s"$w × $h")
+    assert(p.register(0, ImageData(-1, -1, new Array[Byte](4))).isLeft)
     assertEquals(p.prepare(scene(7)), Right(()), "登録していない画像は描かれないだけ")
     assertEquals(g.calls.toVector, Vector.empty)
   }
