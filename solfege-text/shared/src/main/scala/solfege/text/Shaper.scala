@@ -59,6 +59,8 @@ private[text] final class Shaper(engine: FontEngine, fonts: Fonts):
   var shaped = 0L
   /** 覚えているものの大きさの和 (計測用)。 */
   private[text] def kept: Long = recent.total(_.bytes) + older.total(_.bytes)
+  /** 新しいほうの表に入っている数 (計測用)。 */
+  private[text] def newer: Int = recent.size
 
   /** font は読み込み済みの番号。 */
   def apply(text: Utf8Text, font: Int, ligatures: Boolean): Shaped =

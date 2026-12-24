@@ -211,5 +211,66 @@ theorem retain_ok {P : α → Prop} {top : Nat} {c : Cache α} (h : c.Ok P top) 
     ∃ c', c.retain p = some c' ∧ c'.Ok P top ∧ c'.shift = c.shift ∧ c'.n ≤ c.n :=
   rebuild_ok h p h.shift h.half
 
+/-! ## 入っているものの大きさの和 -/
+
+/-- `Cache.total` -/
+def total (size : α → Nat) (c : Cache α) : Nat := (c.values.toList.map fun v => (v.map size).getD 0).sum
+
+theorem total_blank (size : α → Nat) (shift : Nat) : (blank shift).total size = 0 := by simp [total, blank]
+
+theorem sum_set_le (l : List Nat) (i a : Nat) : (l.set i a).sum ≤ l.sum + a := by
+  induction l generalizing i with
+  | nil => simp
+  | cons x l ih =>
+    cases i with
+    | zero => simp; omega
+    | succ i => have := ih i; simp; omega
+
+/-- 1 つ入れて増える量は、高々その 1 つぶん。 -/
+theorem store_total (size : α → Nat) {c c' : Cache α} (e : c.store key v = some c') : c'.total size ≤ c.total size + size v := by
+  simp only [store, Option.bind_eq_bind, Option.bind_eq_some_iff] at e
+  obtain ⟨i, _, old, _, e⟩ := e
+  split at e
+  · cases e
+    have := sum_set_le (c.values.toList.map fun v => (v.map size).getD 0) i (size v)
+    simpa [total, List.map_set] using this
+  · cases e
+
+/-- 入れ直しても増えない。 -/
+theorem refill_total (size : α → Nat) (p : α → Bool) (items : List (UInt64 × Option α)) {c c' : Cache α} (e : refill p items c = some c') :
+    c'.total size ≤ c.total size + (items.map fun x => (x.2.map size).getD 0).sum := by
+  induction items generalizing c with
+  | nil => cases e; simp
+  | cons a rest ih =>
+    obtain ⟨k, v⟩ := a
+    cases v with
+    | none => simpa using ih (by simpa only [refill] using e)
+    | some v =>
+      simp only [refill] at e
+      simp only [List.map_cons, List.sum_cons, Option.map_some, Option.getD_some]
+      split at e
+      · obtain ⟨c1, e1, e⟩ := Option.bind_eq_some_iff.1 e
+        have := ih e; have := store_total size e1; omega
+      · have := ih e; omega
+
+theorem rebuild_total (size : α → Nat) {P : α → Prop} {top s : Nat} {c c' : Cache α} (h : c.Ok P top) (e : c.rebuild s p = some c') :
+    c'.total size ≤ c.total size := by
+  have h1 := refill_total size p _ e
+  have h2 : (c.keys.toList.zip c.values.toList).map (fun x => (x.2.map size).getD 0) = c.values.toList.map fun v => (v.map size).getD 0 := by
+    rw [show (fun x : UInt64 × Option α => (x.2.map size).getD 0) = (fun v => (v.map size).getD 0) ∘ Prod.snd from rfl, ← List.map_map,
+      List.map_snd_zip (by simp [h.keys, h.values])]
+  rw [h2, total_blank, Nat.zero_add] at h1
+  exact h1
+
+/-- **`update` で増える量は、高々入れたぶん。** -/
+theorem put_total (size : α → Nat) {P : α → Prop} {top : Nat} {c c' : Cache α} (h : c.Ok P top) (e : c.put top key v = some c') :
+    c'.total size ≤ c.total size + size v := by
+  simp only [put, Option.bind_eq_bind] at e
+  split at e
+  · obtain ⟨c1, e1, e2⟩ := Option.bind_eq_some_iff.1 e
+    have := store_total size e2; have := rebuild_total size h e1; omega
+  · obtain ⟨c1, e1, e2⟩ := Option.bind_eq_some_iff.1 e
+    cases e1; exact store_total size e2
+
 end Cache
 end Solfege

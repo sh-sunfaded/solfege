@@ -88,10 +88,12 @@ theorem Fonts.pick_ok {f : Fonts} (h : f.Ok) (e : Engine F) (hf : f.Has font) (c
 
 /-! ## HarfBuzz に渡す範囲 -/
 
-/-- HarfBuzz の約束: まとまりの位置は、どれも、渡した範囲の中の文字の先頭。 -/
-def Engine.Fair (e : Engine F) : Prop :=
+/-- HarfBuzz の約束: まとまりの位置は、どれも、渡した範囲の中の文字の先頭。字形の数は、範囲のバイト数の grow 倍まで
+(grow は、フォントの字形の置き換え方で決まる)。 -/
+def Engine.Fair (grow : Nat) (e : Engine F) : Prop :=
   ∀ font script b start stop ligatures, Edge b start → Edge b stop → start < stop →
-    ∀ g ∈ e.shape font script b start stop ligatures, start ≤ g.cluster ∧ g.cluster < stop ∧ Edge b g.cluster
+    (∀ g ∈ e.shape font script b start stop ligatures, start ≤ g.cluster ∧ g.cluster < stop ∧ Edge b g.cluster) ∧
+      (e.shape font script b start stop ligatures).size ≤ grow * (stop - start)
 
 /-- start から i まで 1 文字ずつ進み、その間に、飛ばされる文字は `maxIgnored` 個より続かない。k は、終わりに続いている数。 -/
 inductive Calm (b : ByteArray) (start : Nat) : Nat → Nat → Prop
@@ -124,6 +126,10 @@ theorem Row.push : ∀ {cs : List Call} {lo hi : Nat} {c : Call}, Row cs lo hi �
 def total : List Call → Nat
   | [] => 0
   | c :: cs => (c.stop - c.start) + total cs
+
+theorem total_push : ∀ (cs : List Call) (c : Call), total (cs ++ [c]) = total cs + (c.stop - c.start)
+  | [], _ => by simp [total]
+  | d :: cs, c => by simp only [List.cons_append, total, total_push cs c]; omega
 
 /-- 渡す回数も、渡すバイト数も、文字列の長さまで。 -/
 theorem Row.total_le : ∀ {cs : List Call} {lo hi : Nat}, Row cs lo hi → total cs + lo ≤ hi ∧ cs.length ≤ total cs
@@ -183,27 +189,28 @@ theorem flags_fine (c : UInt32) (inside : Bool) (last cp : UInt32) : Fine (c |||
 /-! ## 溜めた字形 -/
 
 /-- 溜めた字形について、いつでも成り立っていること。hi は、渡した範囲の終わり。 -/
-structure Buf.Ok (fonts : Fonts) (b : ByteArray) (hi : Nat) (o : Buf F) : Prop where
+structure Buf.Ok (grow : Nat) (fonts : Fonts) (b : ByteArray) (hi : Nat) (o : Buf F) : Prop where
   codes : o.codes.size = o.glyphs.size
   fine  : ∀ c ∈ o.codes, Fine c
   calls : ∀ c ∈ o.calls, c.Ok fonts b
   row   : Row o.calls.toList 0 hi
+  few   : o.glyphs.size ≤ grow * total o.calls.toList
 
 /-- first 番目から後ろの字形のまとまりは、どれも lo から hi までの中の文字の先頭にある。 -/
 def Within (b : ByteArray) (first lo hi : Nat) (gs : Array (Glyph F)) : Prop :=
   ∀ i x, first ≤ i → gs[i]? = some x → lo ≤ x.cluster ∧ x.cluster < hi ∧ Edge b x.cluster
 
-theorem Buf.Ok.wider {o : Buf F} (h : o.Ok fonts b hi) (h1 : hi ≤ hi') : o.Ok fonts b hi' :=
-  ⟨h.codes, h.fine, h.calls, h.row.wider h1⟩
+theorem Buf.Ok.wider {o : Buf F} (h : o.Ok grow fonts b hi) (h1 : hi ≤ hi') : o.Ok grow fonts b hi' :=
+  ⟨h.codes, h.fine, h.calls, h.row.wider h1, h.few⟩
 
-theorem run_ok {e : Engine F} (he : e.Fair) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray} (ligatures : Bool) (script : UInt32)
-    {o : Buf F} (h : o.Ok fonts b hi) (hw : Within b first lo hi' o.glyphs) (h1 : hi ≤ start) (h2 : lo ≤ start) (h3 : hi' ≤ stop)
+theorem run_ok {e : Engine F} (he : e.Fair grow) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray} (ligatures : Bool) (script : UInt32)
+    {o : Buf F} (h : o.Ok grow fonts b hi) (hw : Within b first lo hi' o.glyphs) (h1 : hi ≤ start) (h2 : lo ≤ start) (h3 : hi' ≤ stop)
     (c : Call.Ok fonts b ⟨font, script', start, stop⟩) :
     let r := run e b ligatures font script start stop o
-    r.Ok fonts b stop ∧ Within b first lo stop r.glyphs ∧ o.glyphs.size ≤ r.glyphs.size ∧ r.work + o.glyphs.size = o.work + r.glyphs.size := by
+    r.Ok grow fonts b stop ∧ Within b first lo stop r.glyphs ∧ o.glyphs.size ≤ r.glyphs.size ∧ r.work + o.glyphs.size = o.work + r.glyphs.size := by
   intro r
-  have hg := he font (if script = undecided then latin else script) b start stop ligatures c.start c.stop c.some
-  refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
+  obtain ⟨hg, hk⟩ := he font (if script = undecided then latin else script) b start stop ligatures c.start c.stop c.some
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
   · simp [r, run, h.codes]
   · intro x hx
     rcases Array.mem_append.1 (show x ∈ o.codes ++ _ from hx) with hx | hx
@@ -217,6 +224,9 @@ theorem run_ok {e : Engine F} (he : e.Fair) {fonts : Fonts} (hf : fonts.Ok) {b :
   · show Row (o.calls.push _).toList 0 stop
     rw [Array.toList_push]
     exact h.row.push h1 c.some
+  · show (o.glyphs ++ _).size ≤ grow * total (o.calls.push _).toList
+    rw [Array.toList_push, total_push, Nat.mul_add, Array.size_append]
+    exact Nat.add_le_add h.few hk
   · intro i x hi hx
     have hx : (o.glyphs ++ e.shape font (if script = undecided then latin else script) b start stop ligatures)[i]? = some x := hx
     rw [Array.getElem?_append] at hx
@@ -231,7 +241,7 @@ theorem run_ok {e : Engine F} (he : e.Fair) {fonts : Fonts} (hf : fonts.Ok) {b :
 /-! ## 分ける -/
 
 /-- `split` の途中で成り立っていること。lo は段落の先頭、c は 1 文字あたりの手間。 -/
-structure Scanning (fonts : Fonts) (b : ByteArray) (first lo w0 c : Nat) (w : Scan) (o : Buf F) : Prop where
+structure Scanning (grow : Nat) (fonts : Fonts) (b : ByteArray) (first lo w0 c : Nat) (w : Scan) (o : Buf F) : Prop where
   start  : Edge b w.start
   i      : Edge b w.i
   low    : lo ≤ w.start
@@ -240,15 +250,15 @@ structure Scanning (fonts : Fonts) (b : ByteArray) (first lo w0 c : Nat) (w : Sc
   empty  : w.font = none → w.i = lo ∧ w.ignored = 0
   calm   : Calm b w.start w.i w.ignored
   few    : w.ignored ≤ maxIgnored
-  ok     : o.Ok fonts b w.start
+  ok     : o.Ok grow fonts b w.start
   within : Within b first lo w.start o.glyphs
   mono   : first ≤ o.glyphs.size
   work   : o.work + first ≤ w0 + o.glyphs.size + c * (w.i - lo)
 
-theorem Scanning.cut {e : Engine F} (he : e.Fair) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray} (ligatures : Bool)
-    {w : Scan} {o : Buf F} (h : Scanning fonts b first lo w0 c w o) (hs : ∀ f, w.font = some f → w.start < w.i) (g : Nat) (k : UInt32) (skip : Bool) :
+theorem Scanning.cut {e : Engine F} (he : e.Fair grow) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray} (ligatures : Bool)
+    {w : Scan} {o : Buf F} (h : Scanning grow fonts b first lo w0 c w o) (hs : ∀ f, w.font = some f → w.start < w.i) (g : Nat) (k : UInt32) (skip : Bool) :
     let r := w.cut e b ligatures g k skip o
-    Scanning fonts b first lo w0 c r.1 r.2 ∧ r.1.i = w.i ∧ (skip = true → r.1.ignored < maxIgnored) := by
+    Scanning grow fonts b first lo w0 c r.1 r.2 ∧ r.1.i = w.i ∧ (skip = true → r.1.ignored < maxIgnored) := by
   intro r
   cases hw : w.font with
   | none =>
@@ -290,15 +300,15 @@ theorem choose_ok {fonts : Fonts} (hf : fonts.Ok) (e : Engine F) (w : Scan) (hw 
     · exact hw f h
     · exact Fonts.pick_ok hf e hl cp
 
-theorem Scanning.take {fonts : Fonts} {b : ByteArray} {w : Scan} {o : Buf F} (h : Scanning fonts b first lo w0 c w o) (hi : w.i < b.size)
+theorem Scanning.take {fonts : Fonts} {b : ByteArray} {w : Scan} {o : Buf F} (h : Scanning grow fonts b first lo w0 c w o) (hi : w.i < b.size)
     (hg : fonts.Has g) (k : UInt32) (skip : Bool) (hk : skip = isIgnorable (chr b w.i)) (hn : skip = true → w.ignored < maxIgnored)
     (hc : o'.work = o.work + c) (h1 : o'.glyphs = o.glyphs) (h2 : o'.codes = o.codes) (h3 : o'.calls = o.calls) :
-    Scanning fonts b first lo w0 c (w.take g k skip (size b w.i)) o' := by
+    Scanning grow fonts b first lo w0 c (w.take g k skip (size b w.i)) o' := by
   have hp := size_pos b w.i
   have := h.le
   have := h.low
   refine ⟨h.start, (h.i.on hi).2, h.low, (by simp only [Scan.take]; omega), (fun f e => by cases e; exact hg), (fun e => by cases e), ?_, ?_,
-    ⟨(by rw [h1, h2]; exact h.ok.codes), (by rw [h2]; exact h.ok.fine), (by rw [h3]; exact h.ok.calls), (by rw [h3]; exact h.ok.row)⟩,
+    ⟨(by rw [h1, h2]; exact h.ok.codes), (by rw [h2]; exact h.ok.fine), (by rw [h3]; exact h.ok.calls), (by rw [h3]; exact h.ok.row), (by rw [h1, h3]; exact h.ok.few)⟩,
     (by rw [h1]; exact h.within), (by rw [h1]; exact h.mono), ?_⟩
   · simp only [Scan.take]
     cases hs : skip with
@@ -327,16 +337,16 @@ theorem cut_work (w : Scan) (e : Engine F) (b : ByteArray) (ligatures : Bool) (g
     · rfl
 
 /-- `split` のループの不変量 -/
-structure Splitting (fonts : Fonts) (b : ByteArray) (first lo w0 c stop : Nat) (s : Scan × Buf F) : Prop where
-  scan : Scanning fonts b first lo w0 c s.1 s.2
+structure Splitting (grow : Nat) (fonts : Fonts) (b : ByteArray) (first lo w0 c stop : Nat) (s : Scan × Buf F) : Prop where
+  scan : Scanning grow fonts b first lo w0 c s.1 s.2
   some : ∀ f, s.1.font = some f → s.1.start < s.1.i
   stop : s.1.i ≤ stop
 
-theorem splitStep_ok {e : Engine F} (he : e.Fair) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray} (ligatures : Bool) (hl : fonts.Has font)
-    {stop : Nat} (h2 : Edge b stop) (s : Scan × Buf F) (h : Splitting fonts b first lo w0 (fonts.order.size + 2) stop s) :
+theorem splitStep_ok {e : Engine F} (he : e.Fair grow) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray} (ligatures : Bool) (hl : fonts.Has font)
+    {stop : Nat} (h2 : Edge b stop) (s : Scan × Buf F) (h : Splitting grow fonts b first lo w0 (fonts.order.size + 2) stop s) :
     ∃ x, splitStep e fonts b ligatures font stop s = some x ∧ match x with
-      | .go t => Splitting fonts b first lo w0 (fonts.order.size + 2) stop t ∧ stop - t.1.i < stop - s.1.i
-      | .done r => Splitting fonts b first lo w0 (fonts.order.size + 2) stop r ∧ r.1.i = stop := by
+      | .go t => Splitting grow fonts b first lo w0 (fonts.order.size + 2) stop t ∧ stop - t.1.i < stop - s.1.i
+      | .done r => Splitting grow fonts b first lo w0 (fonts.order.size + 2) stop r ∧ r.1.i = stop := by
   obtain ⟨w, r⟩ := s
   obtain ⟨hS, hs, hi⟩ := h
   simp only at hS hs hi
@@ -363,19 +373,19 @@ theorem splitStep_ok {e : Engine F} (he : e.Fair) {fonts : Fonts} (hf : fonts.Ok
     · show w.i = stop; omega
 
 /-- **段落を分けて渡した範囲は、どれも渡してよいもので、字形のまとまりは、その段落の中の文字の先頭にある。** -/
-theorem splitAll_ok {e : Engine F} (he : e.Fair) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray} (ligatures : Bool) (hl : fonts.Has font)
-    {start stop : Nat} (h1 : Edge b start) (h2 : Edge b stop) (h3 : start < stop) {o : Buf F} (h : o.Ok fonts b start) :
-    ∃ o', splitAll e fonts b ligatures font start stop o = some o' ∧ o'.Ok fonts b stop ∧ Within b o.glyphs.size start stop o'.glyphs ∧
+theorem splitAll_ok {e : Engine F} (he : e.Fair grow) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray} (ligatures : Bool) (hl : fonts.Has font)
+    {start stop : Nat} (h1 : Edge b start) (h2 : Edge b stop) (h3 : start < stop) {o : Buf F} (h : o.Ok grow fonts b start) :
+    ∃ o', splitAll e fonts b ligatures font start stop o = some o' ∧ o'.Ok grow fonts b stop ∧ Within b o.glyphs.size start stop o'.glyphs ∧
       o.glyphs.size ≤ o'.glyphs.size ∧ o'.work + o.glyphs.size ≤ o.work + o'.glyphs.size + (fonts.order.size + 2) * (stop - start) := by
-  have h0 : Splitting fonts b o.glyphs.size start o.work (fonts.order.size + 2) stop ({ start, i := start }, o) := by
+  have h0 : Splitting grow fonts b o.glyphs.size start o.work (fonts.order.size + 2) stop ({ start, i := start }, o) := by
     refine ⟨⟨h1, h1, Nat.le_refl _, Nat.le_refl _, (fun f e => by cases e), fun _ => ⟨rfl, rfl⟩, .nil, Nat.zero_le _, h, ?_, Nat.le_refl _, ?_⟩,
       (fun f e => by cases e), Nat.le_of_lt h3⟩
     · intro i x hi hx
       rw [Array.getElem?_eq_none hi] at hx; cases hx
     · simp only; omega
   obtain ⟨⟨w, r⟩, e1, ⟨hS, hs, -⟩, hi⟩ := loop_ok (step := splitStep e fonts b ligatures font stop)
-    (Splitting fonts b o.glyphs.size start o.work (fonts.order.size + 2) stop)
-    (fun s => Splitting fonts b o.glyphs.size start o.work (fonts.order.size + 2) stop s ∧ s.1.i = stop)
+    (Splitting grow fonts b o.glyphs.size start o.work (fonts.order.size + 2) stop)
+    (fun s => Splitting grow fonts b o.glyphs.size start o.work (fonts.order.size + 2) stop s ∧ s.1.i = stop)
     (fun s => stop - s.1.i) (fun s hs => by
       obtain ⟨x, e, hx⟩ := splitStep_ok he hf ligatures hl h2 s hs
       exact ⟨x, e, by cases x <;> exact hx⟩) (stop - start + 1) _ h0 (Nat.lt_succ_self _)
@@ -457,12 +467,12 @@ theorem plain_calm {b : ByteArray} {start stop : Nat} (hs : stop ≤ b.size) (h 
     exact this
 
 /-- **段落を分ける。** -/
-theorem split_ok {e : Engine F} (he : e.Fair) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray} (ligatures : Bool) (hl : fonts.Has font)
-    {start stop : Nat} (h1 : Edge b start) (h2 : Edge b stop) (h3 : start < stop) {o : Buf F} (h : o.Ok fonts b start) :
-    ∃ o', split e fonts b ligatures font start stop o = some o' ∧ o'.Ok fonts b stop ∧ Within b o.glyphs.size start stop o'.glyphs ∧
+theorem split_ok {e : Engine F} (he : e.Fair grow) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray} (ligatures : Bool) (hl : fonts.Has font)
+    {start stop : Nat} (h1 : Edge b start) (h2 : Edge b stop) (h3 : start < stop) {o : Buf F} (h : o.Ok grow fonts b start) :
+    ∃ o', split e fonts b ligatures font start stop o = some o' ∧ o'.Ok grow fonts b stop ∧ Within b o.glyphs.size start stop o'.glyphs ∧
       o.glyphs.size ≤ o'.glyphs.size ∧ o'.work + o.glyphs.size ≤ o.work + o'.glyphs.size + (fonts.order.size + 3) * (stop - start) := by
   have hw : (fonts.order.size + 3) * (stop - start) = (fonts.order.size + 2) * (stop - start) + (stop - start) := Nat.succ_mul _ _
-  have h' : Buf.Ok fonts b start { o with work := o.work + (stop - start) } := ⟨h.codes, h.fine, h.calls, h.row⟩
+  have h' : Buf.Ok grow fonts b start { o with work := o.work + (stop - start) } := ⟨h.codes, h.fine, h.calls, h.row, h.few⟩
   have key : ∃ p, isPlain fonts b font start stop = some p ∧ (p = true → ∀ j (hj : j < b.size), start ≤ j → j < stop → b[j] < 0x80 ∧ b[j] ≠ 13) := by
     unfold isPlain
     have l : font < fonts.ascii.size := by rw [hf.ascii]; exact hf.lt hl
@@ -533,9 +543,9 @@ theorem markOne_ok {b : ByteArray} {m : Marking} (h : Marked b lo hi first n m) 
   · exact h.fine c hx
   · exact flags_fine _ _ _ _
 
-theorem mark_ok {b : ByteArray} {o : Buf F} (h : o.Ok fonts b hi) (hw : Within b first lo hi o.glyphs) (h1 : Edge b lo) (h2 : lo ≤ hi) (h3 : hi ≤ b.size)
+theorem mark_ok {b : ByteArray} {o : Buf F} (h : o.Ok grow fonts b hi) (hw : Within b first lo hi o.glyphs) (h1 : Edge b lo) (h2 : lo ≤ hi) (h3 : hi ≤ b.size)
     (h4 : first ≤ o.glyphs.size) :
-    ∃ o', mark b first lo o = some o' ∧ o'.Ok fonts b hi ∧ o'.glyphs = o.glyphs ∧ o'.calls = o.calls ∧
+    ∃ o', mark b first lo o = some o' ∧ o'.Ok grow fonts b hi ∧ o'.glyphs = o.glyphs ∧ o'.calls = o.calls ∧
       o'.work + first ≤ o.work + (hi - lo) + o.glyphs.size := by
   obtain ⟨m, em, hm⟩ := loop_ok (step := markStep b o.glyphs first lo) (Marked b lo hi first o.glyphs.size) (Marked b lo hi first o.glyphs.size)
     (fun m => o.glyphs.size - m.g) (fun m h => by
@@ -567,7 +577,7 @@ theorem mark_ok {b : ByteArray} {o : Buf F} (h : o.Ok fonts b hi) (hw : Within b
   unfold mark
   rw [em]
   have := hm.t.work; have := hm.t.high; have := hm.t.low
-  exact ⟨_, rfl, ⟨hm.codes, hm.fine, h.calls, h.row⟩, rfl, rfl, by simp only; omega⟩
+  exact ⟨_, rfl, ⟨hm.codes, hm.fine, h.calls, h.row, h.few⟩, rfl, rfl, by simp only; omega⟩
 
 /-! ## 全体 -/
 
@@ -585,20 +595,20 @@ theorem lineEnd_ok {b : ByteArray} (i : Nat) (hi : i ≤ b.size) :
 termination_by b.size - i
 
 /-- `shape` の途中で成り立っていること。1 段落を終えるごとに、start は改行の次へ進む。 -/
-structure Paragraphs (fonts : Fonts) (b : ByteArray) (p : Para F) : Prop where
+structure Paragraphs (grow : Nat) (fonts : Fonts) (b : ByteArray) (p : Para F) : Prop where
   start  : p.start ≤ b.size → Edge b p.start
   most   : p.start ≤ b.size + 1
-  ok     : p.o.Ok fonts b (min p.start b.size)
+  ok     : p.o.Ok grow fonts b (min p.start b.size)
   sorted : p.ends.toList.Pairwise (· ≤ ·)
   within : ∀ x ∈ p.ends, x ≤ p.o.glyphs.size
   ends   : p.ends.size ≤ p.start
   work   : p.o.work ≤ (fonts.order.size + 5) * p.start + 2 * p.o.glyphs.size
 
-theorem paraStep_ok {e : Engine F} (he : e.Fair) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray} (ligatures : Bool) (hl : fonts.Has font)
-    (p : Para F) (h : Paragraphs fonts b p) :
+theorem paraStep_ok {e : Engine F} (he : e.Fair grow) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray} (ligatures : Bool) (hl : fonts.Has font)
+    (p : Para F) (h : Paragraphs grow fonts b p) :
     ∃ x, paraStep e fonts b ligatures font p = some x ∧ match x with
-      | .go t => Paragraphs fonts b t ∧ b.size + 1 - t.start < b.size + 1 - p.start
-      | .done r => Paragraphs fonts b r := by
+      | .go t => Paragraphs grow fonts b t ∧ b.size + 1 - t.start < b.size + 1 - p.start
+      | .done r => Paragraphs grow fonts b r := by
   unfold paraStep
   by_cases hlt : p.start ≤ b.size
   · rw [ite_eq_left hlt]
@@ -612,8 +622,8 @@ theorem paraStep_ok {e : Engine F} (he : e.Fair) {fonts : Fonts} (hf : fonts.Ok)
       · rw [show stop = b.size by omega]; exact Edge.last b
     have ho := h.ok
     rw [Nat.min_eq_left hlt] at ho
-    have ho' : Buf.Ok fonts b p.start { p.o with work := p.o.work + (stop - p.start) + 1 } := ⟨ho.codes, ho.fine, ho.calls, ho.row⟩
-    have key : ∃ o', splitIf e fonts b ligatures font p.start stop { p.o with work := p.o.work + (stop - p.start) + 1 } = some o' ∧ o'.Ok fonts b stop ∧
+    have ho' : Buf.Ok grow fonts b p.start { p.o with work := p.o.work + (stop - p.start) + 1 } := ⟨ho.codes, ho.fine, ho.calls, ho.row, ho.few⟩
+    have key : ∃ o', splitIf e fonts b ligatures font p.start stop { p.o with work := p.o.work + (stop - p.start) + 1 } = some o' ∧ o'.Ok grow fonts b stop ∧
         Within b p.o.glyphs.size p.start stop o'.glyphs ∧ p.o.glyphs.size ≤ o'.glyphs.size ∧
         o'.work + p.o.glyphs.size ≤ p.o.work + (stop - p.start) + 1 + o'.glyphs.size + (fonts.order.size + 3) * (stop - p.start) := by
       unfold splitIf
@@ -683,26 +693,26 @@ theorem shifts_size [Length F] (gs : Array (Glyph F)) : (shifts gs).size = 0 ∨
 
 * できたものは、行分けの前提 `Lines.Shaped.Ok` を満たす (`Lines.compose_ok` とつながる)
 * HarfBuzz に渡した範囲は、どれも `Call.Ok` で、前から順に並んで重ならない
-* 段落の数は、文字列の長さ + 1 まで
+* 字形の数は、文字列の長さの grow 倍まで。段落の数は、文字列の長さ + 1 まで
 * 手間は、(フォントの数 + 5) × (文字列の長さ + 1) + 2 × 字形の数 まで -/
-theorem shape_ok [Length F] {e : Engine F} (he : e.Fair) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray}
+theorem shape_ok [Length F] {e : Engine F} (he : e.Fair grow) {fonts : Fonts} (hf : fonts.Ok) {b : ByteArray}
     (hb : Utf8.isValid b b.size (Nat.le_refl _) 0 = true) (ligatures : Bool) (hl : fonts.Has font) :
     ∃ s o, shape e fonts b ligatures font = some (s, o) ∧ s.Ok ∧ (∀ c ∈ o.calls, c.Ok fonts b) ∧ Row o.calls.toList 0 b.size ∧
-      s.ends.size ≤ b.size + 1 ∧ o.work ≤ (fonts.order.size + 5) * (b.size + 1) + 2 * s.codes.size := by
-  have h0 : Paragraphs fonts b ({} : Para F) := by
-    refine ⟨fun _ => ⟨Nat.zero_le _, hb⟩, Nat.zero_le _, ⟨rfl, ?_, ?_, ?_⟩, List.Pairwise.nil, ?_, Nat.le_refl _, Nat.le_refl _⟩
+      s.codes.size ≤ grow * b.size ∧ s.ends.size ≤ b.size + 1 ∧ o.work ≤ (fonts.order.size + 5) * (b.size + 1) + 2 * s.codes.size := by
+  have h0 : Paragraphs grow fonts b ({} : Para F) := by
+    refine ⟨fun _ => ⟨Nat.zero_le _, hb⟩, Nat.zero_le _, ⟨rfl, ?_, ?_, ?_, Nat.zero_le _⟩, List.Pairwise.nil, ?_, Nat.le_refl _, Nat.le_refl _⟩
     · intro c hc; simp at hc
     · intro c hc; simp at hc
     · exact Nat.zero_le _
     · intro c hc; simp at hc
-  obtain ⟨p, ep, hp⟩ := loop_ok (step := paraStep e fonts b ligatures font) (Paragraphs fonts b) (Paragraphs fonts b) (fun p => b.size + 1 - p.start)
+  obtain ⟨p, ep, hp⟩ := loop_ok (step := paraStep e fonts b ligatures font) (Paragraphs grow fonts b) (Paragraphs grow fonts b) (fun p => b.size + 1 - p.start)
     (fun p hp => by
       obtain ⟨x, e, hx⟩ := paraStep_ok he hf ligatures hl p hp
       exact ⟨x, e, by cases x <;> exact hx⟩) (b.size + 2) {} h0 (by simp only; omega)
   unfold shape
   rw [ep]
   have hc := hp.ok.codes
-  refine ⟨_, _, rfl, ⟨?_, ?_, hp.sorted, ?_, ?_⟩, hp.ok.calls, hp.ok.row.wider (Nat.min_le_right _ _), ?_, ?_⟩
+  refine ⟨_, _, rfl, ⟨?_, ?_, hp.sorted, ?_, ?_⟩, hp.ok.calls, hp.ok.row.wider (Nat.min_le_right _ _), ?_, ?_, ?_⟩
   · simp [hc]
   · simp only [hc]; exact shifts_size _
   · intro x hx; simp only [hc]; exact hp.within x hx
@@ -713,6 +723,9 @@ theorem shape_ok [Length F] {e : Engine F} (he : e.Fair) {fonts : Fonts} (hf : f
       exact hp.ok.fine _ (Array.getElem_mem hi)
     · rw [show code p.o.codes i = 0 by simp [code, hi]]
       intro h; revert h; decide
+  · have h1 := (hp.ok.row.wider (Nat.min_le_right p.start b.size)).total_le.1
+    simp only [hc]
+    exact Nat.le_trans hp.ok.few (Nat.mul_le_mul_left _ (by omega))
   · have := hp.ends; have := hp.most; simp only; omega
   · have h1 := hp.work
     have h2 : (fonts.order.size + 5) * p.start ≤ (fonts.order.size + 5) * (b.size + 1) := Nat.mul_le_mul_left _ hp.most
