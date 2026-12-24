@@ -8,7 +8,7 @@ final class ImageData(val width: Int, val height: Int, val rgba: Array[Byte])
   * 失敗の理由は文字列で返し、公開 API での種類 (`GfxFailed`) は host 側で付ける。
   */
 trait Gfx:
-  /** 画像を GPU に置く。atlas は `AtlasRef` の番号で、まだ置いていないこと。レンダーパスの外で呼ぶ。 */
+  /** 画像を GPU に置く。atlas は `AtlasRef` の番号で、まだ置いていないこと。レンダーパスの外で呼ぶ。失敗しても、手間は置けたときと同じだけかかる。 */
   def loadAtlas(atlas: Int, image: ImageData): Either[String, Unit]
   /** GPU から降ろす。以後その番号を使う図形は透明になる。 */
   def unloadAtlas(atlas: Int): Unit
