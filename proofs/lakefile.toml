@@ -1,0 +1,5 @@
+name = "solfege-proofs"
+defaultTargets = ["Solfege"]
+
+[[lean_lib]]
+name = "Solfege"
