@@ -27,6 +27,8 @@ structure Tree where
   snapshotDone : Bool
   frame        : UInt64
   requests     : Nat
+  /-- 組み立て直しを知らせた部品に返した Id (実装との突き合わせのためだけにある)。 -/
+  told         : List UInt64
   steps        : Nat
 
 /-- `RetainedTree.shuffling` -/
@@ -314,8 +316,8 @@ def carry (lim : Limits) : List Nat → Tree → Option Tree
 def answer (lim : Limits) : List UInt64 → Tree → Option Tree
   | [], t => some t
   | id :: l, t => do
-    let (_, t) ← t.remap lim id
-    answer lim l t
+    let (new, t) ← t.remap lim id
+    answer lim l { t with told := t.told ++ [new] }
 
 /-- `asks` は、通知を受けた部品 (フォーカスやスクロールなど) が引く Id。 -/
 def snapshotEnd (lim : Limits) (t : Tree) (frame : UInt64) (asks : List UInt64) : Option (Tree × Nat) :=
@@ -325,7 +327,7 @@ def snapshotEnd (lim : Limits) (t : Tree) (frame : UInt64) (asks : List UInt64) 
   else do
     let m := t.keys.reset (t.count + 3)
     let t := { t with
-      inSnapshot := false, snapshotDone := true, needSnapshot := false, keys := m, steps := t.steps + m.vals.size }
+      inSnapshot := false, snapshotDone := true, needSnapshot := false, keys := m, told := [], steps := t.steps + m.vals.size }
     let l ← each (fun r => walk t.nodes.get keyStep (lim.maxDepth + 1) (mix (UInt64.ofNat r), false) r) [0, 1, 2]
     let t ← indexKeys lim l t
     let t ← carry lim (List.range' 3 (t.old.size - 3)) t
@@ -391,7 +393,31 @@ def new : Option Tree := do
   let ns ← blank 256 1
   some { nodes := ns, gen := 1, nextGen := 1, needSnapshot := true, headerSeen := false, count := 0, textBytes := 0, work := 0,
          inSnapshot := false, snapFrame := 0, snapCount := 0, old := #[], keys := LongMap.new, snapshotDone := false,
-         frame := 0, requests := 0, steps := 0 }
+         frame := 0, requests := 0, told := [], steps := 0 }
+
+/-- host がスクロール位置を書く (`Scroller`)。いない要素なら何もしない。 -/
+def scrollTo (t : Tree) (id : UInt64) (x y : UInt32) : Option Tree :=
+  match find t.nodes id with
+  | none => some t
+  | some n => t.swap (ix id) { n with data := { n.data with scrollX := x, scrollY := y } }
+
+/-- 根 `l` の子を、後ろから 1 つずつ外す (`clear` の中の繰り返し)。`f` 回で終わらなければ `none`。 -/
+def clearRoot (lim : Limits) (l : Nat) : Nat → Tree → Option Tree
+  | 0, _ => none
+  | f + 1, t => do
+    let r ← t.nodes.get l
+    match r.kids.getLast? with
+    | none => some t
+    | some c => do
+      let t ← t.detach lim c
+      clearRoot lim l f t
+
+/-- `RetainedTree.clear` -/
+def clear (lim : Limits) (t : Tree) : Option Tree := do
+  let t ← clearRoot lim 0 (lim.maxNodes + 1) t
+  let t ← clearRoot lim 1 (lim.maxNodes + 1) t
+  let t ← clearRoot lim 2 (lim.maxNodes + 1) t
+  some { t with requests := 0, needSnapshot := true }
 
 end Tree
 end Solfege

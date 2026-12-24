@@ -161,8 +161,12 @@ theorem answer_ok (ids : List UInt64) {t : Tree} (h : t.Inv lim) (hk : t.keys.Ok
   | nil => exact ⟨t, rfl, Mid.rfl' h hk 0⟩
   | cons id ids ih =>
     obtain ⟨r, t1, e1, m1, _⟩ := remap_ok h hk id
-    obtain ⟨t2, e2, m2⟩ := ih m1.inv m1.keys
-    exact ⟨t2, by simp only [answer, e1, e2, Option.bind_eq_bind, Option.bind_some], m1.trans m2⟩
+    have m1' : Mid lim t { t1 with told := t1.told ++ [r] } 0 :=
+      let i := m1.inv
+      ⟨⟨i.shape, i.low, i.high, i.count, i.nodes, i.text, i.bytes, i.gens, i.old, i.oldSize, i.keys, i.seen⟩,
+        ⟨⟨m1.keys.1.size, m1.keys.1.pos, m1.keys.1.count, m1.keys.1.vals⟩, m1.keys.2⟩, m1.lower, m1.upper, m1.steps, m1.same⟩
+    obtain ⟨t2, e2, m2⟩ := ih m1'.inv m1'.keys
+    exact ⟨t2, by simp only [answer, e1, e2, Option.bind_eq_bind, Option.bind_some], m1'.trans m2⟩
 
 theorem carry_ok (l : List Nat) {t : Tree} (h : t.Inv lim) (hk : t.keys.Ok t.Live ∧ t.keys.n < t.keys.vals.size) :
     ∃ t', carry lim l t = some t' ∧ Mid lim t t' (2 * l.length) := by
@@ -251,7 +255,7 @@ theorem snapshotEnd_ok (h : t.Inv lim) (frame : UInt64) (asks : List UInt64) : S
   obtain ⟨r1, r2, r3, r4, _⟩ := LongMap.reset_ok (P := t.Live) t.keys h.keys.1 h.keys.2.1 (room := t.count + 3) (by omega)
   have k3 := h.keys.2.2
   generalize t.keys.reset (t.count + 3) = m at r1 r2 r3 r4 ⊢
-  have inv1 : Inv lim { t with inSnapshot := false, snapshotDone := true, needSnapshot := false, keys := m, steps := t.steps + m.vals.size } :=
+  have inv1 : Inv lim { t with inSnapshot := false, snapshotDone := true, needSnapshot := false, keys := m, told := [], steps := t.steps + m.vals.size } :=
     ⟨h.shape, h.low, h.high, h.count, h.nodes, h.text, h.bytes, h.gens, h.old, h.oldSize, ⟨r1.size, r1.pos, by show m.vals.size ≤ _; omega⟩, nofun⟩
   -- 3 つの根からたどった要素は、重ならず、すべて生きている
   obtain ⟨l, l1, l2, l3⟩ := h.shape.each_spec (F := fun r => walk t.nodes.get keyStep (lim.maxDepth + 1) (mix (UInt64.ofNat r), false) r)

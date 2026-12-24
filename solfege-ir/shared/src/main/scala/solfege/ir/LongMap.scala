@@ -14,6 +14,8 @@ final class LongMap:
   var skipped = 0L
 
   def size: Int = n
+  /** 用意してある場所の数。 */
+  private[ir] def capacity: Int = vals.length
 
   /** 空にして、`room` 個まで入れられるようにする。 */
   def reset(room: Int): Unit =
