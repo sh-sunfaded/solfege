@@ -3,6 +3,7 @@ import Solfege.TreeFrame
 import Solfege.Kids
 import Solfege.GlyphsProof
 import Solfege.SceneProof
+import Solfege.AtlasProof
 import Solfege.HostProof
 import Solfege.LinesProof
 import Solfege.Memo
