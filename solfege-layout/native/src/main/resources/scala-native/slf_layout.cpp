@@ -12,6 +12,7 @@
 #include <yoga/event/event.h>
 #include <yoga/node/Node.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -378,12 +379,22 @@ void clear(Layout& l) {
   l.guesses.clear();
 }
 
+/** 子の並びから at 番目を抜く (`TreeNode.removeKid` と同じやり方)。`Node::removeChild` は、並びが長いと遅いことがあり、抜けても縮めない。 */
+void take(Node* owner, size_t at) {
+  constexpr size_t Step = 128; // 1 度に写す数。理由は `TreeNode.ShiftStep`
+  auto& kids = const_cast<std::vector<Node*>&>(owner->getChildren());
+  Node** p = kids.data();
+  const size_t last = kids.size() - 1;
+  for (size_t i = at; i < last; i += Step) std::memmove(p + i, p + i + 1, std::min(Step, last - i) * sizeof *p);
+  kids.pop_back();
+  if (kids.capacity() > 4 && kids.size() <= kids.capacity() / 4) kids.shrink_to_fit();
+}
 /** 親の at 番目にいる n を外す。YGNodeRemoveChild は、親の子を先頭から探すので、子が多いと遅い。 */
 void detach(YGNodeRef ref, int at) {
   Node* n = resolveRef(ref);
   Node* owner = n->getOwner();
   if (static_cast<size_t>(at) >= owner->getChildCount() || owner->getChild(at) != n) throw std::out_of_range("child index");
-  owner->removeChild(static_cast<size_t>(at));
+  take(owner, static_cast<size_t>(at));
   n->setLayout({});
   n->setOwner(nullptr);
   owner->markDirtyAndPropagate();

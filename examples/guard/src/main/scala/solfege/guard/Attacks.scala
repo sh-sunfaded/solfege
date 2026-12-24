@@ -157,6 +157,19 @@ object Attacks:
       def build(p: Pen) = Iterator(p.add(0, p.base, 0), p.add(1, p.base, 1), p.add(2, p.id(0), 0)) ++ many(size - 1)(i => one(p.add(i + 3, p.id(2), i, NodeKind.Text)))
       override def each(p: Pen, n: Int) = Iterator.range(0, Limits().maxTreeWork / (size + 1)).map(k => Patch.Move(p.id(2), p.id((k + 1) % 2), 0))
     ,
+    // 子の並びは、増えると倍に伸びる。子が抜けても縮まないと、渡し歩くだけで、空の入れ物がどれも大きな並びを抱えることになる
+    new Attack("たくさんの子を、入れ物から入れ物へ渡し歩く"):
+      private val kids  = 1_025 // 伸びた直後の数
+      private val boxes = Nodes - kids
+      private val hops  = Patches / kids
+      def build(p: Pen) = many(boxes)(i => one(p.add(i, p.base, i))) ++ many(kids)(i => one(p.add(boxes + i, p.id(0), i)))
+      override def each(p: Pen, n: Int) = Iterator.range(n * hops, (n + 1) * hops).flatMap(h =>
+        Iterator.range(0, kids).map(i => Patch.Move(p.id(boxes + i), p.id((h + 1) % boxes), i))
+      )
+      override def frames  = 480
+      override def seconds = 60
+      override def memory  = 96 // 木とレイアウトの、どちらか片方だけが縮まなくても超える
+    ,
     new Attack("すべて消して、すべて足す"):
       def build(p: Pen) = many(Nodes)(i => one(p.add(i, p.base, 0)))
       override def each(p: Pen, n: Int) =
