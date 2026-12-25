@@ -10,6 +10,7 @@
 #include "sokol_app.h"
 #include "sokol_glue.h"
 #include <stdio.h>
+#include <stdlib.h> // abort
 #include <string.h>
 
 // SappInput.scala と同じ番号
@@ -33,6 +34,9 @@ static void window_log(const char* tag, uint32_t level, uint32_t item, const cha
 #endif
   g_problems++;
   fprintf(stderr, "[%s] level %u item %u line %u: %s\n", tag, level, item, line, msg ? msg : "");
+  // 0 = panic。sokol は、ロガーを渡すと panic の後も先へ進む (渡さなければ abort する)。進むと壊れた状態のまま動いて落ちるので、
+  // sokol の既定と同じく、ここで止める
+  if (level == 0) abort();
 }
 
 static void window_on_event(const sapp_event* e) {
@@ -40,11 +44,20 @@ static void window_on_event(const sapp_event* e) {
           e->mouse_x, e->mouse_y, e->scroll_x, e->scroll_y);
 }
 
-void window_run(const char* title, int32_t width, int32_t height, window_fn init, window_fn frame, window_fn cleanup, window_event_fn event) {
+// 0 = ウィンドウを開いて、閉じられるまで遊んだ。1 = X の画面につなげないので、開かなかった
+// (Wayland だけのセッションで Xwayland が無いときなど。sokol_app は X11 でしか開けず、つなげないと panic になる)
+int32_t window_run(const char* title, int32_t width, int32_t height, window_fn init, window_fn frame, window_fn cleanup, window_event_fn event) {
+#if defined(__linux__)
+  XInitThreads(); // sokol_app より先に Xlib を呼ぶので、sokol_app と同じく最初に呼んでおく (2 度目は何もしない)
+  Display* probe = XOpenDisplay(NULL);
+  if (!probe) return 1;
+  XCloseDisplay(probe);
+#endif
   g_event = event;
   sapp_run(&(sapp_desc){
     .init_cb = init, .frame_cb = frame, .cleanup_cb = cleanup, .event_cb = window_on_event,
     .width = width, .height = height, .window_title = title, .logger.func = window_log});
+  return 0;
 }
 
 // init の中で呼ぶ。validate = 0 なら sokol の検査を切る (GPU の状態の問い合わせも減るので、遊ぶときは切る)

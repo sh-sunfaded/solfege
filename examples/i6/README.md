@@ -13,6 +13,8 @@ python3 deps/fetch.py && sbt i6Game/nativeLink
 target/out/native0.5/scala-3.10.1/i6-game/i6-game
 ```
 
+Linux ではウィンドウを X11 で開く。Wayland のセッションでは Xwayland が要る (無ければ、理由を出して終了コード 1 で終わる)。
+
 W A S D で歩く、左クリックで灯の玉を投げる、Space ではらい火、1 で薬、E で近くの人と話す、Esc で休む。
 
 ## 構成
