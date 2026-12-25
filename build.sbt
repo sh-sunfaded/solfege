@@ -364,6 +364,26 @@ lazy val i6 = project
   .settings(windowSettings)
   .settings(nativeConfig ~= { c => if (isWindows) c else c.withLinkingOptions(_ ++ Seq("-lEGL", "-lXtst")) })
 
+// ---- examples/bench-game: GPUI と比べるための小さな「灯守」(題名・戦い・休む・終わり)。本物のウィンドウで台本どおりに遊ぶ ----
+val benchGameContract = Compile / unmanagedSourceDirectories += file("examples/bench-game/contract").getAbsoluteFile
+
+lazy val benchGameUi = project
+  .in(file("examples/bench-game/ui"))
+  .enablePlugins(ScalaJSPlugin)
+  .dependsOn(ui.js)
+  .settings(name := "bench-game-ui", Compile / mainClass := Some("solfege.benchgame.ui.Main"), benchGameContract)
+  .settings(commonScala3)
+  .settings(uiAppSettings)
+
+lazy val benchGame = project
+  .in(file("examples/bench-game/game"))
+  .enablePlugins(ScalaNativePlugin)
+  .dependsOn(gameNative)
+  .settings(name := "bench-game", Compile / mainClass := Some("solfege.benchgame.Main"), benchGameContract)
+  .settings(commonScala3)
+  .settings(windowSettings)
+  .settings(embedUi(benchGameUi))
+
 // ---- examples/guard: 悪意のある UI に、host がどれだけの仕事とメモリを使わされるか ----
 lazy val guard = project
   .in(file("examples/guard"))
@@ -381,4 +401,4 @@ lazy val root = project
   .settings(name := "solfege", publish / skip := true)
   .aggregate(ir.js, ir.native, ir.jvm, uiAbi, ui.js, ui.jvm, host.native, hostJVM)
   .aggregate(layout.native, layout.jvm, gfx.native, gfx.jvm, text.native, text.jvm, gameNative, gameJVM, precompile)
-  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2, i3Ui, i3, i4Ui, i4, i5Ui, i5, i6Ui, i6Game, i6, guard)
+  .aggregate(kit, stage, i1Ui, i1, i2Ui, i2, i3Ui, i3, i4Ui, i4, i5Ui, i5, i6Ui, i6Game, i6, benchGameUi, benchGame, guard)
