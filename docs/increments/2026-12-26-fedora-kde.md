@@ -94,7 +94,7 @@ KWin の操作 (ウィンドウを動かす、大きさを変える、最大化�
 | `.cwasm` の読み込み (`start`) | p50 21.2〜23.4 ms (16 回) | **不合格** |
 | `.cwasm` が化けているとき (`start --broken`) | 照合で気づき、`.wasm` をその場でコンパイルして遊べる | 合格 |
 | 配布するゲームが要るもの (`needs`) | 共有の libgc は要らない (自前でビルドした静的な libgc を使っている) | 合格 (条件つき) |
-| X の画面が無いとき | `XOpenDisplay() failed` の後、SIGSEGV (終了コード 11) | **問題あり** (所見 4) |
+| X の画面が無いとき | `XOpenDisplay() failed` の後、SIGSEGV (終了コード 11) | **問題あり** (所見 4。後で直した) |
 
 ### 長く遊ぶ (soak)
 
@@ -249,6 +249,8 @@ SHA 命令を使わない照合は p50 26.5 ms。I6 の記録 (p50 31〜43 ms、
 `DISPLAY` を外して `i6-game` を動かすと、sokol_app が `LINUX_X11_OPEN_DISPLAY_FAILED: XOpenDisplay() failed` を出した後、`solfege.i6.Window.run` の中で **SIGSEGV (終了コード 11)** になる (`out/fedora/wayland-native.log`)。Xwayland の無い Wayland のセッション (Xwayland を切った KDE や、Xwayland を持たない合成器) では、ゲームが理由を言わずに落ちることになる。
 
 `window.c` の `window_log` は、レベル 0 (panic) の後も戻ってしまうので、sokol_app が続きを動かして落ちているように見えるが、**確かめていない**。見本のゲームのウィンドウの側の話で、`solfege-*` のモジュールは sokol_app に依存しない (I6 の記録)。直すかどうかはこの記録では決めない。
+
+**追記 (直した)**: 見立てどおりだった。sokol_app は、ロガーを渡すと panic の後も先へ進み (渡さなければ `abort()`)、`XOpenDisplay` が返した NULL のまま動いて落ちていた。`window_run` が sokol_app を呼ぶ前に X の画面につなげるかを確かめ、つなげなければ開かずに戻るようにした。ゲームは「灯守を始められません: X の画面につなげません (DISPLAY=未設定)。Wayland のセッションでは Xwayland が要ります」と出して終了コード 1 で終わる (ランナーは `FATAL` で 2)。ほかの panic のために、`window_log` もレベル 0 では sokol の既定と同じく `abort()` する。`run-i6.sh check` に、Linux で `DISPLAY` を外して動かす検査を足した。直した後も、KWin の上の `i6 window` は前と同じ 19 / 21 (落ちるのは所見 2 の 2 項目)、`i6 play` は 3 / 3。
 
 ### 5. Fedora では README の手順どおりにはビルドできない (重要度: 中、文書)
 

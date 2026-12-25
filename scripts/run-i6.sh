@@ -84,6 +84,20 @@ needs() {
   echo "CHECK PASS 共有ライブラリの libgc は要らない"
 }
 
+# X の画面が無いとき (Wayland だけのセッションで Xwayland が無いなど)、落ちずに理由を出して終わること (Linux のみ)
+no_display() {
+  echo "## X の画面が無いとき"
+  local log rc=0
+  log=$(env -u DISPLAY timeout 30 "$game" 2>&1) || rc=$?
+  echo "$log"
+  if [ "$rc" = 1 ] && grep -q "X の画面につなげません" <<<"$log"; then
+    echo "CHECK PASS X の画面が無いときは、理由を出して終了コード 1 で終わる"
+  else
+    echo "CHECK FAIL X の画面が無いときの終了コード $rc (1 で、理由を出して終わること)"
+    return 1
+  fi
+}
+
 check() {
   local out=${1:-out/i6} deadline=${SOLFEGE_DEADLINE:-20} failed=0
   mkdir -p "$out"
@@ -97,6 +111,10 @@ check() {
   rm -f "$out/i6-broken.exe"
   needs >"$out/needs.log" 2>&1 || failed=1
   local logs=("$out"/{verify,window,soak,bench,start,start-broken,needs}.log)
+  if [ "$(uname -s)" = Linux ]; then
+    no_display >"$out/no-display.log" 2>&1 || failed=1
+    logs+=("$out"/no-display.log)
+  fi
   # 描画命令を出す費用だけを測る。CPU 描画のドライバでは頂点の計算が混ざるため
   if [ "$(uname -s)" = Linux ]; then
     GALLIUM_NOOP=1 GALLIUM_THREAD=0 "$exe" bench --frames 5000 --deadline "$deadline" >"$out/bench-noop.log" 2>&1 || failed=1

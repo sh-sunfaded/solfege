@@ -10,7 +10,7 @@ import solfege.game.{Input, SappInput}
 private object WindowShim:
   type Fn    = CFuncPtr0[Unit]
   type Event = CFuncPtr9[CInt, CInt, CInt, CInt, CInt, CFloat, CFloat, CFloat, CFloat, Unit]
-  def window_run(title: CString, width: CInt, height: CInt, init: Fn, frame: Fn, cleanup: Fn, event: Event): Unit = extern
+  def window_run(title: CString, width: CInt, height: CInt, init: Fn, frame: Fn, cleanup: Fn, event: Event): CInt = extern
   def window_open_gfx(validate: CInt): Unit = extern
   def window_close_gfx(): Unit = extern
   def window_width(): CInt = extern
@@ -51,7 +51,8 @@ object Window:
   def run(title: String, width: Int, height: Int, watching: Watch = new Watch {})(open: (Int, Int) => Either[String, Game]): Either[String, Unit] =
     make = open
     watch = watching
-    Zone {
+    failure = None
+    val opened = Zone {
       window_run(
         toCString(title), width, height,
         CFuncPtr0.fromScalaFunction(() => guard(init())),
@@ -62,7 +63,12 @@ object Window:
         )
       )
     }
-    failure.toLeft(())
+    if opened != 0 then Left(noDisplay) else failure.toLeft(())
+
+  /** X の画面につなげないときの理由。sokol_app は Linux では X11 でしか開けない。 */
+  private def noDisplay: String =
+    val display = sys.env.get("DISPLAY").filter(_.nonEmpty).getOrElse("未設定")
+    s"X の画面につなげません (DISPLAY=$display)。Wayland のセッションでは Xwayland が要ります"
 
   def width: Int    = window_width()
   def height: Int   = window_height()
