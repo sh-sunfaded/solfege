@@ -262,6 +262,8 @@ README の必要環境は Ubuntu の `apt` の名前だけで書かれている�
 
 対象は「Linux x86_64」なので、Fedora の手順を README に足すか、静的な libgc を `deps/fetch.py` で取るかを決めるとよい。**この記録では README を変えていない**。
 
+**追記 (直した)**: Boehm GC 8.2.6 のソース (Fedora のソースパッケージの中身と同じ SHA-256) を `deps/lock` に足し (名前を指定したときだけ取得する)、`scripts/gc-static.sh` がそれを取得して `deps/vendor/gc-static/` に静的な `libgc.a` を作るようにした。`build.sbt` は、Linux でそれがあれば自動で使う (`SOLFEGE_GC_HOME` が先)。無ければ今までどおりなので、Ubuntu と CI は変わらない。README に Fedora の `dnf install` の行と、この手順を足した。作業用の libgc を使わずに `scripts/gc-static.sh` → `scripts/run-i6.sh build` が通り (単体テスト 166 件・失敗 0、ABI 検証)、ゲームは共有の libgc を要らず、`verify` 64 / 64、`soak` (6,000 フレーム、GPU) 5 / 5、`play` 3 / 3。libXtst のヘッダは、この機械では `sudo` が使えないので、引き続き作業用のディレクトリから渡した (`dnf install libXtst-devel` で入るもので、README の行に入れた)。
+
 ## 実行していないこと・環境の制約
 
 - `scripts/run-i6.sh check` の通しの実行 (Xvfb が無い)。同じ中身を 1 つずつ動かした。ただし `bench --frames 1000` (llvmpipe) は動かしていない。代わりに GPU と noop の 5,000 フレームを 8 回ずつ
