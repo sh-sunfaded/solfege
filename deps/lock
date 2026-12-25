@@ -2,7 +2,7 @@
 # 種類 archive: 配布物。ハッシュは SHA-256。先頭のフォルダを 1 段はがして deps/vendor/<名前> に置く。
 # 種類 git:     ソース。ハッシュは commit。deps/vendor/<名前> に置く。
 # 種類 file:    ファイル 1 つ。ハッシュは SHA-256。deps/vendor/<名前>/ に置く。取得元の # の後ろは置くときのファイル名。
-# 対象は linux-x64 / windows-x64 / all。tools は開発の道具で、名前を指定したときだけ取得する。
+# 対象は linux-x64 / windows-x64 / all。tools は開発の道具などで、名前を指定したときだけ取得する。
 # 名前            対象         種類     ハッシュ                                                          取得元
 wasmtime          linux-x64    archive  515694e57d8b376f536280a7343a69b976e83d1ce6fb57bdb87c658b18b356d3  https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.0/wasmtime-v51.0.0-x86_64-linux-c-api.tar.xz
 wasmtime          windows-x64  archive  223aa083396c4501783e0013237620bc62afb37e0c695f7deea727123d649e2c  https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.0/wasmtime-v51.0.0-x86_64-windows-c-api.zip
@@ -16,3 +16,4 @@ mplus1p-bold      all          file     76eb077b0a31ca33ca40238e47da5a17e2786741
 notosansjp        all          file     c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f  https://raw.githubusercontent.com/google/fonts/ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf#NotoSansJP-wght.ttf
 sokol-shdc        tools        file     2554534631a7c7c6c2261dc6d20a603cdabf0cc1390e293f5ca06d345bb48c13  https://raw.githubusercontent.com/floooh/sokol-tools-bin/4f5b2796806875dcf0a5a5dfa9f9dab462726a5e/bin/linux/sokol-shdc
 lean              tools        archive  dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1  https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst
+bdwgc             tools        archive  b9183fe49d4c44c7327992f626f8eaa1d8b14de140f243edb1c9dcff7719a7fc  https://github.com/ivmai/bdwgc/releases/download/v8.2.6/gc-8.2.6.tar.gz

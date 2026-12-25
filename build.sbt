@@ -88,8 +88,13 @@ val uiAppSettings = Seq(
 def vendor(name: String): String = file("deps/vendor").getAbsoluteFile.toPath.resolve(name).normalize.toString.replace('\\', '/')
 val wasmtimeHome = sys.env.getOrElse("WASMTIME_C_API", vendor("wasmtime"))
 val isWindows    = sys.props("os.name").toLowerCase.contains("windows")
-/** Boehm GC の置き場 (include/ と lib/)。Linux は OS のパッケージを使うので不要、Windows は vcpkg の導入先を渡す。 */
-val gcHome       = sys.env.get("SOLFEGE_GC_HOME")
+/** Boehm GC の置き場 (include/ と lib/)。Windows は vcpkg の導入先を渡す。Linux はふつう OS のパッケージを使うので不要だが、
+  * libgc.a を配らない Linux (Fedora など) では、`scripts/gc-static.sh` が作る deps/vendor/gc-static を使う。
+  */
+val gcHome       = sys.env.get("SOLFEGE_GC_HOME").orElse {
+  val built = file("deps/vendor/gc-static").getAbsoluteFile
+  if (!isWindows && (built / "lib" / "libgc.a").isFile) Some(built.toPath.normalize.toString) else None
+}
 
 val nativeSettings = Seq(
   nativeConfig ~= { c =>

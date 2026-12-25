@@ -120,6 +120,17 @@ v1 の対象は **Linux x86_64 と Windows x86_64** です (macOS は v1.1 の�
 |---|---|---|
 | 共通 | JDK 21、sbt 2.1 系、Python 3、clang | 同左 (LLVM の clang と Visual Studio の C++ ビルドツール) |
 | Boehm GC と描画 | `apt install libgc-dev libgl-dev libegl-dev` (検査には Mesa の llvmpipe も使う)。ウィンドウを開くゲームには `libx11-dev libxi-dev libxcursor-dev` も | `vcpkg install bdwgc --triplet x64-windows-static-md` を入れ、環境変数 `SOLFEGE_GC_HOME` で場所を渡す |
+| 本物のウィンドウの検査 (`run-i6.sh`) | `apt install xvfb libxtst-dev` | 要らない |
+
+上の Linux のパッケージ名は Ubuntu / Debian のものです。**Fedora** では次のとおりにします。
+
+```sh
+sudo dnf install gc-devel mesa-libGL-devel mesa-libEGL-devel libX11-devel libXi-devel libXcursor-devel \
+  libXtst-devel xorg-x11-server-Xvfb make
+scripts/gc-static.sh       # 静的な Boehm GC を作る (初回だけ)
+```
+
+ウィンドウを開くゲームは GC を実行ファイルに入れるので `libgc.a` が要りますが、Fedora はどのパッケージにも入れていません。`scripts/gc-static.sh` は `deps/lock` に書いた版の Boehm GC を取得して `deps/vendor/gc-static/` に作り、ビルドはそれがあれば自動で使います (環境変数 `SOLFEGE_GC_HOME` を渡したときは、そちらが先)。JDK は 21 を使ってください (`JAVA_HOME` で指定できます)。
 
 wasmtime などの C ライブラリは `deps/lock` に書かれた版とハッシュで `deps/fetch.py` が取得し、`deps/vendor/` に置きます。
 
