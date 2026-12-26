@@ -9,8 +9,11 @@ import Contract.*
   *
   * 遊んでいる間はいちばん近い影をねらって投げ続け、ほかの画面ではボタンをマウスで押す (押す前に、ボタンの間でマウスを動かす)。
   * 3 晩に 1 晩は途中で戦うのをやめて、終わりの画面まで行く。記録した台本は、Solfege も GPUI もそのまま読む。
+  *
+  * `toDawn` のときは、休まず、題名へも戻らず、朝まで戦う (夜明けの画面を出すための台本)。
+  * 夜が明けたら、題名へ戻るを押す。
   */
-final class Pilot(game: Game, seed: Int = 1):
+final class Pilot(game: Game, seed: Int = 1, toDawn: Boolean = false):
   private var rng   = seed
   private var n     = 0
   private var held  = Set.empty[KeyCode]
@@ -55,7 +58,7 @@ final class Pilot(game: Game, seed: Int = 1):
       case Mode.Over | Mode.Dawn =>
         if since == 90 then
           ends += 1
-          click(if ends % 2 == 0 then "題名へ戻る" else "もう一度")
+          click(if toDawn then (if game.mode == Mode.Dawn then "題名へ戻る" else "もう一度") else if ends % 2 == 0 then "題名へ戻る" else "もう一度")
         else Vector.empty
     )
 
@@ -78,7 +81,7 @@ final class Pilot(game: Game, seed: Int = 1):
     if sim ne night then
       night = sim
       nights += 1
-      weary = nights % 3 == 1
+      weary = !toDawn && nights % 3 == 1
     if weary && sim.steps > 2000 then return calm()
     var best  = -1
     var least = Float.MaxValue
@@ -110,7 +113,7 @@ final class Pilot(game: Game, seed: Int = 1):
     (want -- held).foreach(k => out += Input.KeyDown(k))
     held = want
     if close >= 3 then out ++= tap(KeyCode.Space)
-    if n % 1500 == 0 then
+    if n % 1500 == 0 && !toDawn then
       out ++= calm()
       out ++= tap(KeyCode.Escape)
     // まれにでたらめに歩く向きを変える (同じ動きばかりにしない)

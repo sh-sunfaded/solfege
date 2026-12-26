@@ -12,6 +12,7 @@ import Contract.*
   *
   * {{{
   * bench-game record --frames 60000 --script out.txt [--out dir]   自動で遊び、入力を台本に書く
+  *   --pilot dawn を付けると、休まず朝まで戦う (夜明けの画面を出す台本)
   * bench-game run    --frames 5000  --script s.txt --out dir       台本どおりに遊び、毎フレームの時間・状態の指紋・目印の矩形を書く
   * bench-game start                                                 最初のフレームを出したら終わる (起動の時間を外から測る)
   * }}}
@@ -33,7 +34,7 @@ object Main:
       case Some("run")    => Runner(args, record = false)
       case Some("start")  => Runner(args, record = false, startOnly = true)
       case other =>
-        System.err.println(s"使い方: bench-game record|run|start [--frames N] [--script 台本] [--out 出力先] (${other.getOrElse("指定なし")})")
+        System.err.println(s"使い方: bench-game record|run|start [--frames N] [--script 台本] [--out 出力先] [--pilot dawn] (${other.getOrElse("指定なし")})")
         sys.exit(2)
     Window.run("灯守 (比べる)", width, height, runner)((w, h) => Game.open(w, h, assets, 1)).left.foreach { e =>
       System.err.println(s"始められません: $e")
@@ -112,7 +113,7 @@ final class Runner(args: Args, record: Boolean, startOnly: Boolean = false) exte
     if f > 0 && !startOnly then
       val es =
         if record then
-          val made = pilot.getOrElse { val p = Pilot(g); pilot = Some(p); p }.next()
+          val made = pilot.getOrElse { val p = Pilot(g, toDawn = args.get("pilot").contains("dawn")); pilot = Some(p); p }.next()
           // 記録する台本と同じ (丸めた) 入力で遊ぶ。後で台本どおりに遊んでも、同じことが起きる
           made.flatMap(i => Script.event(f, i)).map { e => tape.events += e; Script.input(e) }
         else plan.getOrElse(f, Vector.empty).map(Script.input)
@@ -166,7 +167,7 @@ final class Runner(args: Args, record: Boolean, startOnly: Boolean = false) exte
     Seq(csv, trace, marks).filter(_ != null).foreach(_.close())
     if record then
       val path = script.getOrElse(s"$out/script.txt")
-      Script.write(path, s"bench-game の台本。${tape.events.size} 行、$f フレーム。bench-game record --frames $frames で作った", tape.events)
+      Script.write(path, s"bench-game の台本。${tape.events.size} 行、$f フレーム。bench-game record --frames $frames${args.get("pilot").fold("")(p => s" --pilot $p")} で作った", tape.events)
       println(s"台本を書いた: $path ($f フレーム)")
     if !startOnly then
       println(s"フレーム: $f、UI の問題: ${troubles.size}${troubles.headOption.fold("")(t => s" (最初: $t)")}、sokol の警告とエラー: ${Window.problems}")
