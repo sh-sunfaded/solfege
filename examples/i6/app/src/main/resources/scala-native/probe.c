@@ -1,6 +1,7 @@
 // 本物のウィンドウの検査用。画面に出す直前の絵を読み返し、OS の側から操作を送る。
 //
-//   Linux:   XTEST。本物のマウスやキーボードと同じ道を通って届く (実際のカーソルも動くので、Xvfb で使うこと)
+//   Linux:   XTEST。本物のマウスやキーボードと同じ道を通って届く (実際のカーソルも動くので、Xvfb で使うこと)。
+//            ウィンドウマネージャのいる画面 (KWin など) でも動くが、XTEST を許すかを聞かれることがある
 //   Windows: ウィンドウへのメッセージ。誰も座っていない CI の機械でも届く
 //
 // sokol_app の実体は examples/i6/game の window.c にある。どの関数も、ウィンドウを開いている間に呼ぶこと。
@@ -107,6 +108,7 @@ void probe_close(void) { PostMessageW(window(), WM_CLOSE, 0, 0); }
 #include <GL/glext.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/Xatom.h>
 #include <X11/extensions/XTest.h>
 #include <X11/keysym.h>
 
@@ -153,8 +155,49 @@ void probe_key(int32_t code, int32_t down) {
   XTestFakeKeyEvent(display(), XKeysymToKeycode(display(), sym), down, CurrentTime);
   XFlush(display());
 }
+// ウィンドウマネージャがいるか (_NET_SUPPORTING_WM_CHECK を出しているか)。Xvfb にはいない
+static int has_wm(void) {
+  Atom type;
+  int format;
+  unsigned long n = 0, left;
+  unsigned char* data = NULL;
+  const Atom check = XInternAtom(display(), "_NET_SUPPORTING_WM_CHECK", False);
+  const int ok = XGetWindowProperty(display(), DefaultRootWindow(display()), check, 0, 1, False, XA_WINDOW, &type, &format, &n, &left, &data) == Success &&
+                 type == XA_WINDOW && n == 1;
+  if (data) XFree(data);
+  return ok;
+}
+// ウィンドウマネージャに、w を前に出してもらう (EWMH の _NET_ACTIVE_WINDOW。2 = 道具からの頼み。KWin はフォーカスを奪う防ぎを当てない)
+static void activate(Window w) {
+  XEvent e;
+  memset(&e, 0, sizeof e);
+  e.xclient.type = ClientMessage;
+  e.xclient.window = w;
+  e.xclient.message_type = XInternAtom(display(), "_NET_ACTIVE_WINDOW", False);
+  e.xclient.format = 32;
+  e.xclient.data.l[0] = 2;
+  e.xclient.data.l[1] = CurrentTime;
+  XSendEvent(display(), DefaultRootWindow(display()), False, SubstructureRedirectMask | SubstructureNotifyMask, &e);
+}
+// フォーカスを移す先にする、小さなウィンドウ。ウィンドウマネージャがいるときだけ作る
+static Window g_other;
+// ウィンドウマネージャがいないとき (Xvfb) は、自分で XSetInputFocus する。
+// いるとき (KWin など) は、クライアントが自分でフォーカスを動かしても通らない。None にしても、すぐ前のウィンドウに戻される。
+// そこで、ほかのウィンドウを前に出してもらって外し、自分を前に出してもらって戻す
 void probe_focus(int32_t on) {
-  XSetInputFocus(display(), on ? window() : None, RevertToNone, CurrentTime);
+  if (!has_wm()) {
+    XSetInputFocus(display(), on ? window() : None, RevertToNone, CurrentTime);
+  } else if (on) {
+    activate(window());
+    if (g_other) XUnmapWindow(display(), g_other);
+  } else {
+    if (!g_other) {
+      g_other = XCreateSimpleWindow(display(), DefaultRootWindow(display()), 0, 0, 64, 64, 0, 0, 0);
+      XStoreName(display(), g_other, "probe: focus");
+    }
+    XMapRaised(display(), g_other);
+    activate(g_other);
+  }
   XFlush(display());
 }
 void probe_resize(int32_t w, int32_t h) {
@@ -165,6 +208,10 @@ void probe_resize(int32_t w, int32_t h) {
 void probe_minimize(int32_t on) { (void)on; }
 int32_t probe_minimized(void) { return 0; }
 void probe_close(void) {
+  if (g_other) {
+    XDestroyWindow(display(), g_other);
+    g_other = 0;
+  }
   XEvent e;
   memset(&e, 0, sizeof e);
   e.xclient.type = ClientMessage;
