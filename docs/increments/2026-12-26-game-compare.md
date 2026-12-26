@@ -14,7 +14,7 @@
 - **メモリは GPUI のほうが小さい**。RSS / RssAnon は Solfege が 234 / 153 MB で始まり 225 / 144 MB で終わる。GPUI (profiler を切った実行) は 84.5 / 29.6 MB で始まり 88.1 / 32.7 MB で終わる。どちらも 60,000 フレームで増えていない。GPUI の profiler を有効にすると、その記録で RssAnon が 1 フレーム約 0.3 KiB ずつ増える (所見 2)
 - **起動**: exec から最初のフレームを出し終えるまで (10 回の p50)、Solfege 107.6 ms、GPUI の Wayland 112.8 ms、GPUI の X11 97.9 ms。文字がそろうまでは Solfege 124.3 ms (文字のラスタライズを待つ)、GPUI は最初のフレームで文字がそろう
 - **入力から GPU の fence までの外部計測はしていない (未実行)**。fakeland はこの機械に無い。プロセスの中の計測で、範囲は下に書いた
-- GPUI の側の変更は **GPUI の clone のローカルのブランチ `solfege-bench-game` にコミットしただけ** (push も PR もしない。利用者がそう選んだ)
+- GPUI の側の変更は GPUI の clone のローカルのブランチ `solfege-bench-game` にコミットした。GPUI の公式のリポジトリには書き込めず、PR は作っていない。**コードは Solfege の `examples/bench-game/gpui/` に写して push した** (`setup.sh` で GPUI を clone してビルドできる。利用者の選択)
 
 ## 環境
 
@@ -34,7 +34,7 @@
 | | |
 |---|---|
 | Solfege | 計測は `3e7e1dc` (main) の上の作業ツリー。この記録と同じコミットで `examples/bench-game/` と `build.sbt` (bench-game の 2 つのプロジェクト) を足した。計測のあとに 2 つ変えた: 台本で遊ぶとき OS の入力を渡さない (所見 5)、自動操作に朝まで戦う動き (`--pilot dawn`、追記) を足した。どちらも計測した `run` の動きは変えない |
-| GPUI | zed-industries/gpui の `9b5c8f975d1888f4d4c343af726f7a463d027bba` (2026-12-25) を clone して、ローカルのブランチ `solfege-bench-game` に `ac3be2b8` (例を足す) と `68f33cc8` (出力を逐次書く、profiler を切れるようにする) をコミット。**push していない。PR も無い** |
+| GPUI | zed-industries/gpui の `9b5c8f975d1888f4d4c343af726f7a463d027bba` (2026-12-25) を clone して、ローカルのブランチ `solfege-bench-game` に `ac3be2b8` (例を足す)、`68f33cc8` (出力を逐次書く、profiler を切れるようにする)、`d7c5b7da` (非アクティブの間引きを切れるようにする。計測の後) をコミット。公式のリポジトリへは push できない (読むだけの権限) ので、同じ .rs を `examples/bench-game/gpui/` に置いた。PR は無い |
 | 台本 | `examples/bench-game/script-60000.txt.gz` (コミットした)。戻すと 81,841 行、60,000 フレーム、sha256 `e4dd8c1f5d9cf8ece490fb22dc58c59f61841f081740907e79e1894902d0b01a`。`bench-game record --frames 60000` で作った (再現性は所見 5) |
 
 ## 作ったもの
@@ -201,7 +201,7 @@ llvmpipe はどちらも使っていない。GPU の差を切り分けるため�
 - sudo はパスワードが要るので使っていない。GPUI のビルドに要る `libxkbcommon-x11` の開発用のリンク (`.so`) が無く、`/home/user/gpui-compare/syslibs/libxkbcommon-x11.so` → `/usr/lib64/libxkbcommon-x11.so.0` を作って `LIBRARY_PATH` で渡した。システムには何も入れていない
 - Rust はこの作業のために rustup で入れた (`~/.cargo`、PATH は変えていない)
 - 利用者のデスクトップの上で、利用者のプログラムを止めずに測った。CPU の governor は powersave のまま
-- GPUI の側の PR は作っていない。GPUI の clone のローカルのブランチ `solfege-bench-game` にコミットしただけ (利用者の選択)
+- GPUI の側の PR は作っていない。GPUI の公式のリポジトリには書き込めないので、コードは Solfege の `examples/bench-game/gpui/` に置いた (利用者の選択)
 - 景色の描き方が両方で違う (Solfege はゲームのシェーダ、GPUI は `paint_quad`)。GPUI では景色が UI と同じ draw の中にあるので時間を分けて引いたが、景色を描くことでレイアウトのキャッシュなどに及ぶ影響までは分けられない
 - 計測は 1 台、1 日。値は裏の仕事の分を割り引いていない
 

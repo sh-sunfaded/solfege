@@ -1,6 +1,6 @@
 # examples/bench-game — Solfege と GPUI の比べるための小さなゲーム
 
-`examples/i6`「灯守」を仕様にして、**題名・戦い・休む・終わり** だけに削ったゲーム。同じものを [GPUI](https://github.com/zed-industries/gpui) の公開 API だけでも書き (`crates/gpui/examples/bench_game/`、GPUI の clone のローカルのブランチ)、同じ入力の台本で動かして、場面の移り変わり・状態・レイアウトが一致することを確かめてから性能を比べる。結果は `docs/increments/2026-12-26-game-compare.md`。
+`examples/i6`「灯守」を仕様にして、**題名・戦い・休む・終わり** だけに削ったゲーム。同じものを [GPUI](https://github.com/zed-industries/gpui) の公開 API だけでも書き (`gpui/`。GPUI の例 `crates/gpui/examples/bench_game/` としてビルドする。`gpui/setup.sh` を参照)、同じ入力の台本で動かして、場面の移り変わり・状態・レイアウトが一致することを確かめてから性能を比べる。結果は `docs/increments/2026-12-26-game-compare.md`。
 
 SPEC もコアも変えていない。ここにあるのは見本 (i6) の写しを削ったものと、計測のためのランナー。
 
@@ -29,7 +29,7 @@ $E run    --frames 5000  --script out/bench-game/script-60000.txt --out out/benc
 $E start                 # 起動の時間を測るだけ: 文字がそろって最初のフレームを出したら閉じる
 ```
 
-GPUI の側 (GPUI の clone で):
+GPUI の側 (`gpui/setup.sh DIR` で GPUI を clone してビルドしたもの。詳しくは `gpui/README.md`):
 
 ```sh
 cargo build --release -p gpui --example bench_game --features profiler
