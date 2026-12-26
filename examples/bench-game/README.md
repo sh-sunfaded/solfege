@@ -73,4 +73,5 @@ GPU の fence までの外部計測 (fakeland など) はこの機械に無く�
 - **再描画**: Solfege は毎フレーム描く。GPUI はこの例では毎フレーム `notify` して描かせる。加えて GPUI はキーの入力の前に、汚れているウィンドウを同期で描く (`dispatch_key_event` → `draw_if_dirty`)。その分の draw も数えている (`draws` 列)。
 - **文字の縦の位置**: 同じ行の高さでも、GPUI の文字の箱は Solfege より 1 px 上に来る (矩形の y が 1 小さい)。幅と高さは合う。ボタンの矩形も同じで、`compare_layout.py` の許し 1 px の内。
 - **GPUI の profiler のメモリ**: 時間を取るために `profiler` を有効 (`set_trace_enabled(true)`) にすると、GPUI はその記録をメモリに持ち続け、RssAnon が 1 フレームあたり約 0.3 KiB 増える。切る (`BENCH_NO_TRACE=1`) と増えない。メモリの比較は切った実行の値を使う。
+- **非アクティブな窓の間引き**: GPUI は既定で、フォーカスの無い窓を約 30 fps (33.3 ms ごと、`WindowOptions::inactive_frame_interval`) にしか描かない。Solfege にはこれが無い。計測の間はベンチの窓にフォーカスを置く。切るには `BENCH_NO_INACTIVE_THROTTLE=1` (GPUI の例)。
 - **起動**: GPUI はフォントを同期で読み込むので、最初のフレームで文字がそろっている。Solfege は文字のラスタライズを待つ (`READY` は文字がそろって数え始めたフレームの後)。
